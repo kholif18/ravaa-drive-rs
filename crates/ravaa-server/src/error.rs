@@ -30,6 +30,9 @@ pub enum ApiError {
     /// `e.message || "Chunk upload failed"`).
     #[error("{0}")]
     InternalLeaky(String),
+    /// 413 — konten teks melebihi 1 MB (route content).
+    #[error("{0}")]
+    PayloadTooLarge(String),
     #[error("{0}")]
     Gone(String),
     #[error("{0}")]
@@ -70,6 +73,10 @@ impl ApiError {
     pub fn internal_leaky(msg: impl Into<String>) -> Self {
         Self::InternalLeaky(msg.into())
     }
+    /// 413 payload teks > 1 MB (route content).
+    pub fn payload_too_large(msg: impl Into<String>) -> Self {
+        Self::PayloadTooLarge(msg.into())
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -89,6 +96,7 @@ impl IntoResponse for ApiError {
             }
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::InternalLeaky(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
         };
         // Jangan bocorkan detail error DB ke klien.
         let msg = match &self {

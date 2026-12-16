@@ -12,6 +12,7 @@ import RecentPage from "@/pages/Recent";
 import StarredPage from "@/pages/Starred";
 import SharedPage from "@/pages/Shared";
 import ProfilePage from "@/pages/Profile";
+import PreviewPage from "@/pages/Preview";
 
 function Splash() {
   return (
@@ -72,6 +73,15 @@ export default function App() {
       <Route path="/drive/starred" element={dash(<StarredPage />)} />
       <Route path="/drive/shared" element={dash(<SharedPage />)} />
       <Route path="/drive/profile" element={dash(<ProfilePage />)} />
+      {/* Preview full-screen: sesi wajib (middleware lama), tanpa shell. */}
+      <Route
+        path="/preview/:fileId"
+        element={
+          <Protected>
+            <PreviewPage />
+          </Protected>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

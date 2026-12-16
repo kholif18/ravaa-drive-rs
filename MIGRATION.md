@@ -81,6 +81,16 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       lama), `GET /api/activity` (limit empiris: default 50, cap 100, NaN → 500, negatif = `|n|`,
       filter `targetId`/`targetType`, include `user {email,fullName}`, non-admin hanya milik
       sendiri) — test `phase2_smoke` lulus (3 skenario)
+- [x] Batch 2 — **preview & editor teks** (bug "klik 2× text kembali ke folder"): route
+      `PUT /api/files/{fileId}/content` (guard izin owner/editor + share-token `edit` tanpa cek
+      `revokedAt`, concurrency guard `updatedAt` → 409, kuota delta, backup bytes lama jadi
+      FileVersion **path unik** + in-place write + prune 10 + rollback fs bila transaksi DB gagal,
+      400 non-string, 413 > 1 MB, `updateUserStorage` no-op), varian error
+      `ApiError::PayloadTooLarge`; frontend halaman `Preview.tsx` (full-screen tanpa shell,
+      ←/→ sibling, Escape dobel = keluar edit lalu tutup, star/share/versions/download/trash,
+      lightbox `PhotoLightbox` + route `/preview/:fileId` di App.tsx) — test `content_smoke`
+      lulus, E2E Playwright: klik 2× → `/preview/{id}`, edit → Save persist setelah buka ulang,
+      Escape → folder, 0 pageerror
 - [ ] Notes/notebooks/versions, todos/todo-lists
 - [ ] Photos timeline + **thumbnail** (image + fast_image_resize + shrink-on-load JPEG, disk cache — pola OxiCloud)
 - [ ] Search (SQLite FTS5, ganti LIKE), content index

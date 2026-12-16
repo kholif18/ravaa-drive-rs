@@ -2,6 +2,7 @@
 
 pub mod bytes;
 pub mod chunk;
+pub mod content;
 pub mod create;
 pub mod folders;
 pub mod item;

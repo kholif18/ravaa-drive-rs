@@ -101,6 +101,11 @@ pub fn build_app(state: AppState) -> Router {
             get(files::routes::bytes::download),
         )
         .route("/api/files/{fileId}/raw", get(files::routes::bytes::raw))
+        // Simpan teks — sesi ATAU `?token=` share edit (guard di handler).
+        .route(
+            "/api/files/{fileId}/content",
+            axum::routing::put(files::routes::content::put),
+        )
         .route("/api/folders", post(files::routes::folders::create));
 
     let max_body_size = state.config.max_body_size;
