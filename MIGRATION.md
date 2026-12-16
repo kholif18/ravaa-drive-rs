@@ -55,9 +55,14 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
 - [x] Auth sisa: `token` (buat token Android), `mobile-login`
 - [x] Files: list folder (cursor pagination + share-ancestor), create, upload multipart + **chunk resumable**, download, raw, rename, trash/restore/purge 30 hari, folders CRUD —
       smoke E2E lulus (409 `conflict.name`, keep-both, overwrite→versi, Range 206/ETag 304, quota 400)
-- [ ] Share: create/revoke LINK (token 43-char, password bcrypt, expiry, maxViews), resolve `/shared/:token`
+- [x] Share CRUD: create (LINK/email/group), list `?fileId=`, revoke/hapus, bulk-remove, `files/shared` —
+      test `share_smoke` lulus; quirk dipertahankan: shareToken LINK = `randomBytes(16)` hex 32-char,
+      body `visibility`/`password`/`expiresAt`/`maxViews` diabaikan route (variabel mati), DELETE balas
+      `{success:true}` tanpa data
+- [ ] Share resolve `/shared/:token` (halaman publik + password/expiry/maxViews di `validateLinkAccess`)
 - [x] Activity log (fire-and-forget)
-- [ ] Frontend Vite: login, drive (grid/list), folder view, trash, shared-link page, sidebar/layout
+- [ ] Frontend Vite: **batch A–C terport** (18 fondasi providers/ui/hooks/lib, layout shell+sidebar+header+mobile-nav+idle-logout, 19 komponen drive grid/list/action-bar/modals/upload-widget) —
+      sisa: halaman pages (`drive`, `folder/[id]`, `trash`, `recent/starred/shared`, preview) + route SPA
 - [x] Upload quota delta + storageUsed (`storageUsed` update = no-op, ikut quirk lama)
 
 ### Fase 2 — Fitur penuh

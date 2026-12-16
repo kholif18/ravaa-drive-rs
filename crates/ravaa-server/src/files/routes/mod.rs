@@ -6,6 +6,7 @@ pub mod create;
 pub mod folders;
 pub mod item;
 pub mod list;
+pub mod share;
 pub mod trash;
 pub mod upload;
 

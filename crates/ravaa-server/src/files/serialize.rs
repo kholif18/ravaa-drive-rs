@@ -13,7 +13,7 @@ use sqlx::Row;
 
 use crate::db::parse_dt;
 
-fn dt_to_iso(raw: &str) -> String {
+pub(crate) fn dt_to_iso(raw: &str) -> String {
     match parse_dt(raw) {
         Some(dt) => dt.to_rfc3339(),
         // format tak dikenal → teruskan apa adanya (jangan pernah panic di response)

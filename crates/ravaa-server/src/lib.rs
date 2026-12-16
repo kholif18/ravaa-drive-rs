@@ -14,7 +14,7 @@ pub mod web;
 
 use axum::{
     middleware,
-    routing::{any, get, post},
+    routing::{any, delete, get, post},
     Router,
 };
 use config::CorsOrigins;
@@ -66,6 +66,16 @@ pub fn build_app(state: AppState) -> Router {
                 .patch(files::routes::folders::patch)
                 .delete(files::routes::folders::delete),
         )
+        .route(
+            "/api/share",
+            get(files::routes::share::list).post(files::routes::share::create),
+        )
+        .route("/api/share/{shareId}", delete(files::routes::share::remove))
+        .route(
+            "/api/share/bulk-remove",
+            post(files::routes::share::bulk_remove),
+        )
+        .route("/api/files/shared", get(files::routes::share::shared_list))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
