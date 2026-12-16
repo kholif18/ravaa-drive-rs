@@ -3,8 +3,15 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "@/auth";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
 import LoginPage from "@/pages/Login";
 import DrivePage from "@/pages/Drive";
+import FolderPage from "@/pages/Folder";
+import TrashPage from "@/pages/Trash";
+import RecentPage from "@/pages/Recent";
+import StarredPage from "@/pages/Starred";
+import SharedPage from "@/pages/Shared";
+import ProfilePage from "@/pages/Profile";
 
 function Splash() {
   return (
@@ -26,6 +33,26 @@ function Protected({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Pengganti `app/(dashboard)/layout.tsx`: getServerAuth() → useAuth(),
+ * lalu bungkus halaman dengan DashboardShell (sidebar + header + mobile nav).
+ */
+function Dashboard({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Splash />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <DashboardShell user={user}>{children}</DashboardShell>;
+}
+
+/** Route dashboard terlindungi + ber-shell. */
+function dash(element: ReactNode) {
+  return (
+    <Protected>
+      <Dashboard>{element}</Dashboard>
+    </Protected>
+  );
+}
+
 /** "/" — mirror app/page.tsx: redirect ke drive bila sesi, ke login bila tidak. */
 function IndexRedirect() {
   const { user, loading } = useAuth();
@@ -38,14 +65,13 @@ export default function App() {
     <Routes>
       <Route path="/" element={<IndexRedirect />} />
       <Route path="/login" element={<LoginPage />} />
-      <Route
-        path="/drive"
-        element={
-          <Protected>
-            <DrivePage />
-          </Protected>
-        }
-      />
+      <Route path="/drive" element={dash(<DrivePage />)} />
+      <Route path="/drive/folder/:folderId" element={dash(<FolderPage />)} />
+      <Route path="/drive/trash" element={dash(<TrashPage />)} />
+      <Route path="/drive/recent" element={dash(<RecentPage />)} />
+      <Route path="/drive/starred" element={dash(<StarredPage />)} />
+      <Route path="/drive/shared" element={dash(<SharedPage />)} />
+      <Route path="/drive/profile" element={dash(<ProfilePage />)} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

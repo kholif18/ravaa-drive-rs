@@ -63,8 +63,10 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       expiry→410, note→410; quirk: `revokedAt`/`maxViews` tak dicek di rute ini) —
       test `shared_resolve_flow` lulus
 - [x] Activity log (fire-and-forget)
-- [ ] Frontend Vite: **batch A–C terport** (18 fondasi providers/ui/hooks/lib, layout shell+sidebar+header+mobile-nav+idle-logout, 19 komponen drive grid/list/action-bar/modals/upload-widget) —
-      sisa: halaman pages (`drive`, `folder/[id]`, `trash`, `recent/starred/shared`, preview) + route SPA
+- [x] Frontend Vite Fase 1: **batch A–D** — 18 fondasi providers/ui/hooks/lib, layout shell+
+      sidebar+header+mobile-nav+idle-logout, 19 komponen drive, 7 halaman (drive, folder/:id,
+      trash, recent, starred, shared, profile) + wiring route SPA (DashboardShell + guard) —
+      `npm run build` ✓, oxlint 0 error; sisa: halaman preview/shared-link publik, photos/notes/todos
 - [x] Upload quota delta + storageUsed (`storageUsed` update = no-op, ikut quirk lama)
 
 ### Fase 2 — Fitur penuh
