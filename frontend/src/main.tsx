@@ -4,15 +4,23 @@ import { BrowserRouter } from "react-router-dom";
 import "./index.css";
 import App from "./App";
 import { ThemeProvider } from "@/components/providers/theme-provider";
+import { ToastProvider } from "@/components/providers/toast-provider";
+import { UploadProvider } from "@/components/providers/upload-provider";
 import { AuthProvider } from "@/auth";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    {/* Urutan ikut app/layout.tsx lama: Theme > Toast > Upload (widget
+        upload global agar tetap jalan saat navigasi halaman). */}
     <ThemeProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
+        <ToastProvider>
+          <UploadProvider>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </UploadProvider>
+        </ToastProvider>
       </AuthProvider>
     </ThemeProvider>
   </StrictMode>,
