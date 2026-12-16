@@ -37,6 +37,7 @@ jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 bcrypt = "0.16"
 sha2 = "0.11"
 rand = "0.9"
+base64 = "0.22"
 
 # serde
 serde = { version = "1", features = ["derive"] }

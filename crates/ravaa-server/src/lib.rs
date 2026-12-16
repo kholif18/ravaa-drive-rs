@@ -27,7 +27,9 @@ pub fn build_app(state: AppState) -> Router {
     let api_public = Router::new()
         .route("/api/health", get(auth::routes::health))
         .route("/api/auth/login", post(auth::routes::login))
-        .route("/api/auth/logout", post(auth::routes::logout));
+        .route("/api/auth/logout", post(auth::routes::logout))
+        .route("/api/auth/token", post(auth::routes::validate_token))
+        .route("/api/auth/mobile-login", post(auth::routes::mobile_login));
 
     let api_protected = Router::new()
         .route("/api/auth/me", get(auth::routes::me))
