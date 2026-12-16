@@ -2,10 +2,12 @@
 //! Library crate: semua modul + rakitan router (`build_app`), dipakai binary
 //! `ravaa-drive` (main.rs) dan integration test.
 
+pub mod activity;
 pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod files;
 pub mod state;
 pub mod util;
 pub mod web;

@@ -41,7 +41,8 @@ base64 = "0.22"
 
 # serde
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order → urutan kunci JSON = urutan insert = urutan kolom Prisma lama
+serde_json = { version = "1", features = ["preserve_order"] }
 
 # time & ids
 chrono = "0.4"
