@@ -91,7 +91,33 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       lightbox `PhotoLightbox` + route `/preview/:fileId` di App.tsx) — test `content_smoke`
       lulus, E2E Playwright: klik 2× → `/preview/{id}`, edit → Save persist setelah buka ulang,
       Escape → folder, 0 pageerror
-- [ ] Notes/notebooks/versions, todos/todo-lists
+- [x] Batch 3 — **notes & tasks**: helper `plugin.rs` (`hasPlugin`/`requirePlugin` — admin lolos,
+      user wajib `UserPlugin enabled=1`, gagal → 403 `"Plugin {id} not enabled for this user"`;
+      quirk: gate hanya di collection routes, rute `[id]` TANPA cek plugin). Backend `notes.rs`
+      (12 handler): notebooks GET (include `children` 1 tingkat)/POST (validasi kedalaman maks
+      3 level, self-check dulu), PATCH collection (self-check sebelum parent + `slice` name 100 /
+      color 20) **beda** dari PATCH `[id]` (parent dulu, `String()` mentah tanpa slice), DELETE
+      (note → All Notes, anak → parent terhapus), `GET /api/notes` (limit
+      `Math.min(parseInt(raw||"100"),100)`: NaN → 500 `"Internal error"` (pesan khas rute ini),
+      negatif → `|n|` LIMIT, `limit=0` → kunci `nextCursor` hilang dari JSON, cursor telanjang,
+      keyset ROW_NUMBER `isPinned DESC, updatedAt DESC`), POST (`title||"Untitled"` slice 200,
+      content slice 100k, tags slice 500, notebookId validasi → 400), GET `[id]` (+`notebook`
+      include selalu ada, `null` bila tanpa), PATCH (lookup dulu → 404 sebelum baca body, trim
+      title, `updatedAt` bump), DELETE soft / `permanent` / `restore`. `todos.rs` (8 handler):
+      lists GET (+`_count.todos`)/POST (name slice 100), PATCH (color non-string → 500 ala
+      Prisma), DELETE (FK `Todo.listId` SET NULL), `GET /api/todos` (urutan
+      `isCompleted ASC, priority DESC, dueDate ASC, createdAt DESC` — priority teks → DESC
+      leksikografik MEDIUM>LOW>HIGH, quirk dipertahankan), POST (priority whitelist fallback
+      MEDIUM, `dueDate` Invalid Date → 500, activity `create`/`todo` fire-and-forget), PATCH
+      (priority invalid diabaikan, `dueDate` falsy → NULL), DELETE hard. Frontend `Notes.tsx`
+      (port 1237 baris: auto-seed panduan, tree notebook drag&drop 2 level, toolbar markdown +
+      undo/redo per note, preview ReactMarkdown+rehype-sanitize (task checkbox inline),
+      internal link `[[..]]`, context menu, chips tags, trash/restore/permanent) + `Todos.tsx`
+      (215 baris), `move-note-dialog`, `share-note-dialog` (deps baru `rehype-raw`,
+      `rehype-sanitize`), route `/notes` + `/todos` di App.tsx, baris `UserPlugin` notes/tasks
+      disisipkan untuk user demo — test `notes_smoke` + `todos_smoke` lulus, gate
+      fmt/clippy/test hijau, E2E Playwright: seed → edit → Save persist setelah reload, buat
+      note/notebook/list/task, toggle completed persist, 0 pageerror, 0 API error
 - [ ] Photos timeline + **thumbnail** (image + fast_image_resize + shrink-on-load JPEG, disk cache — pola OxiCloud)
 - [ ] Search (SQLite FTS5, ganti LIKE), content index
 - [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats

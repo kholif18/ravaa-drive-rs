@@ -8,14 +8,17 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod files;
+pub mod notes;
+pub mod plugin;
 pub mod state;
+pub mod todos;
 pub mod user;
 pub mod util;
 pub mod web;
 
 use axum::{
     middleware,
-    routing::{any, delete, get, post},
+    routing::{any, delete, get, patch, post},
     Router,
 };
 use config::CorsOrigins;
@@ -40,6 +43,43 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/me", get(auth::routes::me))
         .route("/api/user/plugins", get(user::plugins))
         .route("/api/activity", get(activity::list))
+        // Notes & notebooks (gate plugin di dalam handler, mirror lama).
+        .route(
+            "/api/notebooks",
+            get(notes::notebooks_get)
+                .post(notes::notebooks_post)
+                .patch(notes::notebooks_patch),
+        )
+        .route(
+            "/api/notebooks/{id}",
+            patch(notes::notebook_patch).delete(notes::notebook_delete),
+        )
+        .route("/api/notes", get(notes::notes_get).post(notes::notes_post))
+        .route(
+            "/api/notes/{id}",
+            get(notes::note_get)
+                .patch(notes::note_patch)
+                .delete(notes::note_delete),
+        )
+        .route("/api/notes/{id}/permanent", delete(notes::note_permanent))
+        .route("/api/notes/{id}/restore", post(notes::note_restore))
+        // Todos & todo-lists.
+        .route(
+            "/api/todo-lists",
+            get(todos::lists_get).post(todos::lists_create),
+        )
+        .route(
+            "/api/todo-lists/{id}",
+            patch(todos::list_patch).delete(todos::list_delete),
+        )
+        .route(
+            "/api/todos",
+            get(todos::todos_get).post(todos::todos_create),
+        )
+        .route(
+            "/api/todos/{id}",
+            patch(todos::todo_patch).delete(todos::todo_delete),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

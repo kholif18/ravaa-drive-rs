@@ -13,6 +13,8 @@ import StarredPage from "@/pages/Starred";
 import SharedPage from "@/pages/Shared";
 import ProfilePage from "@/pages/Profile";
 import PreviewPage from "@/pages/Preview";
+import NotesPage from "@/pages/Notes";
+import TodosPage from "@/pages/Todos";
 
 function Splash() {
   return (
@@ -73,6 +75,9 @@ export default function App() {
       <Route path="/drive/starred" element={dash(<StarredPage />)} />
       <Route path="/drive/shared" element={dash(<SharedPage />)} />
       <Route path="/drive/profile" element={dash(<ProfilePage />)} />
+      {/* Notes & Tasks — mirror app/(dashboard)/{notes,todos}/page.tsx. */}
+      <Route path="/notes" element={dash(<NotesPage />)} />
+      <Route path="/todos" element={dash(<TodosPage />)} />
       {/* Preview full-screen: sesi wajib (middleware lama), tanpa shell. */}
       <Route
         path="/preview/:fileId"
