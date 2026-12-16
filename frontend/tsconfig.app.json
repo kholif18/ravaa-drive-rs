@@ -22,6 +22,10 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
 
+    /* @types/node dibutuhkan global `process` di src/lib/cookie.ts
+     * (sumber memakai process.env.NODE_ENV; compiler menyarankan ini). */
+    "types": ["node"],
+
     /* Alias "@" → src (sama seperti repo Next.js lama) */
     "paths": {
       "@/*": ["./src/*"]

@@ -1,0 +1,877 @@
+import { useState, useRef, useCallback, useEffect, useImperativeHandle } from "react";
+import { X, ChevronUp, ChevronDown, CheckCircle, AlertCircle, Copy, RefreshCw, XCircle, SkipForward } from "lucide-react";
+import { formatFileSize } from "@/lib/utils";
+import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
+import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
+
+type ConflictMode =
+  | "overwrite"
+  | "keep-both"
+  | "skip"
+  | "overwrite-all"
+  | "keep-both-all"
+  | "skip-all"
+  | "cancel";
+
+interface UploadItem {
+  id: string;
+  file: File;
+  relativePath?: string;
+  progress: number;
+  status: "pending" | "uploading" | "success" | "error" | "paused";
+  error?: string;
+  isFolderUpload?: boolean;
+}
+
+export interface UploadWidgetHandle {
+  addFiles: (files: FileList | File[], folderMode?: boolean) => void;
+  openFilePicker: () => void;
+  openFolderPicker: () => void;
+}
+
+interface UploadWidgetProps {
+  folderId: string | null;
+  /**
+   * Public share token for anonymous uploads (edit-shared link). When set,
+   * every upload request is signed with `?token=`. Null for authenticated
+   * dashboard uploads.
+   */
+  token?: string | null;
+  onUploadComplete?: () => void;
+  /** Called with true while any upload is pending/in-flight (idle logout). */
+  onActiveChange?: (active: boolean) => void;
+  ref?: React.Ref<UploadWidgetHandle>;
+}
+
+export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange, ref }: UploadWidgetProps) {
+  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [isExpanded, setIsExpanded] = useState(true);
+  const [isVisible, setIsVisible] = useState(false);
+  const [, setIsFolderMode] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const uploadingRef = useRef(false);
+  // Cancel-all: the in-flight XHR (aborted on cancel) + a flag the
+  // sequential loop checks between files so nothing new starts.
+  const activeXhrRef = useRef<XMLHttpRequest | null>(null);
+  const cancelRequestedRef = useRef(false);
+  const pauseRequestedRef = useRef<string | null>(null);
+  // Conflict dialog: the upload is paused until the user picks an action.
+  const [conflictName, setConflictName] = useState<string | null>(null);
+  const conflictResolveRef = useRef<((mode: ConflictMode) => void) | null>(null);
+  // "Apply to all" choice for this upload run — later conflicts resolve
+  // silently with this mode instead of asking again. Reset per run.
+  const bulkConflictRef = useRef<"overwrite" | "keep-both" | "skip" | null>(null);
+
+  const pendingCount = uploads.filter((u) => u.status === "pending").length;
+  const uploadingCount = uploads.filter((u) => u.status === "uploading").length;
+  const pausedCount = uploads.filter((u) => u.status === "paused").length;
+  const activeCount = pendingCount + uploadingCount + pausedCount;
+  const overallProgress =
+    uploads.length > 0
+      ? Math.round(uploads.reduce((sum, u) => sum + u.progress, 0) / uploads.length)
+      : 0;
+
+  // Tell the provider whether an upload is active (used by IdleLogout so a
+  // long upload keeps the session alive even without user interaction).
+  useEffect(() => {
+    onActiveChange?.(activeCount > 0);
+  }, [activeCount, onActiveChange]);
+
+  const addFiles = useCallback(
+    (files: FileList | File[], folderMode = false) => {
+      const newUploads = Array.from(files).map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        file,
+        relativePath: (file as any).webkitRelativePath || undefined,
+        progress: 0,
+        status: "pending" as const,
+        isFolderUpload: folderMode,
+      }));
+      setUploads((prev) => [...prev, ...newUploads]);
+      setIsVisible(true);
+      if (folderMode) setIsFolderMode(true);
+    },
+    []
+  );
+
+  const openFilePicker = useCallback(() => {
+    cancelRequestedRef.current = false;
+    fileInputRef.current?.click();
+  }, []);
+
+  const openFolderPicker = useCallback(() => {
+    cancelRequestedRef.current = false;
+    folderInputRef.current?.click();
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({ addFiles, openFilePicker, openFolderPicker }),
+    [addFiles, openFilePicker, openFolderPicker]
+  );
+
+  // XHR-based upload with real progress events — fetch() has no upload progress.
+  const uploadWithProgress = (
+    url: string,
+    formData: FormData,
+    onProgress: (percent: number) => void
+  ) =>
+    new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      activeXhrRef.current = xhr;
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          onProgress(Math.round((e.loaded / e.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        if (activeXhrRef.current === xhr) activeXhrRef.current = null;
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && data.success) {
+            resolve();
+          } else {
+            // Attach status + body so callers can react to 409 conflicts.
+            const error = new Error(data.error || `Upload failed (${xhr.status})`) as Error & {
+              status?: number;
+              data?: unknown;
+            };
+            error.status = xhr.status;
+            error.data = data;
+            reject(error);
+          }
+        } catch {
+          const error = new Error(`Upload failed (${xhr.status})`) as Error & {
+            status?: number;
+            data?: unknown;
+          };
+          error.status = xhr.status;
+          reject(error);
+        }
+      };
+
+      xhr.onerror = () => {
+        if (activeXhrRef.current === xhr) activeXhrRef.current = null;
+        reject(new Error("Network error"));
+      };
+
+      xhr.onabort = () => {
+        if (activeXhrRef.current === xhr) activeXhrRef.current = null;
+        if (pauseRequestedRef.current) {
+          const pausedId = pauseRequestedRef.current;
+          pauseRequestedRef.current = null;
+          const err = new Error("Upload paused") as Error & { paused?: boolean; pausedId?: string };
+          err.paused = true;
+          err.pausedId = pausedId;
+          reject(err);
+        } else {
+          reject(new Error("Upload aborted"));
+        }
+      };
+
+      xhr.send(formData);
+    });
+
+  // Pauses the current upload and asks the user how to handle a name conflict.
+  const waitForConflictResolution = useCallback(
+    (name: string) =>
+      new Promise<ConflictMode>((resolve) => {
+        conflictResolveRef.current = resolve;
+        setConflictName(name);
+      }),
+    []
+  );
+
+  const resolveConflict = useCallback((mode: ConflictMode) => {
+    conflictResolveRef.current?.(mode);
+    conflictResolveRef.current = null;
+    setConflictName(null);
+  }, []);
+
+  // Pause single upload: abort XHR and mark as paused (resume = restart from 0, HOME simple)
+  const handlePause = useCallback((id: string) => {
+    const uploading = uploads.find((u) => u.id === id && u.status === "uploading");
+    if (uploading) {
+      pauseRequestedRef.current = id;
+      activeXhrRef.current?.abort();
+    } else {
+      setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: "paused" as const } : u)));
+    }
+  }, [uploads]);
+
+  const handleResume = useCallback((id: string) => {
+    setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: "pending" as const, progress: 0 } : u)));
+    setTimeout(() => {
+      if (!uploadingRef.current) {
+      }
+    }, 0);
+  }, []);
+
+  const handlePauseAll = useCallback(() => {
+    const uploadingIds = uploads.filter((u) => u.status === "uploading").map((u) => u.id);
+    if (uploadingIds.length > 0) {
+      // pause the in-flight XHR first
+      const first = uploadingIds[0];
+      pauseRequestedRef.current = first;
+      activeXhrRef.current?.abort();
+    }
+    // pending juga jadi paused
+    setUploads((prev) => prev.map((u) => (u.status === "pending" || u.status === "uploading") ? { ...u, status: "paused" as const } : u));
+  }, [uploads]);
+
+  const handleResumeAll = useCallback(() => {
+    setUploads((prev) => prev.map((u) => (u.status === "paused" ? { ...u, status: "pending" as const, progress: 0 } : u)));
+  }, []);
+
+  // Cancel every upload: abort the in-flight XHR, drop pending/active items,
+  // stop the sequential loop, and dismiss a pending conflict dialog.
+  const handleCancelAll = useCallback(() => {
+    cancelRequestedRef.current = true;
+    pauseRequestedRef.current = null;
+    activeXhrRef.current?.abort();
+    activeXhrRef.current = null;
+    setUploads((prev) =>
+      prev.filter((u) => u.status !== "pending" && u.status !== "uploading" && u.status !== "paused")
+    );
+    uploadingRef.current = false;
+    conflictResolveRef.current?.("cancel");
+    conflictResolveRef.current = null;
+    setConflictName(null);
+  }, []);
+
+  // Sign requests with the public share token when uploading anonymously
+  // into an edit-shared public link (null for dashboard uploads).
+  const uploadUrl = (path: string) =>
+    token ? `${path}?token=${encodeURIComponent(token)}` : path;
+
+  const CHUNK_SIZE = 2 * 1024 * 1024;
+  const uploadSingleFile = async (
+    item: UploadItem,
+    mode?: "overwrite" | "keep-both"
+  ): Promise<void> => {
+    if (cancelRequestedRef.current) return;
+    // Chunked resumable for files > 2MB (true resume, not restart)
+    if (item.file.size > CHUNK_SIZE && !mode) {
+      const totalChunks = Math.ceil(item.file.size / CHUNK_SIZE);
+      // Resume: ask server offset
+      let offset = 0;
+      try {
+        const r = await fetch(uploadUrl(`/api/files/chunk?fileId=${encodeURIComponent(item.id)}`), { cache: "no-store" });
+        const j = await r.json().catch(() => null);
+        if (j?.success) offset = Number(j.data?.offset || 0);
+      } catch {}
+      let startChunk = Math.floor(offset / CHUNK_SIZE);
+      // clamp progress to already uploaded
+      if (offset > 0) {
+        setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, progress: Math.round((offset / item.file.size) * 100) } : u)));
+      }
+      for (let i = startChunk; i < totalChunks; i++) {
+        if (cancelRequestedRef.current) return;
+        if (pauseRequestedRef.current === item.id) {
+          setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
+          pauseRequestedRef.current = null;
+          return;
+        }
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(start + CHUNK_SIZE, item.file.size);
+        const chunk = item.file.slice(start, end);
+        const formData = new FormData();
+        formData.append("chunk", chunk);
+        formData.append("fileId", item.id);
+        formData.append("chunkIndex", String(i));
+        formData.append("totalChunks", String(totalChunks));
+        formData.append("fileName", item.file.name);
+        if (folderId) formData.append("folderId", folderId);
+        try {
+          await uploadWithProgress(uploadUrl("/api/files/chunk"), formData, (chunkPct) => {
+            const overall = Math.round(((i * CHUNK_SIZE + (chunkPct / 100) * (end - start)) / item.file.size) * 100);
+            setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, progress: overall } : u)));
+          });
+        } catch (e) {
+          if ((e as { paused?: boolean }).paused) {
+            setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
+            return;
+          }
+          throw e;
+        }
+      }
+      return;
+    }
+    const formData = new FormData();
+    formData.append("file", item.file);
+    if (folderId) {
+      formData.append("folderId", folderId);
+    }
+    if (mode) {
+      formData.append("mode", mode);
+    }
+
+    try {
+      await uploadWithProgress(uploadUrl("/api/files/upload"), formData, (percent) => {
+        setUploads((prev) =>
+          prev.map((u) => (u.id === item.id ? { ...u, progress: percent } : u))
+        );
+      });
+    } catch (error) {
+      if ((error as { paused?: boolean }).paused) {
+        setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
+        return;
+      }
+      // Name already taken and no mode chosen yet → ask the user.
+      if ((error as { status?: number }).status === 409) {
+        // "Apply to all" already chosen for this run → resolve silently.
+        const bulk = bulkConflictRef.current;
+        if (bulk === "overwrite" || bulk === "keep-both") {
+          return uploadSingleFile(item, bulk);
+        }
+        if (bulk === "skip") {
+          setUploads((prev) => prev.filter((u) => u.id !== item.id));
+          return;
+        }
+
+        const choice = await waitForConflictResolution(item.file.name);
+        if (cancelRequestedRef.current) return; // cancelled while dialog open
+        if (choice === "cancel") {
+          // Cancel = stop the ENTIRE upload (all files), not just this one.
+          handleCancelAll();
+          return;
+        }
+        if (choice === "skip") {
+          // Skip just this file, keep uploading the rest.
+          setUploads((prev) => prev.filter((u) => u.id !== item.id));
+          return;
+        }
+        if (choice === "skip-all") {
+          bulkConflictRef.current = "skip";
+          setUploads((prev) => prev.filter((u) => u.id !== item.id));
+          return;
+        }
+        if (choice === "overwrite-all" || choice === "keep-both-all") {
+          bulkConflictRef.current = choice === "overwrite-all" ? "overwrite" : "keep-both";
+          return uploadSingleFile(item, bulkConflictRef.current);
+        }
+        // overwrite | keep-both → this file only, next conflict asks again.
+        return uploadSingleFile(item, choice);
+      }
+      throw error;
+    }
+  };
+
+  const uploadFolderFiles = async (
+    items: UploadItem[],
+    mode?: "overwrite" | "keep-both" | "skip"
+  ): Promise<void> => {
+    if (cancelRequestedRef.current) return;
+    const formData = new FormData();
+
+    for (const item of items) {
+      formData.append("files", item.file);
+      formData.append("paths", item.relativePath || item.file.name);
+    }
+
+    if (folderId) {
+      formData.append("rootFolderId", folderId);
+    }
+    if (mode) {
+      formData.append("mode", mode);
+    }
+
+    try {
+      // One request for the whole folder — XHR gives overall progress;
+      // mirror it on every item of the batch.
+      await uploadWithProgress(uploadUrl("/api/files/upload-folder"), formData, (percent) => {
+        setUploads((prev) =>
+          prev.map((u) =>
+            items.some((item) => item.id === u.id) ? { ...u, progress: percent } : u
+          )
+        );
+      });
+
+      // Mark all as success
+      setUploads((prev) =>
+        prev.map((u) =>
+          items.some((item) => item.id === u.id)
+            ? { ...u, status: "success", progress: 100 }
+            : u
+        )
+      );
+      } catch (error) {
+      if ((error as { paused?: boolean }).paused) {
+        // Pause folder batch → semua item jadi paused
+        setUploads((prev) => prev.map((u) => items.some((it) => it.id === u.id) ? { ...u, status: "paused" as const } : u));
+        return;
+      }
+      // First conflict in the batch → ask the user once; the chosen mode
+      // applies to the whole folder upload.
+      if ((error as { status?: number }).status === 409) {
+        const conflictData = (error as { data?: { conflict?: { name?: string } } }).data;
+        const name = conflictData?.conflict?.name || items[0]?.file.name || "file";
+
+        // "Apply to all" already chosen for this run → resolve silently.
+        const bulk = bulkConflictRef.current;
+        if (bulk === "overwrite" || bulk === "keep-both") {
+          return uploadFolderFiles(items, bulk);
+        }
+        if (bulk === "skip") {
+          // Server-side skip: one request, conflicting files untouched.
+          return uploadFolderFiles(items, "skip");
+        }
+
+        const choice = await waitForConflictResolution(name);
+        if (cancelRequestedRef.current) return; // cancelled while dialog open
+        if (choice === "cancel") {
+          // Cancel = stop the ENTIRE upload (all files), not just this batch.
+          handleCancelAll();
+          return;
+        }
+        if (choice === "skip") {
+          // Skip only the conflicting file, keep the rest — drop it from
+          // this batch and retry WITHOUT a mode so the next conflict asks.
+          const remaining = items.filter((item) => item.file.name !== name);
+          if (remaining.length === 0) {
+            setUploads((prev) => prev.filter((u) => !items.some((item) => item.id === u.id)));
+            return;
+          }
+          return uploadFolderFiles(remaining);
+        }
+        if (choice === "skip-all") {
+          bulkConflictRef.current = "skip";
+          return uploadFolderFiles(items, "skip");
+        }
+        if (choice === "overwrite-all" || choice === "keep-both-all") {
+          bulkConflictRef.current = choice === "overwrite-all" ? "overwrite" : "keep-both";
+          return uploadFolderFiles(items, bulkConflictRef.current);
+        }
+        // overwrite | keep-both → whole batch (single request), as before.
+        return uploadFolderFiles(items, choice);
+      }
+      throw error;
+    }
+  };
+
+  const startUpload = useCallback(async () => {
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
+    cancelRequestedRef.current = false;
+    // "Apply to all" is per run — a fresh queue starts asking again.
+    bulkConflictRef.current = null;
+
+    const pendingItems = uploads.filter((u) => u.status === "pending");
+
+    if (pendingItems.length === 0) {
+      uploadingRef.current = false;
+      return;
+    }
+
+    // Mark all pending as uploading
+    setUploads((prev) =>
+      prev.map((u) => (u.status === "pending" ? { ...u, status: "uploading" } : u))
+    );
+
+    try {
+      // Check if any file has a relativePath (folder upload)
+      const hasFolderFiles = pendingItems.some((u) => u.relativePath);
+
+      if (hasFolderFiles) {
+        // Upload all folder files in one batch
+        await uploadFolderFiles(pendingItems);
+      } else {
+        // Upload files paralel 5 sekaligus (bukan 1 per 1)
+        const CONCURRENCY = 5;
+        const queue = [...pendingItems];
+        const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
+          while (queue.length) {
+            if (cancelRequestedRef.current) break;
+            const next = queue.shift();
+            if (!next) break;
+            // tetap upload karena status sudah "uploading" di atas
+            await uploadSingleFile(next);
+            setUploads((prev) => {
+              const cur = prev.find((u) => u.id === next.id);
+              if (cur?.status === "paused") return prev;
+              const isError = cur?.status === "error";
+              if (isError) return prev;
+              return prev.map((u) =>
+                u.id === next.id ? { ...u, status: "success", progress: 100 } : u
+              );
+            });
+          }
+        });
+        await Promise.all(workers);
+      }
+    } catch (error) {
+      // Cancelled uploads already had their items removed by handleCancelAll
+      // — don't mark anything as an error (and don't refresh).
+      if (cancelRequestedRef.current) {
+        uploadingRef.current = false;
+        return;
+      }
+      setUploads((prev) =>
+        prev.map((u) =>
+          u.status === "uploading"
+            ? {
+                ...u,
+                status: "error",
+                error: error instanceof Error ? error.message : "Upload failed",
+              }
+            : u
+        )
+      );
+    }
+
+    uploadingRef.current = false;
+    onUploadComplete?.();
+  }, [uploads, folderId, token, onUploadComplete]);
+
+  useEffect(() => {
+    if (pendingCount > 0 && !uploadingRef.current) {
+      startUpload();
+    }
+  }, [uploads, pendingCount, startUpload]);
+
+  const removeItem = (id: string) => {
+    setUploads((prev) => prev.filter((u) => u.id !== id));
+  };
+
+  const clearCompleted = () => {
+    setUploads((prev) => prev.filter((u) => u.status !== "success" && u.status !== "error"));
+  };
+
+  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      addFiles(e.target.files, false);
+      e.target.value = "";
+    }
+  };
+
+  const handleFolderInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      addFiles(e.target.files, true);
+      e.target.value = "";
+    }
+  };
+
+  // Expose addFiles and openFilePicker via global function — MUST be before any early return
+  useEffect(() => {
+    (window as any).__uploadWidget = { addFiles, openFilePicker, openFolderPicker };
+    return () => {
+      delete (window as any).__uploadWidget;
+    };
+  }, [addFiles, openFilePicker, openFolderPicker]);
+
+  if (!isVisible && uploads.length === 0) {
+    return (
+      <>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          onChange={handleFileInput}
+          className="hidden"
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          // @ts-ignore - webkitdirectory is not in the type definitions
+          webkitdirectory=""
+          onChange={handleFolderInput}
+          className="hidden"
+        />
+      </>
+    );
+  }
+
+  const isAllDone = uploads.length > 0 && activeCount === 0;
+
+  // Get display name (show folder path if available)
+  const getDisplayName = (item: UploadItem) => {
+    if (item.relativePath) {
+      // Show relative path but truncate
+      const parts = item.relativePath.split("/");
+      if (parts.length > 2) {
+        return `.../${parts.slice(-2).join("/")}`;
+      }
+      return item.relativePath;
+    }
+    return item.file.name;
+  };
+
+  return (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        onChange={handleFileInput}
+        className="hidden"
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        // @ts-ignore - webkitdirectory is not in the type definitions
+        webkitdirectory=""
+        onChange={handleFolderInput}
+        className="hidden"
+      />
+
+      {/* Floating widget */}
+      <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-50 md:bottom-4">
+        <div className="bg-[#1A1A1A] border border-white/[0.04] rounded-xl shadow-2xl w-80 max-w-[calc(100vw-2rem)] overflow-hidden transition-all duration-200">
+          {/* Header */}
+          <div
+            className="flex items-center justify-between px-4 py-2.5 bg-[#1A1A1A] cursor-pointer select-none"
+            onClick={() => setIsExpanded(!isExpanded)}
+          >
+            <div className="flex items-center gap-2">
+              {activeCount > 0 ? (
+                <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+              ) : isAllDone ? (
+                <CheckCircle className="w-5 h-5 text-green-400" />
+              ) : (
+                <KoraFileIcon name="file" mimeType="" className="w-5 h-5" />
+              )}
+              <span className="text-sm font-medium text-white">
+                {activeCount > 0
+                  ? `Uploading ${uploads.length} file${uploads.length > 1 ? "s" : ""}`
+                  : isAllDone
+                  ? "Upload complete"
+                  : `${uploads.length} file${uploads.length > 1 ? "s" : ""}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              {uploadingCount > 0 && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePauseAll();
+                  }}
+                  title="Pause all"
+                  className="p-1 text-zinc-400 hover:text-amber-400 rounded transition-colors"
+                >
+                  <span className="w-3 h-3 flex gap-0.5 items-center justify-center"><span className="w-0.5 h-3 bg-current rounded" /><span className="w-0.5 h-3 bg-current rounded" /></span>
+                </button>
+              )}
+              {pausedCount > 0 && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleResumeAll();
+                  }}
+                  title="Resume all"
+                  className="p-1 text-amber-400 hover:text-blue-400 rounded transition-colors"
+                >
+                  <span className="w-0 h-0 border-l-[7px] border-l-current border-y-[5px] border-y-transparent ml-0.5 block" />
+                </button>
+              )}
+              {activeCount > 0 && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCancelAll();
+                  }}
+                  title="Cancel all uploads"
+                  className="p-1 text-zinc-400 hover:text-red-400 rounded transition-colors"
+                >
+                  <XCircle className="w-4 h-4" />
+                </button>
+              )}
+              {isAllDone && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    clearCompleted();
+                    setIsVisible(false);
+                    setIsFolderMode(false);
+                  }}
+                  className="p-1 text-zinc-400 hover:text-slate-900 rounded transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button className="p-1 text-zinc-400 hover:text-slate-900 rounded transition-colors">
+                {isExpanded ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronUp className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Overall progress bar */}
+          {activeCount > 0 && (
+            <div className="h-0.5 bg-[#232323]">
+              <div
+                className="h-full bg-blue-500 transition-all duration-300"
+                style={{ width: `${overallProgress}%` }}
+              />
+            </div>
+          )}
+
+          {/* File list */}
+          {isExpanded && (
+            <div className="max-h-60 overflow-y-auto divide-y divide-white/5/50">
+              {uploads.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-3 px-4 py-2 hover:bg-[#232323]/30 transition-colors"
+                >
+                  <div className="w-8 h-8 rounded-md bg-[#232323]/50 flex items-center justify-center shrink-0">
+                    {item.status === "success" ? (
+                      <CheckCircle className="w-4 h-4 text-green-400" />
+                    ) : item.status === "error" ? (
+                      <AlertCircle className="w-4 h-4 text-red-400" />
+                    ) : item.status === "uploading" ? (
+                      <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                    ) : item.relativePath ? (
+                      <KoraFolderIcon className="w-5 h-5" />
+                    ) : (
+                      <KoraFileIcon name={item.file.name} mimeType={item.file.type || ""} className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs text-white truncate">{getDisplayName(item)}</p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <p className="text-[10px] text-zinc-500">
+                        {formatFileSize(item.file.size)}
+                      </p>
+                      {item.status === "uploading" && (
+                        <p className="text-[10px] text-blue-400">{item.progress}%</p>
+                      )}
+                      {item.status === "paused" && (
+                        <p className="text-[10px] text-amber-400">Paused {item.progress}%</p>
+                      )}
+                      {item.status === "error" && (
+                        <p className="text-[10px] text-red-400">{item.error}</p>
+                      )}
+                    </div>
+                    {(item.status === "uploading" || item.status === "paused") && (
+                      <div className="h-0.5 bg-[#232323] rounded-full mt-1">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${item.status === "paused" ? "bg-amber-500" : "bg-blue-500"}`}
+                          style={{ width: `${item.progress}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {item.status === "uploading" && (
+                    <button
+                      onClick={() => handlePause(item.id)}
+                      title="Pause"
+                      className="p-1 text-zinc-400 hover:text-amber-400 rounded transition-colors shrink-0"
+                    >
+                      <span className="w-3 h-3 flex gap-0.5 items-center justify-center"><span className="w-0.5 h-3 bg-current rounded" /><span className="w-0.5 h-3 bg-current rounded" /></span>
+                    </button>
+                  )}
+                  {item.status === "paused" && (
+                    <button
+                      onClick={() => handleResume(item.id)}
+                      title="Resume"
+                      className="p-1 text-amber-400 hover:text-blue-400 rounded transition-colors shrink-0"
+                    >
+                      <span className="w-0 h-0 border-l-[6px] border-l-current border-y-[4px] border-y-transparent ml-0.5" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => removeItem(item.id)}
+                    className="p-0.5 text-zinc-500 hover:text-slate-900 rounded transition-colors shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Name-conflict confirmation dialog */}
+      {conflictName && (
+        <Modal onClose={() => resolveConflict("cancel")} size="md">
+          <ModalHeader title="File already exists" onClose={() => resolveConflict("cancel")} />
+          <ModalBody className="px-4 py-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-white break-all">"{conflictName}"</p>
+                <p className="text-xs text-zinc-400 mt-1">
+                  A file with this name already exists in this folder. What would you like to do?
+                </p>
+                <p className="text-[11px] text-zinc-500 mt-2">
+                  <span className="text-zinc-300">Overwrite</span> — the old file is saved as a
+                  version in the version history.
+                </p>
+              </div>
+            </div>
+          </ModalBody>
+          <ModalFooter className="flex flex-col items-stretch justify-start gap-1.5">
+            {/* This file only */}
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => resolveConflict("skip")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-200 bg-[#232323] hover:bg-zinc-700 rounded-lg transition-colors"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+                Skip
+              </button>
+              <button
+                onClick={() => resolveConflict("keep-both")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-white bg-[#232323] hover:bg-zinc-700 rounded-lg transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Keep both
+              </button>
+              <button
+                onClick={() => resolveConflict("overwrite")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Overwrite
+              </button>
+            </div>
+            {/* Apply to every remaining conflict */}
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => resolveConflict("skip-all")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+              >
+                <SkipForward className="w-3 h-3" />
+                Skip all
+              </button>
+              <button
+                onClick={() => resolveConflict("keep-both-all")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+              >
+                <Copy className="w-3 h-3" />
+                Keep both all
+              </button>
+              <button
+                onClick={() => resolveConflict("overwrite-all")}
+                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Overwrite all
+              </button>
+            </div>
+            {/* Cancel the whole upload */}
+            <button
+              onClick={() => resolveConflict("cancel")}
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-red-400 border border-red-500/30 hover:bg-red-500/10 rounded-lg transition-colors"
+            >
+              <XCircle className="w-3.5 h-3.5" />
+              Cancel upload
+            </button>
+          </ModalFooter>
+        </Modal>
+      )}
+    </>
+  );
+}
