@@ -1,0 +1,86 @@
+# Migrasi Ravaa-Drive: Next.js/TypeScript → Rust
+
+**Tujuan:** menghapus Node.js sepenuhnya agar ringan di mini PC Atom D2700 / RAM 1,9 GB
+(ravaa@192.168.10.21), tanpa mengurangi fitur. Referensi mesin: OxiCloud (Rust/Axum),
+±106 MB RSS untuk seluruh suite.
+
+## Keputusan arsitektur (final)
+
+| Aspek | Keputusan | Alasan |
+|---|---|---|
+| Backend | Rust + Axum + tokio, 1 binary | Tanpa Node.js, RSS kecil |
+| Database | **SQLite** (sqlx, WAL) | Tanpa proses DB terpisah; data Prisma lama kompatibel langsung |
+| Frontend | **React SPA (Vite)** disajikan oleh binary Rust | UI/UX dipertahankan ±90%; build jadi file statis, tidak ada server render |
+| Plugin runtime TS | **Dibuang** — fitur (notes/tasks/photos/office) ditanam sebagai modul Rust biasa | Loader `plugins/*/src/api` tidak bisa jalan di Rust |
+| Pinjam kode OxiCloud | Boleh (lisensi MIT): pola thumbnail, dedup, storage safety, WOPI, auth | Tidak mengulang dari nol |
+
+## Layout repo
+
+Repo baru ini (`/home/seira/Projects/ravaa-drive-rust`) berdiri sendiri.
+Kode Next.js lama **tidak dipindah** — tetap di
+`/home/seira/Projects/ravaa-drive` (branch `beta`) sebagai sumber bacaan
+saat porting; repo lama dibiarkan utuh sampai cutover selesai.
+
+```
+ravaa-drive-rust/
+├── Cargo.toml              # workspace Rust
+├── crates/ravaa-server/    # binary axum: API + static SPA + WOPI
+│   └── src/
+│       ├── main.rs, config.rs, state.rs, error.rs
+│       ├── db/             # pool sqlx + migrations/ (skema identik Prisma)
+│       ├── auth/           # JWT cookie + API token ravaa_ + bcrypt
+│       ├── files/          # upload (multipart + chunk), download, trash, versi, zip
+│       ├── share/          # share polymorphic, token link, permission tree walk
+│       ├── notes/, todos/, photos/, search/, activity/, admin/, wopi/
+│       └── web/            # serving SPA statis (rust-embed / ServeDir)
+├── frontend/               # Vite + React + Tailwind 4 (diport dari app/ & components/ lama)
+├── prisma/schema.prisma    # disalin dari repo lama — sumber kebenaran skema DB
+├── data/                   # runtime: uploads/, backups/, ravaa.db (gitignored)
+└── MIGRATION.md, Dockerfile, docker-compose.home.yml
+```
+
+Referensi kode lama: `../ravaa-drive/{app,components,lib,hooks,plugins,prisma,public}`.
+
+Port tetap **2713**, cookie tetap `token`, JWT HS256 claim `id/email/role` 7 hari,
+token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
+
+## Fase
+
+### Fase 1 — Core (bisa dipakai & diukur RAM-nya)
+- [x] Workspace Rust (lib+bin, `cargo fmt`/`clippy -D warnings`/`test` bersih) — Dockerfile multi-stage menyusul
+- [x] DB: pool sqlx SQLite (WAL, FK on, 4 koneksi), migrasi **idempoten identik DDL Prisma** —
+      teruji membuka `dev.db` lama apa adanya (4 user, 87 file utuh, `_sqlx_migrations` distempel)
+- [x] Auth: `login/logout/me` + middleware guard (cookie `token` HS256 7 hari kompatibel-jose,
+      Bearer, token `ravaa_`+SHA-256, bcryptjs-compat $2a$/$2b$, lockout 5/15 in-memory)
+- [ ] Auth sisa: `token` (buat token Android), `mobile-login`
+- [ ] Files: list folder (cursor pagination + share-ancestor), create, upload multipart + **chunk resumable**, download, raw, rename, trash/restore/purge 30 hari, folders CRUD
+- [ ] Share: create/revoke LINK (token 43-char, password bcrypt, expiry, maxViews), resolve `/shared/:token`
+- [ ] Activity log (fire-and-forget)
+- [ ] Frontend Vite: login, drive (grid/list), folder view, trash, shared-link page, sidebar/layout
+- [ ] Upload quota delta + storageUsed
+
+### Fase 2 — Fitur penuh
+- [ ] Notes/notebooks/versions, todos/todo-lists
+- [ ] Photos timeline + **thumbnail** (image + fast_image_resize + shrink-on-load JPEG, disk cache — pola OxiCloud)
+- [ ] Search (SQLite FTS5, ganti LIKE), content index
+- [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats
+- [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)
+- [ ] Versions (max 10), copy tree, multi storage-location
+- [ ] Profile/avatar, admin (users/settings/tokens/storage-locations/stats)
+- [ ] PWA `sw.js`, idle logout, Ctrl+K — pindah apa adanya
+
+### Fase 3 — Integrasi & cutover
+- [ ] WOPI (CheckFileInfo/GetFile/PutFile, JWT 24h, discovery) → Collabora
+- [ ] Migrasi data: baca DB Prisma lama langsung (skema sama) + `data/uploads`
+- [ ] Backup (sqlite online-backup + tar uploads), systemd timer / compose
+- [ ] Docker `compose.home.yml` baru: 1 container app (+ Collabora), tanpa Node
+- [ ] Ukur RSS idle/beban di Atom → target ≤ OxiCloud
+- [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
+
+## Konvensi
+- Endpoint mempertahankan path & bentuk JSON lama agar frontend port minimal.
+- Rust: `cargo fmt --check`, `cargo clippy -- -D warnings`, test per modul.
+- Frontend: komponen dipindah ke `frontend/src/`, ganti `next/link`→`react-router`,
+  `useRouter`→hooks router, data-fetching → `fetch()` API.
+- Risiko: chunk upload, share tree-ancestor walk, quota delta di 3 jalur
+  (upload/version/WOPI) — port hati-hati, tulis test.

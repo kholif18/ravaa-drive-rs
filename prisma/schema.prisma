@@ -1,0 +1,379 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  password     String
+  fullName     String?
+  avatarPath   String?
+  role         String    @default("user") // admin | user
+  storageLimit BigInt    @default(5368709120) // 5GB
+  storageUsed  BigInt    @default(0)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+   folders      Folder[]
+  files        File[]
+  notes        Note[]
+  notebooks    Notebook[]
+  todoLists    TodoList[]
+  todos        Todo[]
+  comments     Comment[]
+  tags         Tag[]
+   fileComments FileComment[]
+  fileTags     FileTag[]
+  activities   Activity[]
+  groupMembers GroupMember[]
+  enabledPlugins UserPlugin[]
+  apiTokens    ApiToken[]
+
+  @@index([role])
+}
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  members     GroupMember[]
+  @@index([name])
+}
+
+model GroupMember {
+  id        String   @id @default(cuid())
+  groupId   String
+  userId    String
+  role      String   @default("member") // member | admin
+  createdAt DateTime @default(now())
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+}
+
+model Folder {
+  id        String    @id @default(cuid())
+  name      String
+  parentId  String?
+  ownerId   String
+  isTrashed Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  parent    Folder?   @relation("FolderTree", fields: [parentId], references: [id])
+  children  Folder[]  @relation("FolderTree")
+  files     File[]
+  owner     User      @relation(fields: [ownerId], references: [id])
+
+  @@index([parentId, isTrashed])
+  @@index([ownerId, isTrashed])
+}
+
+model File {
+  id        String    @id @default(cuid())
+  name      String
+  folderId  String?
+  ownerId   String
+  filePath  String
+  storageLocation String?
+  mimeType  String
+  fileSize  BigInt
+  isStarred Boolean   @default(false)
+  isTrashed Boolean   @default(false)
+  contentHash String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  folder    Folder?        @relation(fields: [folderId], references: [id])
+  owner     User           @relation(fields: [ownerId], references: [id])
+  versions  FileVersion[]
+  contentIndex FileContentIndex?
+  fileComments FileComment[]
+  fileTags     FileTag[]
+
+  @@index([folderId, isTrashed, ownerId])
+  @@index([ownerId])
+  @@index([isStarred, ownerId])
+  @@index([storageLocation])
+}
+
+/**
+ * Extracted text content of small text files, used for full-text search.
+ * Kept in a separate table so normal file queries never scan file bodies.
+ * Rows are created/updated/removed alongside the file lifecycle (upload,
+ * overwrite, create, copy, rename, trash/restore, permanent delete).
+ */
+model FileContentIndex {
+  id        String   @id @default(cuid())
+  fileId    String   @unique
+  content   String
+  updatedAt DateTime @updatedAt
+
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([fileId])
+}
+
+model FileVersion {
+  id        String   @id @default(cuid())
+  fileId    String
+  filePath  String // path of the old bytes in storage
+  // Storage location of the version's bytes (null = default UPLOAD_DIR).
+  storageLocation String?
+  fileSize  BigInt
+  mimeType  String
+  createdAt DateTime @default(now())
+
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([fileId, createdAt])
+}
+
+/**
+ * Polymorphic Share model
+ * 
+ * Supports sharing any entity type (file, folder, note, etc.)
+ * via shareableType + shareableId pattern.
+ * 
+ * Migration from old schema:
+ * - fileId → shareableType='file', shareableId=fileId
+ * - folderId → shareableType='folder', shareableId=folderId
+ * - noteId → shareableType='note', shareableId=noteId
+ */
+model Share {
+  id             String    @id @default(cuid())
+  
+  // Polymorphic reference (replaces fileId/folderId/noteId)
+  shareableType  String    // "file" | "folder" | "note" | "task" | ...
+  shareableId    String    // ID of the shared item
+  
+  // Sharing
+  sharedById     String
+  sharedWithId   String?   // null = LINK publik, non-null = FAMILY (userId)
+  sharedWithGroupId String? // non-null = share ke Group
+  shareToken     String?   @unique // 43-char base64url, 256-bit entropy untuk LINK
+  
+  // Visibility — Home 3-level (ADR 2026-09-17): PRIVATE | FAMILY | LINK
+  visibility     String    @default("PRIVATE")
+  
+  // Permissions (untuk FAMILY/GROUP) — Nextcloud granular: view | comment | edit
+  permission     String    @default("view") // view | comment | edit
+  
+  // LINK security (tanpa akun, aman)
+  passwordHash   String?   // bcrypt hash jika LINK pakai password
+  maxViews       Int?      // batas view/download, null = unlimited
+  viewCount      Int       @default(0)
+  allowDownload  Boolean   @default(true)
+  revokedAt      DateTime? // revoke 1 klik, set waktu revoke
+  expiresAt      DateTime?
+  
+  // Recipient management (untuk FAMILY)
+  recipientRemovedAt DateTime?
+  
+  // Timestamps
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // NOTE: No User relations (sharedWithId nullable + legacy UUID data) — query via string match
+
+  @@unique([shareableType, shareableId, sharedWithId])
+  @@index([shareableType, shareableId])
+  @@index([shareToken])
+  @@index([sharedById])
+  @@index([sharedWithId])
+  @@index([sharedWithGroupId])
+  @@index([visibility])
+  @@index([revokedAt])
+}
+
+model Notebook {
+  id        String   @id @default(cuid())
+  name      String
+  color     String   @default("#4F8EF7")
+  ownerId   String
+  parentId  String?
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  parent    Notebook? @relation("NotebookTree", fields: [parentId], references: [id])
+  children  Notebook[] @relation("NotebookTree")
+  notes     Note[]
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@index([ownerId, position])
+  @@index([parentId])
+}
+
+model Note {
+  id         String    @id @default(cuid())
+  title      String
+  content    String    @default("")
+  notebookId String?
+  ownerId    String
+  isPinned   Boolean   @default(false)
+  isTrashed  Boolean   @default(false)
+  isStarred  Boolean   @default(false)
+  tags       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  notebook   Notebook? @relation(fields: [notebookId], references: [id], onDelete: SetNull)
+  owner      User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  versions   NoteVersion[]
+  comments   Comment[]
+  @@index([ownerId, notebookId])
+  @@index([ownerId, isPinned])
+  @@index([ownerId, isTrashed])
+  @@index([ownerId, isStarred])
+}
+
+model NoteVersion {
+  id        String   @id @default(cuid())
+  noteId    String
+  title     String
+  content   String
+  createdAt DateTime @default(now())
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  @@index([noteId, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  noteId    String
+  userId    String
+  content   String
+  createdAt DateTime @default(now())
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([noteId, createdAt])
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String
+  color     String   @default("#4F8EF7")
+  ownerId   String
+  createdAt DateTime @default(now())
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@unique([ownerId, name])
+  @@index([ownerId])
+}
+
+model TodoList {
+  id        String   @id @default(cuid())
+  name      String
+  color     String   @default("#4F8EF7")
+  ownerId   String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  todos     Todo[]
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@index([ownerId, position])
+}
+
+model Todo {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  isCompleted Boolean  @default(false)
+  priority    String   @default("MEDIUM")
+  dueDate     DateTime?
+  listId      String?
+  ownerId     String
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  list        TodoList? @relation(fields: [listId], references: [id], onDelete: SetNull)
+  owner       User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@index([ownerId, isCompleted])
+  @@index([ownerId, dueDate])
+  @@index([listId])
+}
+
+model FileComment {
+  id        String   @id @default(cuid())
+  fileId    String
+  userId    String
+  content   String
+  createdAt DateTime @default(now())
+  file      File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([fileId, createdAt])
+  @@index([userId])
+}
+
+model FileTag {
+  id        String   @id @default(cuid())
+  fileId    String
+  userId    String
+  name      String
+  color     String   @default("#3b82f6")
+  createdAt DateTime @default(now())
+  file      File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([fileId, name])
+  @@index([fileId])
+  @@index([userId])
+}
+
+model UserPlugin {
+  id        String   @id @default(cuid())
+  userId    String
+  pluginId  String   // notes, tasks, office, photos, etc. drive is always enabled
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, pluginId])
+  @@index([userId])
+}
+
+model Activity {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String   // create | update | delete | trash | restore | share | download | rename | move | star | comment | tag
+  targetType String   // file | folder | note | user
+  targetId   String?
+  targetName String?
+  details    String?  // JSON string
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+}
+
+model ApiToken {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String    // e.g. "Android - Redmi Note 12"
+  tokenHash   String    @unique // SHA-256 of raw token (never store raw)
+  prefix      String    // first 8 chars of raw token for display (e.g. ravaa_abc123...)
+  scopes      String    @default("drive,notes,tasks,photos") // comma separated: drive,notes,tasks,photos,office
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model AppSettings {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+}
+

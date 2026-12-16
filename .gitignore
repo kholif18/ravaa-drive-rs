@@ -1,0 +1,11 @@
+/target
+/data/ravaa.db
+/data/ravaa.db-*
+/data/uploads/
+/data/backups/
+/data/thumbs/
+/node_modules
+/frontend/dist
+/frontend/node_modules
+.env
+*.log

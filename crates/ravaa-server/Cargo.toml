@@ -1,0 +1,61 @@
+[package]
+name = "ravaa-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ravaa-Drive server: file cloud (Axum + SQLite), pengganti backend Next.js"
+
+[[bin]]
+name = "ravaa-drive"
+path = "src/main.rs"
+
+[dependencies]
+# web
+axum = { version = "0.8", features = ["multipart", "macros"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip", "limit"] }
+
+# runtime
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "fs",
+    "net",
+    "time",
+    "sync",
+    "signal",
+    "io-util",
+] }
+futures = "0.3"
+bytes = "1"
+
+# db
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
+
+# auth
+jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+bcrypt = "0.16"
+sha2 = "0.11"
+rand = "0.9"
+
+# serde
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# time & ids
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+
+# error handling & logging
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# ram-friendly allocator (pola OxiCloud: MIMALLOC_PURGE_DELAY=0)
+mimalloc = { version = "0.1", default-features = false }
+
+# misc
+mime_guess = "2"
+hex = "0.4"
+dotenvy = "0.15"
