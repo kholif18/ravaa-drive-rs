@@ -189,11 +189,13 @@ pub async fn resolve_token(state: &AppState, token: &str) -> Option<AuthUser> {
 /// Ambil token dari cookie `token` dulu, lalu `Authorization: Bearer`
 /// (mirror urutan `getServerAuth` di lib/auth.ts).
 pub fn extract_token(req: &Request) -> Option<String> {
-    if let Some(cookie_header) = req
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-    {
+    extract_token_from_headers(req.headers())
+}
+
+/// Versi murni-header — dipakai rute bersyarat (token share ATAU sesi)
+/// yang tidak melewati guard.
+pub fn extract_token_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
+    if let Some(cookie_header) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for part in cookie_header.split(';') {
             if let Some(v) = part.trim().strip_prefix("token=") {
                 if !v.is_empty() {
@@ -202,8 +204,7 @@ pub fn extract_token(req: &Request) -> Option<String> {
             }
         }
     }
-    let auth = req
-        .headers()
+    let auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())?;
     let t = auth.strip_prefix("Bearer ")?.trim();
@@ -212,6 +213,15 @@ pub fn extract_token(req: &Request) -> Option<String> {
     } else {
         Some(t.to_string())
     }
+}
+
+/// Resolusi sesi dari header saja (tanpa guard) — `None` bila belum login.
+pub async fn user_from_headers(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Option<AuthUser> {
+    let token = extract_token_from_headers(headers)?;
+    resolve_token(state, &token).await
 }
 
 /// Guard untuk semua rute terproteksi: 401 JSON `{success:false,error:"Unauthorized"}`

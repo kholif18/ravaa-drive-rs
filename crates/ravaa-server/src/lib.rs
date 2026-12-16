@@ -40,12 +40,58 @@ pub fn build_app(state: AppState) -> Router {
             auth::require_auth,
         ));
 
+    // /api/files & /api/folders yang butuh sesi (guard) — mirror rute lama
+    // yang memakai getServerAuth() atau diblokir middleware.
+    let files_guarded = Router::new()
+        .route("/api/files", get(files::routes::list::list))
+        .route(
+            "/api/files/trash",
+            get(files::routes::trash::list)
+                .patch(files::routes::trash::patch)
+                .delete(files::routes::trash::delete),
+        )
+        .route(
+            "/api/files/{fileId}",
+            get(files::routes::item::get)
+                .patch(files::routes::item::patch)
+                .delete(files::routes::item::delete),
+        )
+        .route(
+            "/api/files/chunk",
+            get(files::routes::chunk::get).post(files::routes::chunk::post),
+        )
+        .route(
+            "/api/folders/{folderId}",
+            get(files::routes::folders::get)
+                .patch(files::routes::folders::patch)
+                .delete(files::routes::folders::delete),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    // Rute bersyarat: token share `?token=` ATAU sesi — guard diterapkan
+    // di dalam handler (mirror `?token=` bypass pada middleware lama;
+    // download/raw juga menerima sesi tanpa token).
+    let files_conditional = Router::new()
+        .route("/api/files/create", post(files::routes::create::create))
+        .route("/api/files/upload", post(files::routes::upload::upload))
+        .route(
+            "/api/files/{fileId}/download",
+            get(files::routes::bytes::download),
+        )
+        .route("/api/files/{fileId}/raw", get(files::routes::bytes::raw))
+        .route("/api/folders", post(files::routes::folders::create));
+
     let max_body_size = state.config.max_body_size;
     let static_dir = state.config.static_dir.clone();
     let cors = cors_layer(&state.config.cors_origins);
 
     api_public
         .merge(api_protected)
+        .merge(files_guarded)
+        .merge(files_conditional)
         // /api sisa yang tidak dikenal → 404 JSON (bukan index.html).
         .route("/api/{*rest}", any(web::api_not_found))
         // Selain itu → SPA React (fallback index.html).

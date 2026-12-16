@@ -52,12 +52,13 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       teruji membuka `dev.db` lama apa adanya (4 user, 87 file utuh, `_sqlx_migrations` distempel)
 - [x] Auth: `login/logout/me` + middleware guard (cookie `token` HS256 7 hari kompatibel-jose,
       Bearer, token `ravaa_`+SHA-256, bcryptjs-compat $2a$/$2b$, lockout 5/15 in-memory)
-- [ ] Auth sisa: `token` (buat token Android), `mobile-login`
-- [ ] Files: list folder (cursor pagination + share-ancestor), create, upload multipart + **chunk resumable**, download, raw, rename, trash/restore/purge 30 hari, folders CRUD
+- [x] Auth sisa: `token` (buat token Android), `mobile-login`
+- [x] Files: list folder (cursor pagination + share-ancestor), create, upload multipart + **chunk resumable**, download, raw, rename, trash/restore/purge 30 hari, folders CRUD —
+      smoke E2E lulus (409 `conflict.name`, keep-both, overwrite→versi, Range 206/ETag 304, quota 400)
 - [ ] Share: create/revoke LINK (token 43-char, password bcrypt, expiry, maxViews), resolve `/shared/:token`
-- [ ] Activity log (fire-and-forget)
+- [x] Activity log (fire-and-forget)
 - [ ] Frontend Vite: login, drive (grid/list), folder view, trash, shared-link page, sidebar/layout
-- [ ] Upload quota delta + storageUsed
+- [x] Upload quota delta + storageUsed (`storageUsed` update = no-op, ikut quirk lama)
 
 ### Fase 2 — Fitur penuh
 - [ ] Notes/notebooks/versions, todos/todo-lists

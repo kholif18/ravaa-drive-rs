@@ -23,6 +23,15 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// 409 dengan field JSON tambahan (409 upload: `conflict.name`).
+    #[error("{0}")]
+    ConflictExtra(String, serde_json::Value),
+    /// 500 yang membocorkan pesan mentah ke klien (quirk rute `chunk`:
+    /// `e.message || "Chunk upload failed"`).
+    #[error("{0}")]
+    InternalLeaky(String),
+    #[error("{0}")]
+    Gone(String),
     #[error("{0}")]
     TooManyRequests(String),
     #[error(transparent)]
@@ -48,8 +57,18 @@ impl ApiError {
     pub fn conflict(msg: impl Into<String>) -> Self {
         Self::Conflict(msg.into())
     }
+    pub fn gone(msg: impl Into<String>) -> Self {
+        Self::Gone(msg.into())
+    }
+    pub fn too_many_requests(msg: impl Into<String>) -> Self {
+        Self::TooManyRequests(msg.into())
+    }
     pub fn internal(msg: impl Into<String>) -> Self {
         Self::Internal(msg.into())
+    }
+    /// 500 yang membocorkan pesan mentah (quirk rute `chunk`).
+    pub fn internal_leaky(msg: impl Into<String>) -> Self {
+        Self::InternalLeaky(msg.into())
     }
 }
 
@@ -61,18 +80,31 @@ impl IntoResponse for ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::ConflictExtra(_, _) => StatusCode::CONFLICT,
+            Self::Gone(_) => StatusCode::GONE,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Sqlx(e) => {
                 tracing::error!(error = %e, "database error");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::InternalLeaky(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         // Jangan bocorkan detail error DB ke klien.
         let msg = match &self {
             Self::Sqlx(_) | Self::Internal(_) => "Kesalahan server".to_string(),
+            Self::InternalLeaky(m) => m.clone(),
             other => other.to_string(),
         };
+        if let Self::ConflictExtra(_, extra) = &self {
+            let mut body = json!({ "success": false, "error": msg });
+            if let (Some(obj), serde_json::Value::Object(extra)) = (body.as_object_mut(), extra) {
+                for (k, v) in extra {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+            return (status, Json(body)).into_response();
+        }
         (status, Json(json!({ "success": false, "error": msg }))).into_response()
     }
 }
