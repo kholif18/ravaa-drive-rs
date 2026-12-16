@@ -1,0 +1,59 @@
+# Ravaa-Drive (Rust)
+
+Cloud file personal self-hosted — pengganti total backend Next.js/Node.js
+dengan **1 binary Rust** (Axum + SQLite) + **SPA React** (Vite) yang disajikan
+langsung oleh binary tersebut. Dirancang untuk mini PC bertenaga rendah
+(Atom D2700, RAM 1,9 GB).
+
+Rencana & status migrasi: lihat [MIGRATION.md](./MIGRATION.md).
+Kode Next.js lama (referensi porting): `/home/seira/Projects/ravaa-drive`.
+
+## Arsitektur
+
+```
+Browser ──► ravaa-drive (binary tunggal)
+             ├── /api/*     → Axum (auth, files, share, notes, …)
+             ├── /*         → SPA React statis (frontend/dist)
+             └── SQLite     → data/ravaa.db (WAL) + data/uploads/
+```
+
+- **Tanpa Node.js, tanpa proses DB terpisah** — target RSS idle ≤ OxiCloud (±106 MB)
+- Skema DB **identik** dengan Prisma lama → database & file upload lama dipakai apa adanya
+- Auth kompatibel-migrasi: cookie `token` JWT HS256 (claim `id/email/role`, 7 hari),
+  token Android `ravaa_`+SHA-256, hash password bcryptjs lama ($2a$/$2b$) tetap valid
+
+## Pengembangan
+
+```bash
+# Server (port 2713)
+cargo run
+
+# Frontend (dev, proxy /api → :2713)
+cd frontend && npm install && npm run dev
+
+# Kualitas
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cd frontend && npm run build
+```
+
+Konfigurasi: salin `.env.example` → `.env` (wajib `JWT_SECRET` di production).
+
+## Build produksi
+
+```bash
+docker build -t ravaa-drive .
+# atau tanpa Docker:
+cargo build --release && cd frontend && npm run build
+```
+
+## Struktur
+
+| Path | Isi |
+|---|---|
+| `crates/ravaa-server/` | Server Rust (lib + bin `ravaa-drive`) |
+| `crates/ravaa-server/migrations/` | SQL migrasi (idempoten, kompat Prisma) |
+| `frontend/` | SPA React + Vite + Tailwind 4 |
+| `prisma/schema.prisma` | Salinan skema lama — sumber kebenaran skema |
+| `data/` | Runtime: `ravaa.db`, `uploads/` (gitignored) |

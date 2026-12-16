@@ -7,6 +7,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod state;
+pub mod util;
 pub mod web;
 
 use axum::{
