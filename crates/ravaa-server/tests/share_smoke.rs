@@ -469,3 +469,303 @@ async fn share_flow() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+/// Resolve link publik `GET /api/shared/{token}` — tanpa sesi, dengan
+/// branch `?folder=` dan `?file=`.
+#[tokio::test]
+async fn shared_resolve_flow() {
+    let db_path =
+        std::env::temp_dir().join(format!("ravaa-drive-test-shared-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let pool = db::connect(&db_path).await.expect("buka db");
+
+    let hash = bcrypt::hash("secret123", 12).unwrap();
+    sqlx::query(
+        "INSERT INTO User (id, email, password, fullName, role, storageLimit, storageUsed, isActive, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind("owner-1")
+    .bind("owner@ravaa.local")
+    .bind(&hash)
+    .bind("Owner")
+    .bind("user")
+    .bind(5_368_709_120i64)
+    .bind(0i64)
+    .bind(true)
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert user");
+
+    let app = build_app(AppState::new(
+        Arc::new(test_config(db_path.clone())),
+        pool.clone(),
+    ));
+    let t1 = login(&app, "owner@ravaa.local", "secret123").await;
+
+    // Struktur: root/ → child/ → catatan.txt
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(&t1),
+        serde_json::json!({ "name": "root" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "folder root: {v}");
+    let root_id = v["data"]["folder"]["id"].as_str().unwrap().to_string();
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(&t1),
+        serde_json::json!({ "name": "child", "parentId": root_id }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "folder child: {v}");
+    let child_id = v["data"]["folder"]["id"].as_str().unwrap().to_string();
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/files/create",
+        Some(&t1),
+        serde_json::json!({ "name": "catatan.txt", "content": "halo", "folderId": child_id }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "create file: {v}");
+    let file_id = v["data"]["file"]["id"].as_str().unwrap().to_string();
+
+    // Share LINK folder root.
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/share",
+        Some(&t1),
+        serde_json::json!({ "folderId": root_id, "permission": "view" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "share folder: {v}");
+    let share_token = v["data"]["share"]["shareToken"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1. Resolve tanpa sesi → 200; sharedBy ter-attach; folder penuh
+    //    files+children; ancestors = [root]; file/note null.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    assert_eq!(v["success"], true);
+    let share = &v["data"]["share"];
+    assert_eq!(share["sharedBy"]["id"], "owner-1");
+    assert_eq!(share["sharedBy"]["email"], "owner@ravaa.local");
+    assert_eq!(share["folder"]["id"], root_id);
+    assert_eq!(share["folder"]["files"], serde_json::json!([]));
+    assert_eq!(share["folder"]["children"][0]["id"], child_id);
+    assert_eq!(share["file"], serde_json::Value::Null);
+    assert_eq!(share["note"], serde_json::Value::Null);
+    let ancestors = v["data"]["ancestors"].as_array().unwrap();
+    assert_eq!(ancestors.len(), 1);
+    assert_eq!(ancestors[0]["id"], root_id);
+    // Urutan key: kolom Share dulu, sharedBy, lalu folder, file, note.
+    let s = serde_json::to_string(share).unwrap();
+    let pos = |k: &str| {
+        s.find(&format!(",\"{k}\":"))
+            .or_else(|| s.find(&format!("{{\"{k}\":")))
+            .map(|i| i + 1)
+            .unwrap_or_else(|| panic!("{k}"))
+    };
+    assert!(pos("id") < pos("shareToken"));
+    assert!(pos("updatedAt") < pos("sharedBy"));
+    assert!(pos("sharedBy") < pos("folder"));
+    assert!(pos("folder") < pos("file"));
+    assert!(pos("file") < pos("note"));
+
+    // 2. `?folder=<root>` → lolos (folder = shared root sendiri).
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}?folder={root_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    assert_eq!(v["data"]["share"]["folder"]["id"], root_id);
+
+    // 3. `?folder=<child>` → lolos (descendant dari root).
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}?folder={child_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    assert_eq!(v["data"]["share"]["folder"]["id"], child_id);
+    let ancestors = v["data"]["ancestors"].as_array().unwrap();
+    assert_eq!(ancestors.len(), 2);
+    assert_eq!(ancestors[0]["id"], root_id);
+    assert_eq!(ancestors[1]["id"], child_id);
+
+    // 4. `?folder=<di luar tree>` → 404.
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(&t1),
+        serde_json::json!({ "name": "asing" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}?folder=asing-lain"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // 5. `?file=<dalam tree>` → preview: file + containingFolder + ancestors.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}?file={file_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    let share = &v["data"]["share"];
+    assert_eq!(share["file"]["id"], file_id);
+    assert_eq!(share["file"]["fileSize"], "4");
+    assert_eq!(share["folder"]["id"], child_id);
+    assert_eq!(share["folder"]["files"][0]["id"], file_id);
+    assert!(
+        share.get("children").is_none(),
+        "containingFolder include files saja"
+    );
+    let s = serde_json::to_string(share).unwrap();
+    let pos = |k: &str| {
+        s.find(&format!(",\"{k}\":"))
+            .or_else(|| s.find(&format!("{{\"{k}\":")))
+            .map(|i| i + 1)
+            .unwrap_or_else(|| panic!("{k}"))
+    };
+    assert!(pos("sharedBy") < pos("file"));
+    assert!(pos("file") < pos("folder"));
+    assert!(pos("folder") < pos("note"));
+    let ancestors = v["data"]["ancestors"].as_array().unwrap();
+    assert_eq!(ancestors.len(), 2, "ancestors containingFolder: {v}");
+
+    // 6. `?file=<bukan milik share>` → 404 "File not found".
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}?file=tidak-ada"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let v = body_json(res).await;
+    assert_eq!(v["error"], "File not found");
+
+    // 7. Token tak dikenal → 404 "Share not found".
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/shared/token-salah")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let v = body_json(res).await;
+    assert_eq!(v["error"], "Share not found");
+
+    // 8. Share kedaluwarsa → 410 (revokedAt TIDAK dicek di rute ini — quirk).
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/share",
+        Some(&t1),
+        serde_json::json!({ "folderId": root_id }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "share kedua: {v}");
+    let token2 = v["data"]["share"]["shareToken"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let share2_id = v["data"]["share"]["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE Share SET expiresAt = ? WHERE id = ?")
+        .bind("2020-01-01T00:00:00.000+00:00")
+        .bind(&share2_id)
+        .execute(&pool)
+        .await
+        .expect("set expiry");
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{token2}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::GONE);
+    let v = body_json(res).await;
+    assert_eq!(v["error"], "Share link expired");
+
+    // 9. Share tipe note → 410 "Notes moved".
+    sqlx::query("UPDATE Share SET shareableType = 'note', expiresAt = NULL WHERE id = ?")
+        .bind(&share2_id)
+        .execute(&pool)
+        .await
+        .expect("set note");
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{token2}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::GONE);
+    let v = body_json(res).await;
+    assert_eq!(v["error"], "Notes moved");
+
+    let _ = std::fs::remove_file(&db_path);
+}

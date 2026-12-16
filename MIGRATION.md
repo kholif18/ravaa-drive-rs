@@ -59,7 +59,9 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       test `share_smoke` lulus; quirk dipertahankan: shareToken LINK = `randomBytes(16)` hex 32-char,
       body `visibility`/`password`/`expiresAt`/`maxViews` diabaikan route (variabel mati), DELETE balas
       `{success:true}` tanpa data
-- [ ] Share resolve `/shared/:token` (halaman publik + password/expiry/maxViews di `validateLinkAccess`)
+- [x] Share resolve `GET /api/shared/{token}` (publik, branch `?folder=`/`?file=`,
+      expiry→410, note→410; quirk: `revokedAt`/`maxViews` tak dicek di rute ini) —
+      test `shared_resolve_flow` lulus
 - [x] Activity log (fire-and-forget)
 - [ ] Frontend Vite: **batch A–C terport** (18 fondasi providers/ui/hooks/lib, layout shell+sidebar+header+mobile-nav+idle-logout, 19 komponen drive grid/list/action-bar/modals/upload-widget) —
       sisa: halaman pages (`drive`, `folder/[id]`, `trash`, `recent/starred/shared`, preview) + route SPA

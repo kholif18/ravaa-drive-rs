@@ -7,6 +7,7 @@ pub mod folders;
 pub mod item;
 pub mod list;
 pub mod share;
+pub mod shared;
 pub mod trash;
 pub mod upload;
 

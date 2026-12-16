@@ -106,7 +106,7 @@ async fn attach_users(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
 
 /// Baris Share → JSON dengan urutan kolom schema.prisma (+ `sharedBy`/
 /// `sharedWith` di akhir — hasil spread `{...s, sharedBy, sharedWith}`).
-fn share_json(row: &sqlx::sqlite::SqliteRow) -> Value {
+pub(crate) fn share_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let mut o = Map::new();
     o.insert("id".into(), json!(row.get::<String, _>("id")));
     o.insert(

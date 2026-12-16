@@ -31,7 +31,9 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::routes::login))
         .route("/api/auth/logout", post(auth::routes::logout))
         .route("/api/auth/token", post(auth::routes::validate_token))
-        .route("/api/auth/mobile-login", post(auth::routes::mobile_login));
+        .route("/api/auth/mobile-login", post(auth::routes::mobile_login))
+        // Resolve share link publik — mirror publicPaths `/api/shared`.
+        .route("/api/shared/{token}", get(files::routes::shared::resolve));
 
     let api_protected = Router::new()
         .route("/api/auth/me", get(auth::routes::me))
