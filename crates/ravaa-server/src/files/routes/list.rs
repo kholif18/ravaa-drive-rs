@@ -31,19 +31,45 @@ pub struct ListQuery {
     pub cursor: Option<String>,
 }
 
-/// `parseInt` JS: spasi diabaikan, ambil digit pembuka, selain itu NaN.
+/// `parseInt` JS (tanpa radix — auto `0x`/`0b`/`0o` ala Node modern):
+/// spasi diabaikan, ambil digit pembuka, selain itu NaN.
 pub(crate) fn js_parse_int(s: &str) -> Option<i64> {
     let t = s.trim_start();
-    let (neg, digits) = match t.strip_prefix('-') {
-        Some(rest) => (true, rest),
+    let (neg, rest) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
         None => (false, t),
     };
-    let digits = digits.strip_prefix('+').unwrap_or(digits);
-    let head: String = digits.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if head.is_empty() {
-        return None;
-    }
-    let n: i64 = head.parse().ok()?;
+    let rest = rest.strip_prefix('+').unwrap_or(rest);
+
+    // Radix auto: prefix 0x/0b/0o wajib diikuti ≥1 digit valid (else NaN),
+    // mis. `parseInt("0x10") = 16`, `parseInt("0x") = NaN`.
+    let (head, radix) = if let Some(h) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X"))
+    {
+        let head: String = h.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        if head.is_empty() {
+            return None;
+        }
+        (head, 16)
+    } else if let Some(b) = rest.strip_prefix("0b").or_else(|| rest.strip_prefix("0B")) {
+        let head: String = b.chars().take_while(|c| *c == '0' || *c == '1').collect();
+        if head.is_empty() {
+            return None;
+        }
+        (head, 2)
+    } else if let Some(o) = rest.strip_prefix("0o").or_else(|| rest.strip_prefix("0O")) {
+        let head: String = o.chars().take_while(|c| ('0'..='7').contains(c)).collect();
+        if head.is_empty() {
+            return None;
+        }
+        (head, 8)
+    } else {
+        let head: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if head.is_empty() {
+            return None;
+        }
+        (head, 10)
+    };
+    let n: i64 = i64::from_str_radix(&head, radix).ok()?;
     Some(if neg { -n } else { n })
 }
 
@@ -81,12 +107,15 @@ pub async fn list(
     };
 
     // 3. limit — identik Math.min(parseInt, 100), tanpa floor.
+    //    Empiris app lama (dev.db, 11 folder): `?limit=-5` → 5 baris (bukan
+    //    500) — engine Prisma memakai |n| sebagai LIMIT; `-99` dengan 11 data
+    //    → 11 (abs tanpa cap 100, karena Math.min(-99,100) = -99).
     let limit: i64 = match q.limit {
         None => 100,
         Some(raw) => match js_parse_int(&raw) {
-            // NaN → Prisma take NaN → error → 500; negatif → sama.
-            None => return Err(ApiError::internal("Internal server error")),
-            Some(n) if n < 0 => return Err(ApiError::internal("Internal server error")),
+            // NaN → Prisma take NaN → error → 500 "Internal server error".
+            None => return Err(ApiError::internal_leaky("Internal server error")),
+            Some(n) if n < 0 => n.unsigned_abs() as i64,
             Some(n) => n.min(100),
         },
     };

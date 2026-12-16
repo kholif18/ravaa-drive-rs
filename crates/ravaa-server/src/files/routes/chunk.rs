@@ -59,9 +59,21 @@ async fn ensure_chunk_dir(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// `parseInt(s, 10)` JS — digit pembuka saja, `None` = NaN.
+/// `parseInt(s, 10)` JS — radix 10 EKSPLISIT (route chunk lama memakai
+/// `parseInt(x, 10)`): `0x10` → NaN, bukan 16.
 fn parse_int10(s: &str) -> Option<i64> {
-    super::list::js_parse_int(s)
+    let t = s.trim_start();
+    let (neg, rest) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t),
+    };
+    let rest = rest.strip_prefix('+').unwrap_or(rest);
+    let head: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if head.is_empty() {
+        return None;
+    }
+    let n: i64 = head.parse().ok()?;
+    Some(if neg { -n } else { n })
 }
 
 /// `GET /api/files/chunk?fileId=` — offset resume `.part`.

@@ -8,6 +8,7 @@ pub mod item;
 pub mod list;
 pub mod share;
 pub mod shared;
+pub mod stats;
 pub mod trash;
 pub mod upload;
 

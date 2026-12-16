@@ -9,6 +9,7 @@ pub mod db;
 pub mod error;
 pub mod files;
 pub mod state;
+pub mod user;
 pub mod util;
 pub mod web;
 
@@ -37,6 +38,8 @@ pub fn build_app(state: AppState) -> Router {
 
     let api_protected = Router::new()
         .route("/api/auth/me", get(auth::routes::me))
+        .route("/api/user/plugins", get(user::plugins))
+        .route("/api/activity", get(activity::list))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -51,6 +54,10 @@ pub fn build_app(state: AppState) -> Router {
             get(files::routes::trash::list)
                 .patch(files::routes::trash::patch)
                 .delete(files::routes::trash::delete),
+        )
+        .route(
+            "/api/files/storage-stats",
+            get(files::routes::stats::storage_stats),
         )
         .route(
             "/api/files/{fileId}",

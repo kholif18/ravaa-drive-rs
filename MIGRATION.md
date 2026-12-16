@@ -68,8 +68,19 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       trash, recent, starred, shared, profile) + wiring route SPA (DashboardShell + guard) —
       `npm run build` ✓, oxlint 0 error; sisa: halaman preview/shared-link publik, photos/notes/todos
 - [x] Upload quota delta + storageUsed (`storageUsed` update = no-op, ikut quirk lama)
+- [x] Fix byte-match susulan: datetime response = `toISOString()` ala Prisma (`Z`, 3 digit ms),
+      `?limit` files negatif = `|n|` sebagai LIMIT (empiris, bukan 500), NaN → pesan
+      `"Internal server error"`, `parseInt` radix-auto `0x/0b/0o` (chunk tetap radix 10),
+      tema `globals.css` + aset ikon `public/icons/kora` dipulihkan
 
 ### Fase 2 — Fitur penuh
+- [x] Batch 1 endpoint (menutup 404 sidebar): `GET /api/user/plugins` (admin → daftar tetap,
+      user → `UserPlugin` enabled, urutan = index unique ala Prisma), `GET /api/files/storage-stats`
+      (live SUM file+versi, 7 kategori + percent float IEEE persis, largest-10 `fileSize` number,
+      urutan kunci persis; fallback `RAVAA_SERVICE_URL` tak dipetakan — route itu tak ada di repo
+      lama), `GET /api/activity` (limit empiris: default 50, cap 100, NaN → 500, negatif = `|n|`,
+      filter `targetId`/`targetType`, include `user {email,fullName}`, non-admin hanya milik
+      sendiri) — test `phase2_smoke` lulus (3 skenario)
 - [ ] Notes/notebooks/versions, todos/todo-lists
 - [ ] Photos timeline + **thumbnail** (image + fast_image_resize + shrink-on-load JPEG, disk cache — pola OxiCloud)
 - [ ] Search (SQLite FTS5, ganti LIKE), content index

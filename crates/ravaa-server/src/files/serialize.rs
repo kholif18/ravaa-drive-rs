@@ -15,7 +15,9 @@ use crate::db::parse_dt;
 
 pub(crate) fn dt_to_iso(raw: &str) -> String {
     match parse_dt(raw) {
-        Some(dt) => dt.to_rfc3339(),
+        // Prisma serialize DateTime via `toISOString()` — selalu UTC dengan
+        // `Z` dan 3 digit milidetik (`...T13:00:00.000Z`), bukan `+00:00`.
+        Some(dt) => dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         // format tak dikenal → teruskan apa adanya (jangan pernah panic di response)
         None => raw.to_string(),
     }
@@ -163,9 +165,9 @@ mod tests {
         assert_eq!(v["fileSize"], json!("1234"));
         assert_eq!(v["folderId"], Value::Null);
         assert_eq!(v["isStarred"], json!(true));
-        // datetime campur → dua-duanya jadi ISO
-        assert_eq!(v["createdAt"], json!("2026-01-02T03:04:05.678+00:00"));
-        assert_eq!(v["updatedAt"], json!("2026-01-02T03:04:05+00:00"));
+        // datetime campur → dua-duanya jadi ISO ala Prisma (Z, ms 3 digit)
+        assert_eq!(v["createdAt"], json!("2026-01-02T03:04:05.678Z"));
+        assert_eq!(v["updatedAt"], json!("2026-01-02T03:04:05.000Z"));
     }
 
     #[test]
