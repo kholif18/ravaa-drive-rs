@@ -122,6 +122,11 @@ pub fn build_app(state: AppState) -> Router {
         .fallback_service(web::spa_service(static_dir))
         .layer(cors)
         .layer(tower_http::limit::RequestBodyLimitLayer::new(max_body_size))
+        // Axum membatasi body extractor (Multipart/Bytes/Json) ke 2 MB via
+        // `with_limited_body` — terpisah dari RequestBodyLimitLayer di atas.
+        // Tanpa ini upload > 2 MB gagal "Error parsing multipart/form-data
+        // request" (l Next.js `proxyClientMaxBodySize: 10gb` tak berbatas).
+        .layer(axum::extract::DefaultBodyLimit::max(max_body_size))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(state)
 }

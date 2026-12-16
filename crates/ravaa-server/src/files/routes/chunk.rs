@@ -249,6 +249,12 @@ async fn post_inner(
         file.write_all(&chunk_bytes)
             .await
             .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+        // `tokio::fs::File` men-buffer tulisan di memori — tanpa flush,
+        // metadata/rename di bawah bisa jalan sebelum bytes sampai ke disk
+        // (fileSize DB jadi basi, empiris: 4194304 vs 5242880).
+        file.flush()
+            .await
+            .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
     }
     drop(file);
 

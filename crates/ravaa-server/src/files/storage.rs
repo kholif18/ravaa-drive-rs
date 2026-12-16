@@ -209,6 +209,12 @@ pub async fn write_file_atomic(full: &Path, bytes: &[u8]) -> Result<(), String> 
         tokio::io::AsyncWriteExt::write_all(&mut f, bytes)
             .await
             .map_err(|e| format!("write tmp: {e}"))?;
+        // Flush sebelum drop/rename — tulisan `tokio::fs::File` buffered di
+        // memori; tanpa ini pembaca segera (uji content, download) bisa
+        // melihat file lama/parsial.
+        tokio::io::AsyncWriteExt::flush(&mut f)
+            .await
+            .map_err(|e| format!("flush tmp: {e}"))?;
         drop(f);
     }
     #[cfg(not(unix))]

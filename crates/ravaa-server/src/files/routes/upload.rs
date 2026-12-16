@@ -81,6 +81,11 @@ async fn spool_to_temp(
             .await
             .map_err(|e| ApiError::internal(format!("write temp: {e}")))?;
     }
+    // Flush dulu — tulisan `tokio::fs::File` buffered; rename berikutnya
+    // membawa inode yang sama tapi pembaca segera bisa melihat data parsial.
+    tokio::io::AsyncWriteExt::flush(&mut file)
+        .await
+        .map_err(|e| ApiError::internal(format!("flush temp: {e}")))?;
     drop(file);
     Ok((raw_name, content_type, temp, size))
 }
