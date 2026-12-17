@@ -4,6 +4,7 @@ import { Header } from "@/components/layout/header";
 import { MoveNoteDialog } from "@/components/ui/move-note-dialog";
 import { ShareDialog } from "@/components/notes/share-note-dialog";
 import { ConfirmDialog, PromptDialog } from "@/components/ui/confirm-dialog";
+import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
@@ -86,7 +87,14 @@ export default function NotesPage() {
     if ((nRes as any).error && String((nRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
     if ((nbRes as any).error && String((nbRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
     if (nRes.success) setNotes(nRes.data.notes);
-    if (nbRes.success) setNotebooks(nbRes.data.notebooks || nbRes.data.lists || []);
+    const notebooks = nbRes.data.notebooks || nbRes.data.lists || [];
+    if (nbRes.success) setNotebooks(notebooks);
+    // Initialize expanded with root notebooks (depth 0)
+    const roots = new Set<string>();
+    notebooks.forEach((nb: any) => {
+      if (!nb.parentId) roots.add(nb.id);
+    });
+    setExpanded(roots);
     if (countRes.success) {
       const map: Record<string, number> = {};
       (countRes.data.notes as any[]).forEach((n: any) => {
@@ -473,7 +481,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
   function renderNotebook(nbs: any[], depth = 0) {
     return nbs.map((nb: any) => {
       const hasChildren = nb.children && nb.children.length > 0;
-      const isExpanded = expanded.has(nb.id) || depth === 0;
+      const isExpanded = expanded.has(nb.id);
       const isActive = activeNotebook === nb.id;
       return (
       <div key={nb.id} style={{ marginLeft: depth * 12 }}>
@@ -1205,23 +1213,21 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
       />
       {shareNote && <ShareDialog note={shareNote} onClose={() => setShareNote(null)} />}
       {contextMenu && (
-        <div className={cn("fixed z-50 border rounded-xl shadow-xl py-1 min-w-[180px]", isDark ? "bg-[#1A1A1A] border-white/10" : "bg-white border-slate-200 shadow-lg")} style={{ left: contextMenu.x, top: contextMenu.y }} onMouseLeave={() => setContextMenu(null)}>
-          <button onClick={() => { const nb = notebooks.find((n:any)=>n.id===contextMenu.id); if (nb) { setEditingName(nb.name); setEditingNotebook(nb.id); } setContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm rounded-lg mx-0", isDark ? "hover:bg-[#232323] text-zinc-200" : "hover:bg-slate-100 text-slate-700")}>Rename</button>
-          <button onClick={() => { const target = notebooks.find((n:any)=>n.id===contextMenu.id) as any; if (target?.parentId) { const gp = notebooks.find((n:any)=>n.id===target.parentId); if (gp?.parentId) { toast.error("Maximum depth", "Notebook maksimal 2 level."); return; } } setNewNotebookParent(contextMenu.id); setShowNewNotebookPrompt(true); setContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm rounded-lg", isDark ? "hover:bg-[#232323] text-zinc-200" : "hover:bg-slate-100 text-slate-700")}>New Sub-notebook</button>
-          <button onClick={() => { setConfirmNotebookDelete(contextMenu.id); setContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm rounded-lg", isDark ? "hover:bg-red-900/50 text-red-400" : "hover:bg-red-50 text-red-600")}>Delete</button>
-        </div>
+        <MenuAt x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          <ContextMenuItem onClick={() => { const nb = notebooks.find((n:any)=>n.id===contextMenu.id); if (nb) { setEditingName(nb.name); setEditingNotebook(nb.id); } }}>Rename</ContextMenuItem>
+          <ContextMenuItem onClick={() => { const target = notebooks.find((n:any)=>n.id===contextMenu.id) as any; if (target?.parentId) { const gp = notebooks.find((n:any)=>n.id===target.parentId); if (gp?.parentId) { toast.error("Maximum depth", "Notebook maksimal 2 level."); return; } } setNewNotebookParent(contextMenu.id); setShowNewNotebookPrompt(true); }}>New Sub-notebook</ContextMenuItem>
+          <ContextMenuItem variant="danger" onClick={() => { setConfirmNotebookDelete(contextMenu.id); }}>Delete</ContextMenuItem>
+        </MenuAt>
       )}
-      {contextMenu && <div className="fixed inset-0 z-40" onClick={() => setContextMenu(null)} />}
       {noteContextMenu && (
-        <div className={cn("fixed z-50 border rounded-xl shadow-2xl py-1 min-w-[180px]", isDark ? "bg-[#1A1A1A] border-white/10" : "bg-white border-slate-200 shadow-lg")} style={{ left: noteContextMenu.x, top: noteContextMenu.y }}>
-          <button onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) togglePin(n); setNoteContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 rounded-lg", isDark ? "hover:bg-white/10 text-zinc-200" : "hover:bg-slate-100 text-slate-700")}><Pin className="w-3 h-3" /> {notes.find((x:any)=>x.id===noteContextMenu.id)?.isPinned ? "Unpin" : "Pin"}</button>
-          <button onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) setMoveNote(n); setNoteContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 rounded-lg", isDark ? "hover:bg-white/10 text-zinc-200" : "hover:bg-slate-100 text-slate-700")}><FolderInput className="w-3 h-3" /> Pindah</button>
-          <button onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) setShareNote(n); setNoteContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 rounded-lg", isDark ? "hover:bg-white/10 text-zinc-200" : "hover:bg-slate-100 text-slate-700")}><Share2 className="w-3 h-3" /> Share</button>
-          <div className={cn("h-px my-1", isDark ? "bg-white/5" : "bg-slate-100")} />
-          <button onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) { if (showTrash) permanentDel(n.id); else del(n.id); } setNoteContextMenu(null); }} className={cn("w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 rounded-lg", isDark ? "hover:bg-red-900/50 text-red-400" : "hover:bg-red-50 text-red-600")}><Trash2 className="w-3 h-3" /> {showTrash ? "Hapus permanen" : "Hapus"}</button>
-        </div>
+        <MenuAt x={noteContextMenu.x} y={noteContextMenu.y} onClose={() => setNoteContextMenu(null)}>
+          <ContextMenuItem onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) togglePin(n); }}><Pin className="w-3 h-3" /> {notes.find((x:any)=>x.id===noteContextMenu.id)?.isPinned ? "Unpin" : "Pin"}</ContextMenuItem>
+          <ContextMenuItem onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) setMoveNote(n); }}><FolderInput className="w-3 h-3" /> Pindah</ContextMenuItem>
+          <ContextMenuItem onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) setShareNote(n); }}><Share2 className="w-3 h-3" /> Share</ContextMenuItem>
+          <div className={cn("h-px mx-1 my-1", isDark ? "bg-white/[0.04]" : "bg-slate-200")} />
+          <ContextMenuItem variant="danger" onClick={() => { const n = notes.find((x:any)=>x.id===noteContextMenu.id); if (n) { if (showTrash) permanentDel(n.id); else del(n.id); } }}><Trash2 className="w-3 h-3" /> {showTrash ? "Hapus permanen" : "Hapus"}</ContextMenuItem>
+        </MenuAt>
       )}
-      {noteContextMenu && <div className="fixed inset-0 z-40" onClick={() => setNoteContextMenu(null)} />}
       <PromptDialog
         open={showLinkDialog}
         title="Insert Link"

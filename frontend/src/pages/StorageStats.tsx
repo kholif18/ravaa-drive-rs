@@ -109,7 +109,7 @@ export default function StorageStatsPage() {
                   <p className={cn("text-2xl font-bold tabular-nums", isDark ? "text-white" : "text-slate-900")}>
                     {formatFileSize(used)}
                   </p>
-                  <p className={cn("text-sm", isDark ? "text-zinc-400" : "text-zinc-500")}>
+                  <p className={cn("text-sm", isDark ? "text-zinc-400" : "text-zinc-600")}>
                     of {formatFileSize(limit)}
                   </p>
                 </div>
@@ -123,14 +123,14 @@ export default function StorageStatsPage() {
                   />
                 </div>
                 <div className="flex gap-6 text-xs">
-                  <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
-                    <b className={isDark ? "text-zinc-200" : "text-zinc-300"}>{formatFileSize(remaining)}</b> free
+                  <span className={isDark ? "text-zinc-400" : "text-zinc-600"}>
+                    <b className={isDark ? "text-zinc-200" : "text-zinc-800"}>{formatFileSize(remaining)}</b> free
                   </span>
-                  <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
-                    <b className={isDark ? "text-zinc-200" : "text-zinc-300"}>{stats.totalFiles}</b> files
+                  <span className={isDark ? "text-zinc-400" : "text-zinc-600"}>
+                    <b className={isDark ? "text-zinc-200" : "text-zinc-800"}>{stats.totalFiles}</b> files
                   </span>
-                  <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
-                    <b className={isDark ? "text-zinc-200" : "text-zinc-300"}>{percent.toFixed(1)}%</b> used
+                  <span className={isDark ? "text-zinc-400" : "text-zinc-600"}>
+                    <b className={isDark ? "text-zinc-200" : "text-zinc-800"}>{percent.toFixed(1)}%</b> used
                   </span>
                 </div>
               </div>
@@ -142,7 +142,7 @@ export default function StorageStatsPage() {
                   <h2 className={cn("text-sm font-semibold", isDark ? "text-white" : "text-slate-900")}>By file type</h2>
                 </div>
                 {stats.totalSize === 0 ? (
-                  <p className={cn("text-sm", isDark ? "text-zinc-500" : "text-zinc-400")}>No files yet.</p>
+                  <p className={cn("text-sm", isDark ? "text-zinc-500" : "text-zinc-600")}>No files yet.</p>
                 ) : (
                   <div className="space-y-3">
                     {STORAGE_CATEGORIES.map((cat) => {
@@ -151,13 +151,13 @@ export default function StorageStatsPage() {
                       return (
                         <div key={cat.key}>
                           <div className="flex justify-between text-xs mb-1">
-                            <span className={cn("font-medium", isDark ? "text-zinc-300" : "text-zinc-400")}>
+                            <span className={cn("font-medium", isDark ? "text-zinc-300" : "text-zinc-700")}>
                               {cat.label}
-                              <span className={cn("ml-1.5", isDark ? "text-zinc-500" : "text-zinc-400")}>
+                              <span className={cn("ml-1.5", isDark ? "text-zinc-500" : "text-zinc-500")}>
                                 · {stat.count} file{stat.count === 1 ? "" : "s"}
                               </span>
                             </span>
-                            <span className={cn("tabular-nums", isDark ? "text-zinc-400" : "text-zinc-500")}>
+                            <span className={cn("tabular-nums", isDark ? "text-zinc-400" : "text-zinc-600")}>
                               {formatFileSize(stat.size)} · {stat.percent.toFixed(1)}%
                             </span>
                           </div>
@@ -191,17 +191,17 @@ export default function StorageStatsPage() {
                         isDark ? "hover:bg-[#1A1A1A]/60" : "hover:bg-slate-50"
                       )}
                     >
-                      <span className={cn("text-xs w-5 text-right tabular-nums flex-shrink-0", isDark ? "text-zinc-500" : "text-zinc-400")}>
+                      <span className={cn("text-xs w-5 text-right tabular-nums flex-shrink-0", isDark ? "text-zinc-500" : "text-zinc-500")}>
                         {i + 1}
                       </span>
                       <KoraFileIcon name={file.name} mimeType={file.mimeType} className="w-6 h-6 flex-shrink-0" />
-                      <span className={cn("flex-1 min-w-0 truncate text-sm font-medium", isDark ? "text-zinc-200" : "text-zinc-300")}>
+                      <span className={cn("flex-1 min-w-0 truncate text-sm font-medium", isDark ? "text-zinc-200" : "text-zinc-800")}>
                         {file.name}
                       </span>
-                      <span className={cn("text-xs flex-shrink-0 tabular-nums", isDark ? "text-zinc-400" : "text-zinc-500")}>
+                      <span className={cn("text-xs flex-shrink-0 tabular-nums", isDark ? "text-zinc-400" : "text-zinc-600")}>
                         {formatFileSize(file.fileSize)}
                       </span>
-                      <span className={cn("text-xs flex-shrink-0 hidden sm:inline", isDark ? "text-zinc-500" : "text-zinc-400")}>
+                      <span className={cn("text-xs flex-shrink-0 hidden sm:inline", isDark ? "text-zinc-500" : "text-zinc-500")}>
                         {formatDate(file.updatedAt)}
                       </span>
                     </a>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Header } from "@/components/layout/header";
 import { PromptDialog, ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Plus, Trash2, Check, Flag, Calendar, Pencil, Share2 } from "lucide-react";
+import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
@@ -181,33 +182,11 @@ export default function TodosPage() {
         onCancel={() => setDeleteTarget(null)}
       />
       {contextMenu && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setContextMenu(null)} />
-          <div
-            className={cn("fixed z-50 min-w-[160px] rounded-xl border shadow-xl py-1", isDark ? "bg-[#1A1A1A] border-white/[0.06]" : "bg-white border-slate-200")}
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-          >
-            <button
-              onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) { setEditingId(t.id); setEditingName(t.name); } setContextMenu(null); }}
-              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-[#232323] text-zinc-300" : "hover:bg-slate-100 text-zinc-700")}
-            >
-              <Pencil className="w-3 h-3" /> Rename
-            </button>
-            <button
-              onClick={() => { setContextMenu(null); toast.success("Share task list", "Fitur share untuk task list belum diaktifkan — untuk home use biasanya tidak perlu."); }}
-              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-[#232323] text-zinc-300" : "hover:bg-slate-100 text-zinc-700")}
-            >
-              <Share2 className="w-3 h-3" /> Share
-            </button>
-            <div className={cn("h-px my-1", isDark ? "bg-white/[0.04]" : "bg-slate-200")} />
-            <button
-              onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) setDeleteTarget(t); setContextMenu(null); }}
-              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-red-900/30 text-red-400" : "hover:bg-red-50 text-red-500")}
-            >
-              <Trash2 className="w-3 h-3" /> Delete
-            </button>
-          </div>
-        </>
+        <MenuAt x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          <ContextMenuItem onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) { setEditingId(t.id); setEditingName(t.name); } }}><Pencil className="w-3 h-3" /> Rename</ContextMenuItem>
+          <ContextMenuItem onClick={() => { toast.success("Share task list", "Fitur share untuk task list belum diaktifkan — untuk home use biasanya tidak perlu."); }}><Share2 className="w-3 h-3" /> Share</ContextMenuItem>
+          <ContextMenuItem variant="danger" onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) setDeleteTarget(t); }}><Trash2 className="w-3 h-3" /> Delete</ContextMenuItem>
+        </MenuAt>
       )}
     </div>
   );

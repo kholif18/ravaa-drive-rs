@@ -509,7 +509,7 @@ function Field({
       <label
         className={cn(
           "block text-sm font-medium mb-1.5",
-          isDark ? "text-zinc-300" : "text-zinc-300"
+          isDark ? "text-zinc-300" : "text-zinc-700"
         )}
       >
         {label}

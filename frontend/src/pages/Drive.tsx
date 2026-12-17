@@ -12,6 +12,7 @@ import { ActionBar } from "@/components/drive/action-bar";
 import { ShareDialog } from "@/components/drive/share-dialog";
 import { BulkMoveDialog } from "@/components/drive/bulk-move-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { sortItems } from "@/lib/sort";
 import { useTheme } from "@/components/providers/theme-provider";
 import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/components/providers/selection-provider";
@@ -67,6 +68,7 @@ function DriveContent() {
   const [showBulkMove, setShowBulkMove] = useState(false);
   const [bulkMoveIds, setBulkMoveIds] = useState<string[]>([]);
   const [showShareDialog, setShowShareDialog] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   const isDark = theme === "dark";
 
@@ -218,6 +220,15 @@ function DriveContent() {
   }, []);
 
 
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    // Prevent default browser context menu
+    e.preventDefault();
+    // Open our custom menu at click coordinates
+    setContextMenu({ x: e.clientX, y: e.clientY });
+    // Clear any existing selection (right‑click in empty area should deselect)
+    clearSelection();
+  }, [clearSelection]);
+
   const shareItems = useMemo(() => {
     // Build O(1) lookup maps to avoid O(n*m) find() for each selected item.
     const fileMap = new Map(files.map((f) => [f.id, f.name]));
@@ -274,6 +285,7 @@ function DriveContent() {
         data-scroll-container="drive"
         className={cn("flex-1 overflow-auto p-6 transition-all duration-200", selectedCount > 0 && "pb-28 md:pb-6")}
         onClick={clearSelection}
+        onContextMenu={handleContextMenu}
       >
         {isLoading ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
@@ -382,6 +394,38 @@ function DriveContent() {
             clearSelection();
           }}
         />
+      )}
+
+      {contextMenu && (
+        <MenuAt
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onClose={() => setContextMenu(null)}
+        >
+          <ContextMenuItem onClick={() => {
+            setShowCreateFolderModal(true);
+            setContextMenu(null);
+          }}>
+            <FolderPlus className="w-4 h-4" />
+            New Folder
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => {
+            handleUploadClick();
+            setContextMenu(null);
+          }}>
+            <Upload className="w-4 h-4" />
+            Upload Files
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => {
+            handleUploadFolderClick();
+            setContextMenu(null);
+          }}>
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+            </svg>
+            Upload Folder
+          </ContextMenuItem>
+        </MenuAt>
       )}
     </div>
   );
