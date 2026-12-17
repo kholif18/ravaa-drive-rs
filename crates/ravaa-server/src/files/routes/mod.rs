@@ -1,8 +1,11 @@
 //! Rute `/api/files/*` dan `/api/folders/*` — kontrak identik route Next.js lama.
 
+pub mod bulk;
+pub mod bulk_download;
 pub mod bytes;
 pub mod chunk;
 pub mod content;
+pub mod copy;
 pub mod create;
 pub mod folders;
 pub mod item;

@@ -102,6 +102,21 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/search", get(files::routes::search::search))
         .route("/api/files/recent", get(files::routes::recent::recent))
         .route("/api/files/starred", get(files::routes::starred::starred))
+        // Bulk ops + copy (sesi saja, mirror route lama).
+        .route(
+            "/api/files/bulk-delete",
+            post(files::routes::bulk::bulk_delete),
+        )
+        .route("/api/files/bulk-move", post(files::routes::bulk::bulk_move))
+        .route(
+            "/api/files/bulk-share",
+            post(files::routes::bulk::bulk_share),
+        )
+        .route(
+            "/api/files/bulk-download",
+            post(files::routes::bulk_download::bulk_download),
+        )
+        .route("/api/files/copy", post(files::routes::copy::copy))
         .route(
             "/api/files/{fileId}",
             get(files::routes::item::get)

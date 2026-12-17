@@ -192,8 +192,24 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       truncate; `updatedAt DESC`) & `/api/files/starred` (tanpa limit,
       `name ASC`). `storage-stats` sudah ada sejak batch 1.
 - [ ] Shared/duplicates (SHA-1 lazy)
-- [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)
-- [ ] Versions (max 10), copy tree, multi storage-location
+- [ ] Comments/tags
+- [x] **Bulk ops + copy** (batch 6) — `POST /api/files/bulk-delete`,
+      `/bulk-move`, `/bulk-share`, `/bulk-download`, `/copy` (mirror persis).
+      Quirk dipertahankan: `deleted` = panjang array klasifikasi awal (folder
+      milik orang lain tetap dihitung walau update 0 baris; view-only file
+      tak terklasifikasi); bulk-move folder trashed tak ikut, cek
+      "folder into itself" → "own subfolder" berurutan, file orang lain
+      hanya dalam pohon owner sama; bulk-share re-aktivasi
+      `recipientRemovedAt = null` TANPA menghitung `shared`; copy → nama
+      `"base - Copy.ext"` / `"base - Copy (n).ext"` (splitName `dot > 0`),
+      byte disalin ke lokasi storage paling lega, folder rekursif (anak
+      folder ikut walau trashed), kuota cek `storageUsed` stale; ZIP
+      streaming level 9 (`zip` crate `new_stream`, tanpa buffer penuh),
+      path entri = rantai nama folder, `safeName` `\/:*?"<>|` → `_`,
+      404 `"No accessible items"` / `"No downloadable files"`.
+      Test `bulk_smoke` (5 test: delete/move/share/copy/download termasuk
+      isi ZIP terverifikasi) lulus.
+- [ ] Versions (max 10), multi storage-location
 - [ ] Profile/avatar, admin (users/settings/tokens/storage-locations/stats)
 - [ ] PWA `sw.js`, idle logout, Ctrl+K — pindah apa adanya
 
