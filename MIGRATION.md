@@ -179,8 +179,19 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       true/konservatif). Test `share_trash_smoke` (14 skenario: daftar/preview/
       raw/thumb/link-sesi/root-trash + restore sebagai pembuktian negatif) lulus;
       seluruh suite lama tetap lulus (quirk lain tak tersentuh).
-- [ ] Search (SQLite FTS5, ganti LIKE), content index
-- [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats
+- [x] **Search** — `GET /api/search` (batch 5): nama (LIKE, `ORDER BY name`
+      ASC, take 20) + konten via `FileContentIndex` (snippet UTF-16 + 
+      `matchStart` ala JS, ellipsis) + folder (**tanpa filter trashed** —
+      quirk lama), merge name-before-content (`localeCompare` → case-insensitive
+      + tie-break byte), `location` dari seluruh folder pemilik (`"My Drive"`
+      fallback), <2 char UTF-16 → kosong, error → 500 `"Internal server error"`.
+      Keputusan: tetap LIKE mentah (bukan FTS5) — mirror persis Prisma
+      `contains` + konsisten dengan notes.rs; FTS5 tunda bila perlu kecepatan.
+- [x] **Recent/starred** (batch 5) — `GET /api/files/recent` (`Number()`
+      limit: falsy→50, clamp 1..200, hex `0x10`→16, pecahan → asumsi
+      truncate; `updatedAt DESC`) & `/api/files/starred` (tanpa limit,
+      `name ASC`). `storage-stats` sudah ada sejak batch 1.
+- [ ] Shared/duplicates (SHA-1 lazy)
 - [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)
 - [ ] Versions (max 10), copy tree, multi storage-location
 - [ ] Profile/avatar, admin (users/settings/tokens/storage-locations/stats)

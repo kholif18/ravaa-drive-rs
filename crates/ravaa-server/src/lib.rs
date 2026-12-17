@@ -99,6 +99,9 @@ pub fn build_app(state: AppState) -> Router {
             "/api/files/storage-stats",
             get(files::routes::stats::storage_stats),
         )
+        .route("/api/search", get(files::routes::search::search))
+        .route("/api/files/recent", get(files::routes::recent::recent))
+        .route("/api/files/starred", get(files::routes::starred::starred))
         .route(
             "/api/files/{fileId}",
             get(files::routes::item::get)
