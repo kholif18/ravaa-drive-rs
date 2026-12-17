@@ -10,6 +10,7 @@ pub mod error;
 pub mod files;
 pub mod notes;
 pub mod plugin;
+pub mod profile;
 pub mod state;
 pub mod todos;
 pub mod user;
@@ -42,6 +43,17 @@ pub fn build_app(state: AppState) -> Router {
     let api_protected = Router::new()
         .route("/api/auth/me", get(auth::routes::me))
         .route("/api/user/plugins", get(user::plugins))
+        .route(
+            "/api/user/tokens",
+            get(user::tokens_list).delete(user::tokens_revoke),
+        )
+        .route("/api/profile", get(profile::get).patch(profile::patch))
+        .route(
+            "/api/profile/avatar",
+            get(profile::avatar_get)
+                .post(profile::avatar_post)
+                .delete(profile::avatar_delete),
+        )
         .route("/api/activity", get(activity::list))
         // Notes & notebooks (gate plugin di dalam handler, mirror lama).
         .route(
