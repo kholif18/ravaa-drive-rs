@@ -246,6 +246,21 @@ pub async fn collect_trashed_ancestors(
     Ok(out)
 }
 
+/// true bila folder ATAU salah satu leluhurnya sedang di-trash — file di
+/// dalamnya wajib tersembunyi dari semua jalur share (bug versi lama: file
+/// yang di-trash masih terlihat lewat link share folder).
+///
+/// Error query dianggap `true` (konservatif: gagal = jangan tampilkan).
+pub async fn folder_hidden_by_trash(state: &AppState, folder_id: &str) -> bool {
+    match collect_trashed_ancestors(state, folder_id).await {
+        Ok(v) => !v.is_empty(),
+        Err(e) => {
+            tracing::error!(error = %e, "trashed-ancestor walk");
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Pakai DB uji temp + baris minimal (Folder/Share/User).

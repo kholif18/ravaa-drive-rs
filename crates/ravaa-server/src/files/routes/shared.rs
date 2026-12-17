@@ -136,18 +136,21 @@ async fn is_file_in_folder_tree(
     Ok(false)
 }
 
-/// `findUnique({id}) + include {files, children}` → kolom Folder + relasi
-/// (relasi TANPA filter isTrashed, ikut kode lama).
+/// `findUnique({id}) + include {files, children}` → kolom Folder + relasi.
+///
+/// DIPERBAIKI (bug versi lama): relasi `files`/`children` kini difilter
+/// `isTrashed = 0` — file/folder yang di-trash owner tak lagi terlihat
+/// oleh pemegang link share.
 async fn folder_full(state: &AppState, row: &sqlx::sqlite::SqliteRow) -> ApiResult<Value> {
     let mut v = folder_json(row);
     let folder_id = row.get::<String, _>("id");
 
-    let files = sqlx::query("SELECT * FROM File WHERE folderId = ?")
+    let files = sqlx::query("SELECT * FROM File WHERE folderId = ? AND isTrashed = 0")
         .bind(&folder_id)
         .fetch_all(&state.db)
         .await
         .map_err(ApiError::Sqlx)?;
-    let children = sqlx::query("SELECT * FROM Folder WHERE parentId = ?")
+    let children = sqlx::query("SELECT * FROM Folder WHERE parentId = ? AND isTrashed = 0")
         .bind(&folder_id)
         .fetch_all(&state.db)
         .await
@@ -167,10 +170,11 @@ async fn folder_full(state: &AppState, row: &sqlx::sqlite::SqliteRow) -> ApiResu
 }
 
 /// `include {files}` saja (untuk containingFolder pada branch `?file=`).
+/// `isTrashed = 0` — lihat catatan DIPERBAIKI di `folder_full`.
 async fn folder_with_files(state: &AppState, row: &sqlx::sqlite::SqliteRow) -> ApiResult<Value> {
     let mut v = folder_json(row);
     let folder_id = row.get::<String, _>("id");
-    let files = sqlx::query("SELECT * FROM File WHERE folderId = ?")
+    let files = sqlx::query("SELECT * FROM File WHERE folderId = ? AND isTrashed = 0")
         .bind(&folder_id)
         .fetch_all(&state.db)
         .await
@@ -252,6 +256,10 @@ pub async fn resolve(
                 .await
                 .map_err(ApiError::Sqlx)?;
             if let Some(row) = row {
+                // DIPERBAIKI: root share yang di-trash → link tak berlaku lagi.
+                if row.get::<bool, _>("isTrashed") {
+                    return Err(ApiError::not_found("Folder not found"));
+                }
                 folder = Some(folder_full(&state, &row).await?);
             }
         }
@@ -262,6 +270,10 @@ pub async fn resolve(
                 .await
                 .map_err(ApiError::Sqlx)?;
             if let Some(row) = row {
+                // DIPERBAIKI: file yang di-trash tak terlihat via link.
+                if row.get::<bool, _>("isTrashed") {
+                    return Err(ApiError::not_found("Share not found"));
+                }
                 file = Some(file_json(&row));
             }
         }
@@ -273,7 +285,7 @@ pub async fn resolve(
     if file_param.is_some() && shareable_type == "folder" && folder.is_some() {
         let file_param = file_param.unwrap_or_default();
         let preview_row = sqlx::query(
-            "SELECT id, name, mimeType, fileSize, folderId, updatedAt FROM File WHERE id = ?",
+            "SELECT id, name, mimeType, fileSize, folderId, updatedAt, isTrashed FROM File WHERE id = ?",
         )
         .bind(&file_param)
         .fetch_optional(&state.db)
@@ -282,11 +294,21 @@ pub async fn resolve(
         let Some(preview_row) = preview_row else {
             return Err(ApiError::not_found("File not found"));
         };
+        // DIPERBAIKI: file yang di-trash tak bisa di-preview lewat link.
+        if preview_row.get::<bool, _>("isTrashed") {
+            return Err(ApiError::not_found("File not found"));
+        }
         let preview_folder: Option<String> = preview_row.get("folderId");
         let Some(preview_folder) = preview_folder else {
             return Err(ApiError::not_found("File not found"));
         };
         if !is_file_in_folder_tree(&state, &preview_folder, &shareable_id).await? {
+            return Err(ApiError::not_found("File not found"));
+        }
+        // DIPERBAIKI: seluruh rantai folder (bukan hanya pembungkus langsung)
+        // harus bebas trash — file dalam sub-folder yang terkubur tak boleh
+        // tampil.
+        if crate::files::permission::folder_hidden_by_trash(&state, &preview_folder).await {
             return Err(ApiError::not_found("File not found"));
         }
         let containing_row = sqlx::query("SELECT * FROM Folder WHERE id = ?")

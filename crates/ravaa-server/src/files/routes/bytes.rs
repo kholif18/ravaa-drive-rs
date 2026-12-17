@@ -57,7 +57,7 @@ async fn check_access(
     q: &BytesQuery,
     for_download: bool,
 ) -> bool {
-    let file = match sqlx::query("SELECT ownerId, folderId FROM File WHERE id = ?")
+    let file = match sqlx::query("SELECT ownerId, folderId, isTrashed FROM File WHERE id = ?")
         .bind(file_id)
         .fetch_optional(&state.db)
         .await
@@ -71,6 +71,18 @@ async fn check_access(
     if let Some(user) = &session {
         if file.get::<String, _>("ownerId") == user.id {
             return true;
+        }
+    }
+
+    // DIPERBAIKI (bug versi lama): file yang di-trash — atau terkubur di
+    // dalam folder yang di-trash — tersembunyi dari SEMUA jalur share di
+    // bawah ini (link maupun sesi penerima). Pemilik tetap lolos di atas.
+    if file.get::<bool, _>("isTrashed") {
+        return false;
+    }
+    if let Some(folder) = file.get::<Option<String>, _>("folderId") {
+        if permission::folder_hidden_by_trash(state, &folder).await {
+            return false;
         }
     }
 

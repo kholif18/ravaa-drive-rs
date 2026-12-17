@@ -163,6 +163,22 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       diekstrak ke `src/hooks/use-is-mobile-view.ts` (dulu duplikat di
       file-grid/file-list). E2E `play-e2e.mjs`: play → autoplay `paused:false`,
       klik thumbnail → seleksi terbukti, klik 2× → preview tanpa query, 0 error
+- [x] **Fix bug share+trash** (temuan di versi lama, keputusan: diperbaiki —
+      deviasi sadar dari kode lama): file/folder yang di-trash owner **tak
+      terlihat/diakses lewat share link** lagi. Titik tutup: `shared.rs`
+      (`folder_full`/`folder_with_files` filter `isTrashed=0` untuk
+      `files`+`children`; share file langsung trashed → 404 `"Share not found"`;
+      root share trashed → 404 `"Folder not found"`; branch `?file=` cek
+      `isTrashed` file + `folder_hidden_by_trash` rantai penuh), `share_link.rs`
+      (`validate_link_access` tolak target trashed → 404 sebelum increment;
+      `resolve_folder_token` tolak folder trashed → 404 `"Folder not found"` —
+      ikut menutup upload/create via link ke folder trash), `bytes.rs`
+      (`check_access`: pemilik tetap lolos; non-owner file trashed ATAU
+      terkubur folder trash → 403), `thumb.rs` (`has_thumb_access` pola sama →
+      403). Helper baru `permission::folder_hidden_by_trash` (error query →
+      true/konservatif). Test `share_trash_smoke` (14 skenario: daftar/preview/
+      raw/thumb/link-sesi/root-trash + restore sebagai pembuktian negatif) lulus;
+      seluruh suite lama tetap lulus (quirk lain tak tersentuh).
 - [ ] Search (SQLite FTS5, ganti LIKE), content index
 - [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats
 - [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)

@@ -85,7 +85,7 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
     let user = auth::user_from_headers(state, headers).await;
 
     let row = match sqlx::query(
-        "SELECT ownerId, folderId, mimeType, name, filePath, storageLocation FROM File WHERE id = ?",
+        "SELECT ownerId, folderId, mimeType, name, filePath, storageLocation, isTrashed FROM File WHERE id = ?",
     )
     .bind(file_id)
     .fetch_optional(&state.db)
@@ -201,6 +201,17 @@ async fn has_thumb_access(
     if let Some(u) = user {
         if u.id == owner {
             return true;
+        }
+    }
+
+    // DIPERBAIKI (bug versi lama): file/folder yang di-trash tersembunyi
+    // dari semua jalur share di bawah ini (lihat `check_access` bytes.rs).
+    if row.get::<bool, _>("isTrashed") {
+        return false;
+    }
+    if let Some(fid) = &folder_id {
+        if permission::folder_hidden_by_trash(state, fid).await {
+            return false;
         }
     }
 

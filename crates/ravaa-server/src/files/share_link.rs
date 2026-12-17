@@ -106,6 +106,45 @@ pub async fn validate_link_access(
         }
     }
 
+    // DIPERBAIKI (bug versi lama): target yang sudah di-trash tak boleh
+    // terlihat/diakses lewat link — berlaku untuk semua pemakai fungsi ini
+    // (raw/download/thumb). File/folder hilang juga dianggap tak ada.
+    let shareable_type: String = r.get("shareableType");
+    let shareable_id: String = r.get("shareableId");
+    let target_trashed = match shareable_type.as_str() {
+        "file" => match sqlx::query("SELECT isTrashed FROM File WHERE id = ?")
+            .bind(&shareable_id)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(Some(fr)) => fr.get::<bool, _>("isTrashed"),
+            Ok(None) => true,
+            Err(e) => {
+                tracing::error!("file lookup: {e}");
+                return Err(err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                ));
+            }
+        },
+        "folder" => {
+            match crate::files::permission::collect_trashed_ancestors(state, &shareable_id).await {
+                Ok(v) => !v.is_empty(),
+                Err(e) => {
+                    tracing::error!("trashed-ancestor walk: {e}");
+                    return Err(err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal server error",
+                    ));
+                }
+            }
+        }
+        _ => false,
+    };
+    if target_trashed {
+        return Err(err(StatusCode::NOT_FOUND, "Share not found"));
+    }
+
     let password_hash: Option<String> = r.get("passwordHash");
     if let Some(hash) = &password_hash {
         let Some(pw) = password else {
@@ -202,6 +241,14 @@ pub async fn resolve_folder_token(
     let permission: String = r.get("permission");
     if require_edit && permission != "edit" {
         return Err(err(StatusCode::FORBIDDEN, "This link is view-only"));
+    }
+
+    // DIPERBAIKI (bug versi lama): folder yang sudah di-trash (sendiri atau
+    // salah satu leluhurnya) tak bisa dibuka lewat link — termasuk root
+    // share yang dihapus owner.
+    let hidden = crate::files::permission::folder_hidden_by_trash(state, folder_id).await;
+    if hidden {
+        return Err(err(StatusCode::NOT_FOUND, "Folder not found"));
     }
 
     let shared_root: String = r.get("shareableId");
