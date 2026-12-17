@@ -168,6 +168,35 @@ pub fn stored_file_name(name: &str) -> String {
     format!("{ms}_{}", sanitize_stored_name(name))
 }
 
+/// `moveFileBytes(fromPath, toPath, fromLoc, toLoc)` — mkdir parent
+/// (recursive), `rename`, gagal → `copyFile` + `unlink` (identik
+/// `lib/storage.ts`; semua error diteruskan → 500 ala JS throw).
+pub async fn move_file_bytes(
+    state: &AppState,
+    from_rel: &str,
+    to_rel: &str,
+    from_loc: Option<&str>,
+    to_loc: Option<&str>,
+) -> Result<(), String> {
+    let from = resolve_full_path(state, from_loc, from_rel).await?;
+    let to = resolve_full_path(state, to_loc, to_rel).await?;
+    if let Some(parent) = to.parent() {
+        mkdir_0700(parent)?;
+    }
+    match tokio::fs::rename(&from, &to).await {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            tokio::fs::copy(&from, &to)
+                .await
+                .map_err(|e| format!("copy: {e}"))?;
+            tokio::fs::remove_file(&from)
+                .await
+                .map_err(|e| format!("unlink: {e}"))?;
+            Ok(())
+        }
+    }
+}
+
 /// `generateStoredPath(owner, folderId, fileName, loc)` — path relatif root
 /// (membuat direktori 0700; murni perhitungan, tidak menulis file).
 pub async fn generate_stored_path(

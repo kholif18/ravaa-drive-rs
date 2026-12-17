@@ -135,6 +135,24 @@ pub fn build_app(state: AppState) -> Router {
                 .patch(files::routes::item::patch)
                 .delete(files::routes::item::delete),
         )
+        // Versi file (restore juga di path `/restore` — deviasi sadar,
+        // lihat doc modul versions).
+        .route(
+            "/api/files/{fileId}/versions",
+            get(files::routes::versions::list),
+        )
+        .route(
+            "/api/files/{fileId}/versions/{versionId}",
+            post(files::routes::versions::restore).delete(files::routes::versions::delete_version),
+        )
+        .route(
+            "/api/files/{fileId}/versions/{versionId}/restore",
+            post(files::routes::versions::restore),
+        )
+        .route(
+            "/api/files/{fileId}/versions/{versionId}/download",
+            get(files::routes::versions::download),
+        )
         .route(
             "/api/files/chunk",
             get(files::routes::chunk::get).post(files::routes::chunk::post),

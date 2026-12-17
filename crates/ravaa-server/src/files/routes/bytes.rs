@@ -225,7 +225,7 @@ async fn open_bytes(state: &AppState, file_id: &str) -> Result<tokio::fs::File, 
 }
 
 /// Stream byte: seek lalu baca sampai `len` byte (bila Some).
-async fn stream(file: tokio::fs::File, offset: u64, len: Option<u64>) -> Body {
+pub(crate) async fn stream(file: tokio::fs::File, offset: u64, len: Option<u64>) -> Body {
     use tokio::io::AsyncSeekExt;
     use tokio_util::io::ReaderStream;
 
@@ -292,7 +292,7 @@ pub async fn download(
 }
 
 /// Satu karakter → bentuk encodeURIComponent (unreserved dipertahankan).
-fn encode_uri_component_char(c: char) -> String {
+pub(crate) fn encode_uri_component_char(c: char) -> String {
     match c {
         'A'..='Z'
         | 'a'..='z'
@@ -422,7 +422,7 @@ pub async fn raw(
     Ok(resp)
 }
 
-fn mime_value(mime: &str) -> HeaderValue {
+pub(crate) fn mime_value(mime: &str) -> HeaderValue {
     HeaderValue::from_str(mime)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
 }

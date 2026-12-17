@@ -20,6 +20,7 @@ pub mod stats;
 pub mod thumb;
 pub mod trash;
 pub mod upload;
+pub mod versions;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};

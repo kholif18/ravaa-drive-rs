@@ -209,7 +209,21 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       404 `"No accessible items"` / `"No downloadable files"`.
       Test `bulk_smoke` (5 test: delete/move/share/copy/download termasuk
       isi ZIP terverifikasi) lulus.
-- [ ] Versions (max 10), multi storage-location
+- [x] **Versions (max 10)** (batch 8) — `files/routes/versions.rs`:
+      `GET /api/files/{id}/versions` (`canEditFile` → 403, `current` +
+      versi `createdAt DESC` tanpa limit, `canDeleteVersions` = pemilik),
+      restore (POST) — pindah byte versi ke stored path baru (lokasi versi),
+      byte lama → baris versi baru, hapus baris lama, `contentHash = NULL`,
+      prune max 10 (`prune_old_versions`), re-index konten; kuota tak
+      dihitung ulang (total byte tak berubah); hapus versi (pemilik saja,
+      baris dulu baru bytes); download nama `<base>-<tanggal-UTC>.<ext>`
+      (quirk `lastIndexOf(".") > 0`) + `Cache-Control: private, no-store`.
+      **Penyimpangan sadar**: FE lama & Rust memanggil
+      `POST .../versions/{vid}/restore` yang tak ada di repo lama (tombol
+      restore lama = 404) — kedua path (`.../{vid}` dan `.../{vid}/restore`)
+      dipetakan ke handler sama agar fitur berfungsi.
+      Test `versions_smoke` (2 test: alur penuh + prune max 10) lulus.
+- [ ] Multi storage-location (admin storage-locations)
 - [x] **Profile/avatar + user tokens** (batch 7) — `GET/PATCH /api/profile`
       (urutan alur password → fullName; key `null` tetap memicu alur password
       `!== undefined`; UTF-16 length; `fullName?.trim() || null`, non-string →

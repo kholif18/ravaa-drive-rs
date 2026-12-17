@@ -64,6 +64,20 @@ pub fn file_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     Value::Object(o)
 }
 
+/// Baris `FileVersion` → objek JSON (urutan kolom schema; BigInt → string).
+pub fn version_json(row: &sqlx::sqlite::SqliteRow) -> Value {
+    json!({
+        "id": row.get::<String, _>("id"),
+        "fileId": row.get::<String, _>("fileId"),
+        "filePath": row.get::<String, _>("filePath"),
+        "storageLocation": row.get::<Option<String>, _>("storageLocation")
+            .map_or(Value::Null, |v| json!(v)),
+        "fileSize": row.get::<i64, _>("fileSize").to_string(),
+        "mimeType": row.get::<String, _>("mimeType"),
+        "createdAt": dt_to_iso(&row.get::<String, _>("createdAt")),
+    })
+}
+
 /// Baris Folder → objek JSON (kolom Folder saja).
 pub fn folder_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let mut o = Map::new();
