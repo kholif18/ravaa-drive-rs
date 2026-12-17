@@ -193,7 +193,7 @@ export function ContextMenuItem({ onClick, children, variant = "default", classN
           ? "text-red-400 hover:bg-red-500/10"
           : isDark
           ? "text-zinc-300 hover:bg-white/10"
-          : "text-zinc-400 hover:bg-black/5",
+          : "text-zinc-700 hover:bg-slate-100",
         className
       )}
     >
