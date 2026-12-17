@@ -405,6 +405,42 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       — target "≤ OxiCloud" (dan ±106 MB di README) terpenuhi jauh.
       0 error pada semua skenario. Instance uji dibersihkan dari Atom
       (container, image, file uji dihapus; service lain tak tersentuh).
+- [x] **Batch 18 — tutup sisa endpoint 404 yang dipanggil FE** (audit 68
+      URL API di `frontend/src` vs routes `lib.rs` — semua tercakup kecuali
+      `upload-proxy`, yang **tak pernah ada** di repo lama (dicek juga di
+      seluruh git history) → dibiarkan 404 identik versi lama; tombol
+      attach gambar Notes tetap gagal persis seperti sebelumnya):
+      - `GET/POST /api/groups` (`src/groups.rs`) — list grup keanggotaan
+        user (join GroupMember, `createdAt` DESC, `members` + relasi
+        `user` select `id/email/fullName` + `_count.members`); create:
+        trim + potong 50 char, duplikat global → 409, pembuat jadi member
+        `admin`. **Quirk**: `GroupMember` tanpa kolom `updatedAt`
+        (schema Prisma) — member JSON ikut tanpa itu.
+      - `POST /api/files/upload-folder` (`files/routes/upload_folder.rs`) —
+        batch folder drag (`files[]`+`paths[]`, stream ke temp ala
+        `spool_to_temp`), auto-create pohon folder per segmen, `mode`
+        overwrite/keep-both/skip, 409 `conflict.name` = **leaf** (beda
+        dari upload single yang pakai nama mentah), delta kuota pre-pass
+        (folder bisa tercihta walau batch ditolak — quirk), kuota dari
+        **sesi** (`getServerAuth()` kedua → tanpa sesi/`?token=` → 404
+        `"User not found"` — quirk), overwrite → FileVersion + prune 10,
+        **tanpa** logActivity (route upload single mencatat), response
+        `{filesCount, files}` (`file_json` = `sanitizeBigInt`).
+      - `GET /api/folders/{folderId}/download` (`files/routes/folder_download.rs`)
+        — zip streaming level 9 memakai `ChannelWriter`/`RxStream`
+        (dipublikasikan dari `bulk_download`), akses sesi saja + izin apa
+        pun (view-only BOLEH), `safeZipName`, entri = file per level lalu
+        subfolder rekursif, header `filename` ASCII + `filename*`
+        percent-encode ala `encodeURIComponent`, file hilang di disk →
+        dilewati + warn (deviasi minor: lama menghancurkan stream).
+      Test baru: `groups_smoke` (list/create/trim-50/duplikat/_count),
+      `upload_folder_smoke` (11 skenario: tree auto-create, 409 leaf,
+      overwrite+versi, keep-both, skip, 404 root, 403 view-only, quirk
+      token-tanpa-sesi, kuota, 401), `folder_download_smoke` (401/404/403,
+      zip valid + entri + isi, header, file hilang tak ikut). Smoke live:
+      groups list/create/409, upload-folder ke folder baru, zip
+      `Uji Zip/cat.txt` berisi `ISI`. Gate: fmt/clippy 0, **26 suite**
+      lulus, tsc/build/lint 0.
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
 
 ## Konvensi

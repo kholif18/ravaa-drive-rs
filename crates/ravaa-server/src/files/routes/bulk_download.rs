@@ -118,8 +118,8 @@ fn folder_zip_path(
 }
 
 /// Sink `std::io::Write` → channel unbounded (dipakai task blocking ZIP).
-struct ChannelWriter {
-    tx: Option<tokio::sync::mpsc::UnboundedSender<std::io::Result<Bytes>>>,
+pub(crate) struct ChannelWriter {
+    pub(crate) tx: Option<tokio::sync::mpsc::UnboundedSender<std::io::Result<Bytes>>>,
 }
 
 impl Write for ChannelWriter {
@@ -146,8 +146,8 @@ impl Write for ChannelWriter {
 }
 
 /// Stream wrapper: `UnboundedReceiver` → `Stream<Item = io::Result<Bytes>>`.
-struct RxStream {
-    rx: tokio::sync::mpsc::UnboundedReceiver<std::io::Result<Bytes>>,
+pub(crate) struct RxStream {
+    pub(crate) rx: tokio::sync::mpsc::UnboundedReceiver<std::io::Result<Bytes>>,
 }
 
 impl Stream for RxStream {

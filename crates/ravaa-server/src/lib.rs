@@ -10,6 +10,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod files;
+pub mod groups;
 pub mod notes;
 pub mod office;
 pub mod plugin;
@@ -72,6 +73,8 @@ pub fn build_app(state: AppState) -> Router {
                 .delete(profile::avatar_delete),
         )
         .route("/api/activity", get(activity::list))
+        // Grup share (GET list milik user, POST buat — pembuat jadi admin).
+        .route("/api/groups", get(groups::list).post(groups::create))
         // Notes & notebooks (gate plugin di dalam handler, mirror lama).
         .route(
             "/api/notebooks",
@@ -199,6 +202,11 @@ pub fn build_app(state: AppState) -> Router {
                 .patch(files::routes::folders::patch)
                 .delete(files::routes::folders::delete),
         )
+        // Unduh seluruh subpohon folder sebagai ZIP (sesi saja).
+        .route(
+            "/api/folders/{folderId}/download",
+            get(files::routes::folder_download::get),
+        )
         .route(
             "/api/share",
             get(files::routes::share::list).post(files::routes::share::create),
@@ -222,6 +230,12 @@ pub fn build_app(state: AppState) -> Router {
     let files_conditional = Router::new()
         .route("/api/files/create", post(files::routes::create::create))
         .route("/api/files/upload", post(files::routes::upload::upload))
+        // Upload batch folder drag — sesi ATAU `?token=` share edit
+        // (guard di dalam handler, mirror route lama).
+        .route(
+            "/api/files/upload-folder",
+            post(files::routes::upload_folder::post),
+        )
         .route(
             "/api/files/{fileId}/download",
             get(files::routes::bytes::download),

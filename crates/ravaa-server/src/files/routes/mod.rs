@@ -9,6 +9,7 @@ pub mod content;
 pub mod copy;
 pub mod create;
 pub mod duplicates;
+pub mod folder_download;
 pub mod folders;
 pub mod item;
 pub mod list;
@@ -23,6 +24,7 @@ pub mod tags;
 pub mod thumb;
 pub mod trash;
 pub mod upload;
+pub mod upload_folder;
 pub mod versions;
 
 use crate::auth::AuthUser;

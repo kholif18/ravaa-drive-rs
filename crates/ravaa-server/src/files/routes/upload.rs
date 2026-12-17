@@ -32,7 +32,7 @@ pub struct UploadQuery {
 
 /// Stream satu field multipart ke file sementara; kembalikan (nama mentah,
 /// content-type, path sementara, ukuran).
-async fn spool_to_temp(
+pub(crate) async fn spool_to_temp(
     state: &AppState,
     field: &mut axum::extract::multipart::Field<'_>,
 ) -> Result<(String, Option<String>, std::path::PathBuf, i64), ApiError> {
@@ -91,7 +91,10 @@ async fn spool_to_temp(
 }
 
 /// Pindahkan temp → tujuan; fallback copy bila lintas perangkat (EXDEV).
-async fn move_or_copy(src: &std::path::Path, dst: &std::path::Path) -> Result<(), ApiError> {
+pub(crate) async fn move_or_copy(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+) -> Result<(), ApiError> {
     match tokio::fs::rename(src, dst).await {
         Ok(()) => Ok(()),
         Err(_) => {
