@@ -15,6 +15,7 @@ import ProfilePage from "@/pages/Profile";
 import PreviewPage from "@/pages/Preview";
 import NotesPage from "@/pages/Notes";
 import TodosPage from "@/pages/Todos";
+import PhotosPage from "@/pages/Photos";
 
 function Splash() {
   return (
@@ -74,6 +75,7 @@ export default function App() {
       <Route path="/drive/recent" element={dash(<RecentPage />)} />
       <Route path="/drive/starred" element={dash(<StarredPage />)} />
       <Route path="/drive/shared" element={dash(<SharedPage />)} />
+      <Route path="/drive/photos" element={dash(<PhotosPage />)} />
       <Route path="/drive/profile" element={dash(<ProfilePage />)} />
       {/* Notes & Tasks — mirror app/(dashboard)/{notes,todos}/page.tsx. */}
       <Route path="/notes" element={dash(<NotesPage />)} />

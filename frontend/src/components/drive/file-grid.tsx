@@ -136,7 +136,7 @@ const FileThumbnail = memo(function FileThumbnail({ file }: { file: FileItem }) 
   }
 
   if (isVideo) {
-    return <VideoThumb fileId={file.id} fileName={file.name} variant="card" />;
+    return <VideoThumb fileId={file.id} fileName={file.name} mimeType={file.mimeType} variant="card" />;
   }
 
   if (isPdf) {

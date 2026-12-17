@@ -134,7 +134,7 @@ const FileThumb = memo(function FileThumb({ file }: { file: FileItem }) {
   }
 
   if (isVideo) {
-    return <VideoThumb fileId={file.id} fileName={file.name} variant="row" />;
+    return <VideoThumb fileId={file.id} fileName={file.name} mimeType={file.mimeType} variant="row" />;
   }
 
   if (isPdf) {

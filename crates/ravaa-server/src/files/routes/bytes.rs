@@ -34,7 +34,7 @@ pub struct BytesQuery {
 }
 
 /// Password share: `?password=` → cookie `share_<token>` → None.
-fn cookie_password(headers: &HeaderMap, token: &str) -> Option<String> {
+pub(crate) fn cookie_password(headers: &HeaderMap, token: &str) -> Option<String> {
     let cookie_header = headers.get(header::COOKIE)?.to_str().ok()?;
     let key = format!("share_{token}=");
     for part in cookie_header.split(';') {
@@ -138,7 +138,7 @@ async fn check_access(
 }
 
 /// `isFolderDescendant(folder, ancestor)` — naik ke akar, cap 100.
-async fn is_descendant(state: &AppState, folder: &str, ancestor: &str) -> bool {
+pub(crate) async fn is_descendant(state: &AppState, folder: &str, ancestor: &str) -> bool {
     let mut current = Some(folder.to_string());
     let mut depth = 0;
     while let Some(id) = current {

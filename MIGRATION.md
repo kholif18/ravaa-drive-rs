@@ -118,7 +118,42 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       disisipkan untuk user demo — test `notes_smoke` + `todos_smoke` lulus, gate
       fmt/clippy/test hijau, E2E Playwright: seed → edit → Save persist setelah reload, buat
       note/notebook/list/task, toggle completed persist, 0 pageerror, 0 API error
-- [ ] Photos timeline + **thumbnail** (image + fast_image_resize + shrink-on-load JPEG, disk cache — pola OxiCloud)
+- [x] Batch 4 — **thumbnail & photos**: route `GET /api/files/{id}/thumb`
+      (`files/routes/thumb.rs`) — kontrak route lama dipertahankan: akses mirror
+      (`has_thumb_access`: sesi owner / `?token=` link share / folder ancestor shared;
+      tanpa sesi & tanpa token → 404 `"Not found"`, ada tapi tanpa akses → 403
+      `"Access denied"`, `?token=` kosong = JS falsy → tanpa token), ETag
+      `"{id}-{size}-{mtimeMs}"` + 304 body kosong, SVG disajikan asli, generate gagal →
+      sajikan **berkas asli** (fallback lama), non-gambar → 400 `"Not an image"` (teks
+      polos, bukan JSON). Ekstensi poster: `video/*` **atau ekstensi video**
+      (upload tanpa `Content-Type` → `octet-stream` tapi berisi mp4 — 3 video demo
+      begitu) → frame via ffmpeg subprocess (`-ss 1` fallback `-ss 0`, scale 480 →
+      PNG pipe) → jalur decode+encode gambar sama → cache WebP. Cache
+      `<dirname(UPLOAD_DIR)>/thumbs/{id}.webp` invalidasi bila sumber lebih baru,
+      tulis-atomic tmp+rename, dedup generate bersamaan per-file (registry Map),
+      EXIF orientation (`kamadak-exif` → `image::apply_orientation` ala sharp),
+      fit-inside 480 tanpa enlargement, Lanczos3 via `fast_image_resize`
+      (`CpuExtensions::None` — jalur SIMD fir 0.4 panik alignment di build debug;
+      scalar kualitas sama) dengan premultiply alpha anti-fringe, fallback resize
+      `image` bila dimensi 0, encode `webp` q78 (deps `default-features=false`,
+      hindari duplikat image 0.24). `GET /api/files/photos` (`photos.rs`): gate
+      `requirePlugin("photos")` (403 `"Plugin photos not enabled for this user"`),
+      query 200 `image/*` `isTrashed=0` `ownerId=sesi` `ORDER BY createdAt DESC`,
+      `fileSize` BigInt→string, `dt_to_iso` ala Prisma, urutan kunci = select Prisma.
+      Frontend: `VideoThumb` ganti `<video>` → `<img src=/thumb loading=lazy>` +
+      overlay tombol Play (poster gagal → `<video>` preload metadata seperti lama;
+      `mimeType` non-video & tanpa ekstensi video → tanpa request 400; **bug lama
+      diperbaiki sadar**: `ref={ref}` tak pernah dipasang → observer mati, video
+      selalu placeholder), port `Photos.tsx` (grid grouped per bulan, sticky header,
+      block plugin) + route `/drive/photos`, `MobileActionsProvider` wajib (FileGrid),
+      baris `UserPlugin` photos untuk user demo. Deps baru: `image 0.25`
+      (default-features=false), `fast_image_resize 0.4`, `webp 0.3`,
+      `kamadak-exif 0.6`, tokio +`process`. Test `thumb_smoke` (thumb_flow 14
+      skenario akses/304/SVG/fallback korup/share token/poster octet-stream +
+      photos_flow gate/filter/urut) lulus, gate fmt/clippy/test hijau, E2E
+      Playwright: poster video + overlay play tampil (bukan `<video>`), sumber
+      korup → ikon kora fallback, Pictures 5/5 thumb decode, Photos 4/4 decode
+      grouped per bulan tanpa video bocor, 0 pageerror, 0 API error
 - [ ] Search (SQLite FTS5, ganti LIKE), content index
 - [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats
 - [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)

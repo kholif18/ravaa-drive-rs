@@ -25,6 +25,7 @@ tokio = { version = "1", features = [
     "sync",
     "signal",
     "io-util",
+    "process",
 ] }
 futures = "0.3"
 bytes = "1"
@@ -64,3 +65,18 @@ mimalloc = { version = "0.1", default-features = false }
 mime_guess = "2"
 hex = "0.4"
 dotenvy = "0.15"
+
+# thumbnail (pola OxiCloud: decode image → resize cepat → WebP disk cache)
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+] }
+fast_image_resize = "0.4"
+# tanpa fitur default "img" (menarik image 0.24 — duplikat & tak terpakai)
+webp = { version = "0.3", default-features = false }
+kamadak-exif = "0.6"

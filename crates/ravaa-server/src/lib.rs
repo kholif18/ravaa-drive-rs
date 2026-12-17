@@ -125,6 +125,8 @@ pub fn build_app(state: AppState) -> Router {
             post(files::routes::share::bulk_remove),
         )
         .route("/api/files/shared", get(files::routes::share::shared_list))
+        // Photos — sesi saja (getServerAuth → 401; gate plugin di handler).
+        .route("/api/files/photos", get(files::routes::photos::list))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -141,6 +143,9 @@ pub fn build_app(state: AppState) -> Router {
             get(files::routes::bytes::download),
         )
         .route("/api/files/{fileId}/raw", get(files::routes::bytes::raw))
+        // Thumbnail (gambar + poster video) — sesi ATAU `?token=` share
+        // (guard di dalam handler, mirror route lama).
+        .route("/api/files/{fileId}/thumb", get(files::routes::thumb::get))
         // Simpan teks — sesi ATAU `?token=` share edit (guard di handler).
         .route(
             "/api/files/{fileId}/content",

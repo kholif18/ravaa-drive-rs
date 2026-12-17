@@ -7,9 +7,11 @@ pub mod create;
 pub mod folders;
 pub mod item;
 pub mod list;
+pub mod photos;
 pub mod share;
 pub mod shared;
 pub mod stats;
+pub mod thumb;
 pub mod trash;
 pub mod upload;
 
