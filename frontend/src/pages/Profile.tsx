@@ -446,16 +446,16 @@ function ConnectedDevicesSection({ isDark }: { isDark: boolean }) {
         Akun ini terhubung ke {devices.length} smartphone. Login di Android pakai <span className="font-mono text-[11px]">Server URL + Email + Password</span> akan muncul di sini.
       </p>
       {devices.length === 0 ? (
-        <p className="text-xs text-zinc-500 text-center py-3 border border-dashed border-white/[0.06] rounded-lg">Belum ada device terhubung</p>
+        <p className={cn("text-xs text-zinc-500 text-center py-3 border border-dashed rounded-lg", isDark ? "border-white/[0.06]" : "border-slate-300")}>Belum ada device terhubung</p>
       ) : (
         <div className="space-y-2">
           {devices.map((d: any) => (
             <div key={d.id} className={cn("flex items-center justify-between p-3 rounded-lg border", isDark ? "bg-[#1A1A1A] border-white/[0.04]" : "bg-slate-50 border-slate-200")}>
               <div>
-                <p className="text-sm font-medium text-white flex items-center gap-2">📱 {d.name} <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-400">{d.prefix}...</span></p>
+                <p className={cn("text-sm font-medium flex items-center gap-2", isDark ? "text-white" : "text-slate-900")}>📱 {d.name} <span className={cn("text-[10px] px-1.5 py-0.5 rounded", isDark ? "bg-white/10 text-zinc-400" : "bg-slate-200 text-zinc-600")}>{d.prefix}...</span></p>
                 <p className="text-xs text-zinc-500">Last used: {d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : "Belum pernah"} • {d.scopes}</p>
               </div>
-              <button onClick={() => handleRevoke(d.id)} className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-[#232323] rounded-lg"><Trash2 className="w-4 h-4" /></button>
+              <button onClick={() => handleRevoke(d.id)} className={cn("p-1.5 rounded-lg", isDark ? "text-zinc-400 hover:text-red-400 hover:bg-[#232323]" : "text-zinc-500 hover:text-red-500 hover:bg-slate-100")}><Trash2 className="w-4 h-4" /></button>
             </div>
           ))}
         </div>

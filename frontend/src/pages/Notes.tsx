@@ -607,7 +607,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
 
   if (pluginBlocked) {
     return (
-      <div className="h-screen flex flex-col bg-[#0A0A0A] text-white overflow-hidden">
+      <div className={cn("h-screen flex flex-col overflow-hidden", isDark ? "bg-[#0A0A0A] text-white" : "bg-white text-slate-900")}>
         <Header title="Ravaa Notes" user={driveUser} showActions={false} />
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
           <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-4">
@@ -838,7 +838,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
                       <span className={cn("text-[10px]", isDark ? "text-zinc-400" : "text-slate-500")}>Custom</span>
                       <label className={cn("relative w-6 h-6 rounded-lg border cursor-pointer overflow-hidden flex items-center justify-center", isDark ? "border-white/15 bg-[#232323] hover:border-white/30" : "border-slate-300 bg-slate-100 hover:border-slate-400")}>
                         <input type="color" value={selectedColor} className="opacity-0 absolute inset-0 cursor-pointer" onChange={e=>{ setSelectedColor(e.target.value); insertAtCursor(`<span style="color:${e.target.value}">`, `</span>`); setShowColorPicker(false); }} />
-                        <span className="w-3 h-3 rounded-lg border border-white/30" style={{background:selectedColor}} />
+                        <span className={cn("w-3 h-3 rounded-lg border", isDark ? "border-white/30" : "border-black/10")} style={{background:selectedColor}} />
                       </label>
                     </div>
                   </div>

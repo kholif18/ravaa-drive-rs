@@ -138,10 +138,10 @@ export default function AdminDashboardPage() {
         {isLoading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="p-4 bg-[#1A1A1A]/50 rounded-xl border border-white/[0.04] animate-pulse">
-                <div className="w-10 h-10 bg-[#232323] rounded-xl mb-3" />
-                <div className="h-3 bg-[#232323] rounded w-1/2 mb-2" />
-                <div className="h-6 bg-[#232323] rounded w-1/3" />
+              <div key={i} className={cn("p-4 rounded-xl border animate-pulse", isDark ? "bg-[#1A1A1A]/50 border-white/[0.04]" : "bg-slate-50 border-slate-200")}>
+                <div className={cn("w-10 h-10 rounded-xl mb-3", isDark ? "bg-[#232323]" : "bg-slate-200")} />
+                <div className={cn("h-3 rounded w-1/2 mb-2", isDark ? "bg-[#232323]" : "bg-slate-200")} />
+                <div className={cn("h-6 rounded w-1/3", isDark ? "bg-[#232323]" : "bg-slate-200")} />
               </div>
             ))}
           </div>

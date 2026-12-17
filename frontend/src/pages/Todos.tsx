@@ -98,11 +98,11 @@ export default function TodosPage() {
       <Header title={`Tasks — ${todos.length} tasks`} user={user} customSearchValue={search} onCustomSearchChange={setSearch} customSearchPlaceholder="Search tasks…" showActions={false} />
       <div className="flex flex-1 overflow-hidden">
         <div className={cn("w-60 border-r p-3 flex flex-col", isDark ? "border-white/[0.04] bg-[#141414]" : "border-slate-200 bg-white")}>
-          <button onClick={() => setActiveList(null)} className={`w-full text-left px-3 py-2 rounded-xl text-sm ${!activeList ? "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20" : "hover:bg-[#1A1A1A]"}`}>All Tasks</button>
+          <button onClick={() => setActiveList(null)} className={cn("w-full text-left px-3 py-2 rounded-xl text-sm", !activeList ? (isDark ? "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20" : "bg-blue-50 text-blue-600 ring-1 ring-blue-200") : (isDark ? "hover:bg-[#1A1A1A]" : "hover:bg-slate-100"))}>All Tasks</button>
           <div className="mt-3 space-y-1 flex-1 overflow-auto">
             {lists.map(l => (
               editingId === l.id ? (
-                <div key={l.id} className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#1A1A1A] border border-blue-500/50">
+                <div key={l.id} className={cn("flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-blue-500/50", isDark ? "bg-[#1A1A1A]" : "bg-white border-blue-300")}>
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ background: l.color }} />
                   <input
                     autoFocus
@@ -110,11 +110,11 @@ export default function TodosPage() {
                     onChange={(e) => setEditingName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") renameList(); if (e.key === "Escape") setEditingId(null); }}
                     onBlur={renameList}
-                    className="flex-1 bg-transparent text-sm text-white focus:outline-none placeholder-zinc-500"
+                    className={cn("flex-1 bg-transparent text-sm focus:outline-none placeholder-zinc-500", isDark ? "text-white" : "text-slate-900")}
                     placeholder="Nama list"
                   />
-                  <button onClick={renameList} className="p-1 rounded hover:bg-white/10 text-green-400"><Check className="w-3.5 h-3.5" /></button>
-                  <button onClick={() => setEditingId(null)} className="p-1 rounded hover:bg-white/10 text-zinc-400"><span className="text-xs">×</span></button>
+                  <button onClick={renameList} className={cn("p-1 rounded", isDark ? "hover:bg-white/10 text-green-400" : "hover:bg-slate-100 text-green-600")}><Check className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => setEditingId(null)} className={cn("p-1 rounded", isDark ? "hover:bg-white/10 text-zinc-400" : "hover:bg-slate-100 text-zinc-500")}><span className="text-xs">×</span></button>
                 </div>
               ) : (
                 <button
@@ -122,7 +122,7 @@ export default function TodosPage() {
                   onClick={() => setActiveList(l.id)}
                   onContextMenu={(e) => { e.preventDefault(); setContextMenu({ id: l.id, x: e.clientX, y: e.clientY }); }}
                   onDoubleClick={() => { setEditingId(l.id); setEditingName(l.name); }}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-sm flex items-center gap-2 group ${activeList === l.id ? "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20" : "hover:bg-[#1A1A1A] text-zinc-300"}`}
+                  className={cn("w-full text-left px-3 py-2 rounded-xl text-sm flex items-center gap-2 group", activeList === l.id ? (isDark ? "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20" : "bg-blue-50 text-blue-600 ring-1 ring-blue-200") : (isDark ? "hover:bg-[#1A1A1A] text-zinc-300" : "hover:bg-slate-100 text-zinc-700"))}
                 >
                   <span className="w-2 h-2 rounded-full" style={{ background: l.color }} /> <span className="truncate flex-1">{l.name}</span>
                   <Pencil onClick={(e) => { e.stopPropagation(); setEditingId(l.id); setEditingName(l.name); }} className={cn("w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity", isDark ? "text-zinc-300 hover:text-white" : "text-slate-500 hover:text-slate-900")} />
@@ -130,7 +130,7 @@ export default function TodosPage() {
               )
             ))}
           </div>
-          <button onClick={() => setShowNewListDialog(true)} className="mt-3 w-full py-2 text-xs bg-[#1A1A1A] rounded hover:bg-[#232323] flex items-center justify-center gap-1"><Plus className="w-3 h-3" /> New List</button>
+          <button onClick={() => setShowNewListDialog(true)} className={cn("mt-3 w-full py-2 text-xs rounded flex items-center justify-center gap-1", isDark ? "bg-[#1A1A1A] hover:bg-[#232323]" : "bg-slate-100 hover:bg-slate-200 text-slate-700")}><Plus className="w-3 h-3" /> New List</button>
         </div>
         <div className={cn("flex-1 flex flex-col overflow-hidden", isDark ? "bg-[#0A0A0A]" : "bg-[#f8fafc]")}>
           <div className={cn("m-3 p-3 rounded-xl border flex gap-2", isDark ? "border-white/[0.06] bg-[#141414]" : "border-slate-200 bg-white shadow-sm")}>
@@ -184,25 +184,25 @@ export default function TodosPage() {
         <>
           <div className="fixed inset-0 z-40" onClick={() => setContextMenu(null)} />
           <div
-            className="fixed z-50 min-w-[160px] rounded-xl border bg-[#1A1A1A] border-white/[0.06] shadow-xl py-1"
+            className={cn("fixed z-50 min-w-[160px] rounded-xl border shadow-xl py-1", isDark ? "bg-[#1A1A1A] border-white/[0.06]" : "bg-white border-slate-200")}
             style={{ left: contextMenu.x, top: contextMenu.y }}
           >
             <button
               onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) { setEditingId(t.id); setEditingName(t.name); } setContextMenu(null); }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#232323] flex items-center gap-2 text-zinc-300"
+              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-[#232323] text-zinc-300" : "hover:bg-slate-100 text-zinc-700")}
             >
               <Pencil className="w-3 h-3" /> Rename
             </button>
             <button
               onClick={() => { setContextMenu(null); toast.success("Share task list", "Fitur share untuk task list belum diaktifkan — untuk home use biasanya tidak perlu."); }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#232323] flex items-center gap-2 text-zinc-300"
+              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-[#232323] text-zinc-300" : "hover:bg-slate-100 text-zinc-700")}
             >
               <Share2 className="w-3 h-3" /> Share
             </button>
-            <div className="h-px bg-white/[0.04] my-1" />
+            <div className={cn("h-px my-1", isDark ? "bg-white/[0.04]" : "bg-slate-200")} />
             <button
               onClick={() => { const t = lists.find(l => l.id === contextMenu.id); if (t) setDeleteTarget(t); setContextMenu(null); }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-red-900/30 text-red-400 flex items-center gap-2"
+              className={cn("w-full text-left px-3 py-1.5 text-xs flex items-center gap-2", isDark ? "hover:bg-red-900/30 text-red-400" : "hover:bg-red-50 text-red-500")}
             >
               <Trash2 className="w-3 h-3" /> Delete
             </button>

@@ -766,7 +766,7 @@ export default function SharedLinkPage() {
                   </a>
                   <a
                     href={`/api/files/${sharedFile.id}/download?token=${token}`}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium bg-[#232323] hover:bg-zinc-700 text-white rounded-lg transition-colors"
+                    className={cn("flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors", isDark ? "bg-[#232323] hover:bg-zinc-700 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-900")}
                   >
                     <Download className="w-4 h-4" />
                     Download
@@ -952,7 +952,7 @@ export default function SharedLinkPage() {
                       </button>
                       <button
                         onClick={() => setShowCreateFolderModal(true)}
-                        className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#232323] hover:bg-zinc-700 text-white rounded-lg transition-colors"
+                        className={cn("flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition-colors", isDark ? "bg-[#232323] hover:bg-zinc-700 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-900")}
                       >
                         <FolderPlus className="w-4 h-4" />
                         New Folder

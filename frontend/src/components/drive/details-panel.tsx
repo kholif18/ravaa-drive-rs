@@ -206,8 +206,8 @@ export function DetailsPanel({ file, onClose }: DetailsPanelProps) {
             <p className={cn("text-xs font-medium mb-2 flex items-center gap-1.5", isDark ? "text-zinc-300" : "text-zinc-600")}><Tag className="w-3.5 h-3.5" /> Tags</p>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {tags.map((t:any) => (
-                <span key={t.id} className="text-xs px-2 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/20 flex items-center gap-1">
-                  {t.name} <button onClick={()=>handleDeleteTag(t)} className="hover:text-white">×</button>
+                <span key={t.id} className={cn("text-xs px-2 py-1 rounded-full border flex items-center gap-1", isDark ? "bg-blue-500/20 text-blue-300 border-blue-500/20" : "bg-blue-50 text-blue-700 border-blue-200")}>
+                  {t.name} <button onClick={()=>handleDeleteTag(t)} className={cn(isDark ? "hover:text-white" : "hover:text-blue-900")}>×</button>
                 </span>
               ))}
               {tags.length===0 && <span className="text-xs text-zinc-500">No tags</span>}
