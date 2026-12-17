@@ -324,8 +324,22 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
 
 ### Fase 3 — Integrasi & cutover
 - [ ] WOPI (CheckFileInfo/GetFile/PutFile, JWT 24h, discovery) → Collabora
-- [ ] Migrasi data: baca DB Prisma lama langsung (skema sama) + `data/uploads`
-- [ ] Backup (sqlite online-backup + tar uploads), systemd timer / compose
+- [x] **Keputusan: tanpa migrasi data** (17 Des 2026) — ini aplikasi baru,
+      data user lama **ditiadakan**: DB & uploads mulai bersih saat cutover.
+      Migrasi *config* lama opsional — skema identik, salin per key
+      `AppSettings` (INSERT/UPDATE manual bila perlu).
+- [x] **Backup** (batch 14) — subcommand `ravaa-drive backup`
+      (`crates/ravaa-server/src/backup.rs`): snapshot SQLite via `VACUUM INTO`
+      (setara online-backup API `scripts/backup.ts` lama — aman walau server
+      menulis, tanpa migrasi saat backup), salin `uploads/` rekursif, retensi
+      `BACKUP_KEEP` (default 7, buang yang terlama), stamp & format folder
+      identik `backup-YYYY-MM-DDTHH-MM-SS` (UTC). Env sama dengan script lama
+      (`DATABASE_URL`, `UPLOAD_DIR`, `BACKUP_DIR`, `BACKUP_KEEP`) + `.env.example`
+      baru. Jadwal: `deploy/ravaa-drive-backup.{service,timer}` (systemd oneshot
+      harian 03:00, `Persistent=true`). Test `backup_smoke` (snapshot+salinan,
+      retensi keep=3, uploads hilang → skip, DB hilang → gagal tanpa file nyasar)
+      lulus; smoke live terhadap DB server berjalan → 17 file uploads tersalin,
+      prune jalan, exit 0.
 - [ ] Docker `compose.home.yml` baru: 1 container app (+ Collabora), tanpa Node
 - [ ] Ukur RSS idle/beban di Atom → target ≤ OxiCloud
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini

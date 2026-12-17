@@ -1,0 +1,24 @@
+# Ravaa-Drive — daily backup snapshot (systemd oneshot, versi Rust)
+#
+# Install (bersama ravaa-drive-backup.timer):
+#   sudo cp deploy/ravaa-drive-backup.service deploy/ravaa-drive-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ravaa-drive-backup.timer
+#
+# Menjalankan `ravaa-drive backup` — snapshot SQLite konsisten (VACUUM INTO,
+# aman walau server sedang menulis) + salin uploads ke BACKUP_DIR (default
+# data/backups), lalu buang yang lama sisakan BACKUP_KEEP (default 7).
+# Simpan BACKUP_DIR di disk berbeda dari data aplikasi untuk perlindungan
+# nyata.
+
+[Unit]
+Description=Ravaa-Drive backup snapshot
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ravaa
+Group=ravaa
+WorkingDirectory=/opt/ravaa-drive
+EnvironmentFile=/opt/ravaa-drive/.env
+ExecStart=/opt/ravaa-drive/ravaa-drive backup

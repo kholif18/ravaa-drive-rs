@@ -1,0 +1,16 @@
+# Ravaa-Drive — daily backup (systemd timer)
+#
+# Install bersama ravaa-drive-backup.service — lihat catatan di unit service.
+
+[Unit]
+Description=Daily Ravaa-Drive backup
+
+[Timer]
+# Berjalan tiap malam jam 03:00 waktu server. `Persistent=true` mengejar
+# bila mesin sedang mati pada jam tersebut.
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

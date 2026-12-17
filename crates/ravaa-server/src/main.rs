@@ -10,6 +10,16 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Subcommand `backup` — snapshot DB + salin uploads + retensi N terbaru
+    // (mirror `scripts/backup.ts` lama). Tanpa server, tanpa config penuh.
+    if std::env::args().nth(1).as_deref() == Some("backup") {
+        if let Err(err) = ravaa_server::backup::run().await {
+            eprintln!("Backup gagal: {err:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

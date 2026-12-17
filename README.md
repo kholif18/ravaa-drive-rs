@@ -18,7 +18,9 @@ Browser ──► ravaa-drive (binary tunggal)
 ```
 
 - **Tanpa Node.js, tanpa proses DB terpisah** — target RSS idle ≤ OxiCloud (±106 MB)
-- Skema DB **identik** dengan Prisma lama → database & file upload lama dipakai apa adanya
+- Skema DB **identik** dengan Prisma lama — namun rilis ini mulai dengan
+  **data baru** (keputusan: tanpa migrasi data user lama, lihat MIGRATION.md);
+  config lama bisa disalin per key `AppSettings` bila perlu
 - Auth kompatibel-migrasi: cookie `token` JWT HS256 (claim `id/email/role`, 7 hari),
   token Android `ravaa_`+SHA-256, hash password bcryptjs lama ($2a$/$2b$) tetap valid
 
@@ -47,6 +49,19 @@ docker build -t ravaa-drive .
 # atau tanpa Docker:
 cargo build --release && cd frontend && npm run build
 ```
+
+## Backup
+
+```bash
+# Snapshot SQLite (VACUUM INTO — aman walau server menulis) + salin uploads
+DATABASE_URL="file:./data/ravaa.db" UPLOAD_DIR=./data/uploads \
+  ./target/release/ravaa-drive backup
+```
+
+Hasil di `BACKUP_DIR` (default `./data/backups`)/`backup-<ISO UTC>/` — format
+folder identik dengan script lama; `BACKUP_KEEP` (default 7) menentukan jumlah
+terbaru yang disimpan. Jadwal harian via systemd:
+`deploy/ravaa-drive-backup.{service,timer}` (jam 03:00, `Persistent=true`).
 
 ## Struktur
 
