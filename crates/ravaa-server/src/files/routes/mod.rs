@@ -8,6 +8,7 @@ pub mod comments;
 pub mod content;
 pub mod copy;
 pub mod create;
+pub mod duplicates;
 pub mod folders;
 pub mod item;
 pub mod list;

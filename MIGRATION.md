@@ -205,7 +205,21 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       `userId`), respons hapus `{ success: true }` tanpa `data`.
       Test `comments_tags_smoke` (2 test, 40+ skenario) lulus; smoke
       live lulus.
-- [ ] Shared/duplicates (SHA-1 lazy)
+- [x] **Duplicates (SHA-1 lazy)** (batch 10) —
+      `GET /api/files/duplicates` (`files/routes/duplicates.rs`): file
+      milik sesi non-trashed `updatedAt DESC`; hashing lazy batch 200
+      (`HASH_BATCH_SIZE`) per permintaan — SHA-1 streamed 64 KiB (crate
+      `sha1`), gagal baca bytes → dilewati tanpa hash, `remainingToHash`
+      dihitung setelah batch; grup hash identik (urutan kemunculan
+      pertama ala Map JS), urut `size * count` DESC (float JS, sort
+      stabil); `fileSize` di respons **number** (`Number()` Prisma BigInt
+      — route ini tanpa `sanitizeBigInt`), `updatedAt` ISO; error → 500
+      `"Failed to scan duplicates"`. Halaman FE
+      `frontend/src/pages/Duplicates.tsx` + route `/drive/duplicates`
+      (sidebar sudah menautkan tapi route tak ada — kasus sama dengan
+      Activity). Test `duplicates_smoke` (2 test: alur + batch 205 file)
+      lulus; E2E Playwright lulus (grup tampil, checkbox → tombol Delete,
+      Keep newest, 0 error).
 - [x] **Bulk ops + copy** (batch 6) — `POST /api/files/bulk-delete`,
       `/bulk-move`, `/bulk-share`, `/bulk-download`, `/copy` (mirror persis).
       Quirk dipertahankan: `deleted` = panjang array klasifikasi awal (folder

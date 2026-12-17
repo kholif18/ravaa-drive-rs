@@ -17,6 +17,7 @@ import NotesPage from "@/pages/Notes";
 import TodosPage from "@/pages/Todos";
 import PhotosPage from "@/pages/Photos";
 import ActivityPage from "@/pages/Activity";
+import DuplicatesPage from "@/pages/Duplicates";
 
 function Splash() {
   return (
@@ -83,6 +84,8 @@ export default function App() {
       <Route path="/todos" element={dash(<TodosPage />)} />
       {/* Activity — mirror app/(dashboard)/activity/page.tsx. */}
       <Route path="/activity" element={dash(<ActivityPage />)} />
+      {/* Duplicates — mirror app/(dashboard)/drive/duplicates/page.tsx. */}
+      <Route path="/drive/duplicates" element={dash(<DuplicatesPage />)} />
       {/* Preview full-screen: sesi wajib (middleware lama), tanpa shell. */}
       <Route
         path="/preview/:fileId"

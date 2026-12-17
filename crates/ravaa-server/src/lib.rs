@@ -113,6 +113,10 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/api/search", get(files::routes::search::search))
         .route("/api/files/recent", get(files::routes::recent::recent))
+        .route(
+            "/api/files/duplicates",
+            get(files::routes::duplicates::duplicates),
+        )
         .route("/api/files/starred", get(files::routes::starred::starred))
         // Bulk ops + copy (sesi saja, mirror route lama).
         .route(
