@@ -5,7 +5,7 @@
 //! lightbox gambar, share & version history.
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Download,
   Star,
@@ -62,6 +62,10 @@ interface FileListItem {
 
 export default function PreviewPage() {
   const { fileId } = useParams<{ fileId: string }>();
+  const location = useLocation();
+  // Diklik dari overlay play kartu video (`?play=1`) → video langsung jalan;
+  // navigasi normal (klik 2x / ←/→ sibling) tetap tanpa autoplay.
+  const autoPlay = new URLSearchParams(location.search).get("play") === "1";
   const router = useNavigate();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === "dark";
@@ -280,6 +284,7 @@ export default function PreviewPage() {
         <video
           src={`/api/files/${fileId}/raw`}
           controls
+          autoPlay={autoPlay}
           className="max-w-full max-h-[calc(100vh-140px)]"
         >
           Your browser does not support the video tag.

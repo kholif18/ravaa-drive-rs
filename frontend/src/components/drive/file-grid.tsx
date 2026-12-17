@@ -20,6 +20,7 @@ import { useTheme } from "@/components/providers/theme-provider";
 import { useSelection, useSelectedItem } from "@/components/providers/selection-provider";
 import { useMobileActions } from "@/components/providers/mobile-actions-provider";
 import { useAreaSelection } from "@/hooks/use-area-selection";
+import { useIsMobileView } from "@/hooks/use-is-mobile-view";
 import { useLongPress } from "@/hooks/use-long-press";
 import { useDropTarget, RAVAA_DRAG_MIME, moveItemsToFolder } from "@/hooks/use-item-drag";
 import { KoraFolderIcon, KoraFileIcon, getKoraFileAccent } from "./kora-icon";
@@ -74,32 +75,7 @@ interface FileGridProps {
   scrollContainerKey?: string;
 }
 
-// Mobile view (< md breakpoint, same as the mobile action bar) has no
-// Ctrl/Shift keys or marquee drag — taps open folders/files, long-press
-// selects so multiple items can be picked one by one (Google Drive mobile
-// style). Desktop (≥ md) keeps click-select / double-click-open behavior.
-// Reactive hook — updates on viewport resize/orientation. Desktop branches
-// are untouched when it returns false (≥768px). Initial value is `false`
-// on both server and first client render to avoid hydration mismatch; the
-// effect syncs to the real viewport right after mount (before any user
-// interaction).
-function useIsMobileView(): boolean {
-  const [isMobile, setIsMobile] = useState<boolean>(false);
-  useEffect(() => {
-    const mql = window.matchMedia("(max-width: 767px)");
-    const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-    if (mql.addEventListener) mql.addEventListener("change", handler);
-    else (mql as unknown as { addListener: (h: (e: MediaQueryListEvent) => void) => void }).addListener(handler);
-    setIsMobile(mql.matches);
-    return () => {
-      if (mql.removeEventListener) mql.removeEventListener("change", handler);
-      else (mql as unknown as { removeListener: (h: (e: MediaQueryListEvent) => void) => void }).removeListener(handler);
-    };
-  }, []);
-  return isMobile;
-}
-
-const FileThumbnail = memo(function FileThumbnail({ file }: { file: FileItem }) {
+const FileThumbnail = memo(function FileThumbnail({ file, selectionOnly }: { file: FileItem; selectionOnly?: boolean }) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const isImage = isImageFile(file.name);
@@ -136,7 +112,7 @@ const FileThumbnail = memo(function FileThumbnail({ file }: { file: FileItem }) 
   }
 
   if (isVideo) {
-    return <VideoThumb fileId={file.id} fileName={file.name} mimeType={file.mimeType} variant="card" />;
+    return <VideoThumb fileId={file.id} fileName={file.name} mimeType={file.mimeType} selectionOnly={selectionOnly} variant="card" />;
   }
 
   if (isPdf) {
@@ -982,7 +958,7 @@ const FileCard = memo(function FileCard({
         data-selectable-type="file"
       >
         <div className="relative mb-2.5">
-          <FileThumbnail file={file} />
+          <FileThumbnail file={file} selectionOnly={selectionOnly} />
           {isShared && <SharedBadge className="absolute top-1.5 left-1.5 z-10" />}
         </div>
 

@@ -153,7 +153,16 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       photos_flow gate/filter/urut) lulus, gate fmt/clippy/test hijau, E2E
       Playwright: poster video + overlay play tampil (bukan `<video>`), sumber
       korup → ikon kora fallback, Pictures 5/5 thumb decode, Photos 4/4 decode
-      grouped per bulan tanpa video bocor, 0 pageerror, 0 API error
+      grouped per bulan tanpa video bocor, 0 pageerror, 0 API error.
+      **Ekstensi UI (di luar kode lama, disadari):** overlay play di
+      `VideoThumb` kini interaktif — klik lingkaran play 1× → `/preview/{id}?play=1`
+      (video autoplay di Preview), klik area thumbnail lainnya tetap seleksi
+      seperti biasa (overlay `pointer-events-none`); guard: mode seleksi mobile
+      & trash (`selectionOnly`) → play diperlakukan klik biasa. `Preview` autoplay
+      hanya bila `?play=1` (klik 2× tetap tanpa autoplay). `useIsMobileView`
+      diekstrak ke `src/hooks/use-is-mobile-view.ts` (dulu duplikat di
+      file-grid/file-list). E2E `play-e2e.mjs`: play → autoplay `paused:false`,
+      klik thumbnail → seleksi terbukti, klik 2× → preview tanpa query, 0 error
 - [ ] Search (SQLite FTS5, ganti LIKE), content index
 - [ ] Recent/starred/shared/duplicates (SHA-1 lazy)/storage-stats
 - [ ] Comments/tags, bulk ops (delete/move/share/download ZIP)
