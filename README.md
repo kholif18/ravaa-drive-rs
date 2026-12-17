@@ -17,7 +17,8 @@ Browser ──► ravaa-drive (binary tunggal)
              └── SQLite     → data/ravaa.db (WAL) + data/uploads/
 ```
 
-- **Tanpa Node.js, tanpa proses DB terpisah** — target RSS idle ≤ OxiCloud (±106 MB)
+- **Tanpa Node.js, tanpa proses DB terpisah** — terukur di Atom D2700:
+  idle **19,9 MB**, puncak beban **55,3 MB** (OxiCloud di mesin sama: 136,7 MB)
 - Skema DB **identik** dengan Prisma lama — namun rilis ini mulai dengan
   **data baru** (keputusan: tanpa migrasi data user lama, lihat MIGRATION.md);
   config lama bisa disalin per key `AppSettings` bila perlu

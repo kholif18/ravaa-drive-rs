@@ -352,7 +352,25 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       login tanpa user 401, subcommand `backup` di dalam container exit 0 —
       jalur uploads-belum-ada ikut teruji); `docker compose config` valid
       (butuh `.env` — salin `.env.example`).
-- [ ] Ukur RSS idle/beban di Atom → target ≤ OxiCloud
+- [x] **Ukur RSS idle/beban di Atom** (batch 16) — image Docker batch 15
+      di-transfer ke mini PC (Atom D2700, RAM 1.958 MB), instance uji port
+      2714 + bind-mount salinan konsisten DB demo & uploads (68 MB), env
+      sama compose (`APP_ENV=production`, `MIMALLOC_PURGE_DELAY=0`); load
+      dari PC dev via LAN; metrik `VmRSS`/`VmHWM` proses server, baseline
+      **OxiCloud di mesin yang sama**:
+
+      | Skenario | ravaa-drive (Rust) | OxiCloud |
+      |---|---|---|
+      | Idle awal (belum pernah load) | **19,9 MB** | 136,7 MB |
+      | Beban 60 dtk (556 ops: login bcrypt, list, download, search, statis) | puncak 32,1 MB | — |
+      | Generate thumbnail (12 req, 1,1 dtk — decode+resize image) | **puncak 55,3 MB** | — |
+      | Burst 20 konkuren 10 dtk (376 ops) | puncak 55,3 MB, RSS 39,7 MB | — |
+      | Istirahat 90 dtk (purge mimalloc) | RSS 32,2 MB | 136,7 MB |
+
+      Kesimpulan: **puncak tertinggi 55,3 MB ≈ 40% OxiCloud, idle ≈ 15%**
+      — target "≤ OxiCloud" (dan ±106 MB di README) terpenuhi jauh.
+      0 error pada semua skenario. Instance uji dibersihkan dari Atom
+      (container, image, file uji dihapus; service lain tak tersentuh).
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
 
 ## Konvensi
