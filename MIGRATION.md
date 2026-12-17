@@ -290,7 +290,16 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       port dari `app/(dashboard)/activity/page.tsx` + route `/activity`
       di App.tsx (sidebar sudah menautkan `/activity` tapi route tak ada →
       selalu redirect; backend `/api/activity` sudah ada sejak batch 1).
-- [ ] PWA `sw.js`, idle logout, Ctrl+K — pindah apa adanya
+- [x] **PWA `sw.js` + idle logout + Ctrl+K** (batch 12) — `public/sw.js`
+      disalin persis (CACHE_VERSION `ravaa-drive-v4`, network-first
+      navigasi + shell `/login`, SWR aset statis, API & RSC tak pernah
+      di-cache, mode `?env=dev` self-destruct); `pwa-register.tsx` port
+      (adaptasi teknis: `process.env.NODE_ENV` → `import.meta.env.PROD`
+      Vite); `manifest.webmanifest` isi `app/manifest.ts`; `index.html`
+      +meta description/theme-color/appleWebApp/icons/og/twitter ikut
+      `generateMetadata`. Idle logout (`components/auth/idle-logout.tsx`)
+      & Ctrl+K header sudah ada sejak batch awal. E2E Playwright PWA
+      (SW aktif, cache shell, reload offline, manifest+meta) lulus 0 error.
 
 ### Fase 3 — Integrasi & cutover
 - [ ] WOPI (CheckFileInfo/GetFile/PutFile, JWT 24h, discovery) → Collabora

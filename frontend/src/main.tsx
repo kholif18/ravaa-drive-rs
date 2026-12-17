@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/components/providers/theme-provider";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { UploadProvider } from "@/components/providers/upload-provider";
 import { AuthProvider } from "@/auth";
+import { PwaRegister } from "@/components/providers/pwa-register";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -23,5 +24,7 @@ createRoot(document.getElementById("root")!).render(
         </ToastProvider>
       </AuthProvider>
     </ThemeProvider>
+    {/* Sibling terakhir di <body> — posisi sama dengan app/layout.tsx. */}
+    <PwaRegister />
   </StrictMode>,
 );

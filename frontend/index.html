@@ -2,9 +2,40 @@
 <html lang="id" class="h-full antialiased dark">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ravaa Drive</title>
+    <!-- Metadata ikut app/layout.tsx (generateMetadata + viewport lama). -->
+    <meta
+      name="description"
+      content="Your personal cloud storage. Store, organize, and share files with full control over your data."
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0A0A0A" />
+    <!-- appleWebApp: { capable, title, statusBarStyle } -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Ravaa Drive" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- icons -->
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512x512.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <!-- openGraph + twitter -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Ravaa Drive" />
+    <meta property="og:title" content="Ravaa Drive" />
+    <meta
+      property="og:description"
+      content="Your personal cloud storage. Store, organize, and share files with full control over your data."
+    />
+    <meta property="og:image" content="/icon-512x512.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Ravaa Drive" />
+    <meta
+      name="twitter:description"
+      content="Your personal cloud storage. Store, organize, and share files with full control over your data."
+    />
+    <meta name="twitter:image" content="/icon-512x512.png" />
   </head>
   <body class="min-h-full flex flex-col">
     <div id="root"></div>
