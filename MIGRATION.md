@@ -455,10 +455,13 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       dialog, search-dropdown, upload-modal/widget, share-dialog,
       text-preview, versions-dialog), `notes/share-note-dialog`,
       `ui/move-note-dialog`, `pages/Office` (hint COLLABORA_URL dibangun
-      saat render agar `isDark` bukan dep efek), `App.tsx` Splash.
-      Audit otomatis: nol file berisi kelas fixed-dark tanpa `useTheme`,
-      nol cabang light berisi `text-white`. Gate: fmt/clippy 0, 26 suite
-      lulus, tsc/build/lint 0 (warning Notes/Todos pre-existing).
+      saat render agar `isDark` bukan dep efek), `App.tsx` Splash, page
+      susak (Todos, Folder/Drive drag-drop, Profile device list, Notes
+      blocked hint, SharedLink button, Dashboard skeleton, details-panel
+      tag). Audit otomatis: nol file berisi kelas fixed-dark tanpa
+      `useTheme`, nol cabang light berisi `text-white`. Gate: fmt/clippy
+      0, 26 suite lulus, tsc/build/lint 0 (warning Notes/Todos/etc
+      pre-existing).
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
 
 ## Konvensi
