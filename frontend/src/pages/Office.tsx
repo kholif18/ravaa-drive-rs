@@ -9,6 +9,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth";
+import { useTheme } from "@/components/providers/theme-provider";
+import { cn } from "@/lib/utils";
 
 export default function OfficePage() {
   const { fileId = "" } = useParams();
@@ -16,7 +18,13 @@ export default function OfficePage() {
   const token = searchParams.get("token");
   const { user, loading } = useAuth();
   const navigate = useNavigate();
-  const [screen, setScreen] = useState<{ title: string; desc: React.ReactNode } | null>(null);
+  // `collabora` menandai layar hint COLLABORA_URL — desc dibangun saat
+  // render (bukan di effect) agar isDark tidak menjadi dep efek.
+  const [screen, setScreen] = useState<
+    { title: string; desc: React.ReactNode } | { title: string; collabora: true } | null
+  >(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   useEffect(() => {
     if (loading) return;
@@ -55,12 +63,7 @@ export default function OfficePage() {
           case "not_configured":
             setScreen({
               title: "Office editor belum dikonfigurasi",
-              desc: (
-                <>
-                  Set <code className="text-blue-400">COLLABORA_URL</code> di file .env untuk
-                  mengaktifkan pengeditan dokumen online.
-                </>
-              ),
+              collabora: true,
             });
             return;
           default:
@@ -87,19 +90,47 @@ export default function OfficePage() {
 
   if (screen) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0A0A0A]">
+      <div
+        className={cn(
+          "min-h-screen flex items-center justify-center",
+          isDark ? "bg-[#0A0A0A]" : "bg-white"
+        )}
+      >
         <div className="text-center p-6">
-          <h1 className="text-white text-lg font-medium mb-2">{screen.title}</h1>
-          <p className="text-zinc-400 text-sm">{screen.desc}</p>
+          <h1
+            className={cn(
+              "text-lg font-medium mb-2",
+              isDark ? "text-white" : "text-slate-900"
+            )}
+          >
+            {screen.title}
+          </h1>
+          <p className={cn("text-sm", isDark ? "text-zinc-400" : "text-zinc-600")}>
+            {"collabora" in screen ? (
+              <>
+                Set <code className={cn(isDark ? "text-blue-400" : "text-blue-600")}>COLLABORA_URL</code> di file .env
+                untuk mengaktifkan pengeditan dokumen online.
+              </>
+            ) : (
+              screen.desc
+            )}
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#0A0A0A]">
+    <div
+      className={cn(
+        "min-h-screen flex items-center justify-center",
+        isDark ? "bg-[#0A0A0A]" : "bg-white"
+      )}
+    >
       <div className="text-center p-6">
-        <p className="text-zinc-400 text-sm">Membuka editor…</p>
+        <p className={cn("text-sm", isDark ? "text-zinc-400" : "text-zinc-600")}>
+          Membuka editor…
+        </p>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect, useImperativeHandle } from "react";
 import { X, ChevronUp, ChevronDown, CheckCircle, AlertCircle, Copy, RefreshCw, XCircle, SkipForward } from "lucide-react";
 import { formatFileSize } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -62,6 +64,8 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
   // "Apply to all" choice for this upload run — later conflicts resolve
   // silently with this mode instead of asking again. Reset per run.
   const bulkConflictRef = useRef<"overwrite" | "keep-both" | "skip" | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const pendingCount = uploads.filter((u) => u.status === "pending").length;
   const uploadingCount = uploads.filter((u) => u.status === "uploading").length;
@@ -622,10 +626,18 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
 
       {/* Floating widget */}
       <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-50 md:bottom-4">
-        <div className="bg-[#1A1A1A] border border-white/[0.04] rounded-xl shadow-2xl w-80 max-w-[calc(100vw-2rem)] overflow-hidden transition-all duration-200">
+        <div
+          className={cn(
+            "border rounded-xl shadow-2xl w-80 max-w-[calc(100vw-2rem)] overflow-hidden transition-all duration-200",
+            isDark ? "bg-[#1A1A1A] border-white/[0.04]" : "bg-white border-slate-200"
+          )}
+        >
           {/* Header */}
           <div
-            className="flex items-center justify-between px-4 py-2.5 bg-[#1A1A1A] cursor-pointer select-none"
+            className={cn(
+              "flex items-center justify-between px-4 py-2.5 cursor-pointer select-none",
+              isDark ? "bg-[#1A1A1A]" : "bg-white"
+            )}
             onClick={() => setIsExpanded(!isExpanded)}
           >
             <div className="flex items-center gap-2">
@@ -636,7 +648,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
               ) : (
                 <KoraFileIcon name="file" mimeType="" className="w-5 h-5" />
               )}
-              <span className="text-sm font-medium text-white">
+              <span
+                className={cn(
+                  "text-sm font-medium",
+                  isDark ? "text-white" : "text-slate-900"
+                )}
+              >
                 {activeCount > 0
                   ? `Uploading ${uploads.length} file${uploads.length > 1 ? "s" : ""}`
                   : isAllDone
@@ -652,7 +669,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                     handlePauseAll();
                   }}
                   title="Pause all"
-                  className="p-1 text-zinc-400 hover:text-amber-400 rounded transition-colors"
+                  className={cn(
+                    "p-1 rounded transition-colors",
+                    isDark
+                      ? "text-zinc-400 hover:text-amber-400"
+                      : "text-zinc-500 hover:text-amber-500 hover:bg-slate-100"
+                  )}
                 >
                   <span className="w-3 h-3 flex gap-0.5 items-center justify-center"><span className="w-0.5 h-3 bg-current rounded" /><span className="w-0.5 h-3 bg-current rounded" /></span>
                 </button>
@@ -676,7 +698,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                     handleCancelAll();
                   }}
                   title="Cancel all uploads"
-                  className="p-1 text-zinc-400 hover:text-red-400 rounded transition-colors"
+                  className={cn(
+                    "p-1 rounded transition-colors",
+                    isDark
+                      ? "text-zinc-400 hover:text-red-400"
+                      : "text-zinc-500 hover:text-red-500 hover:bg-slate-100"
+                  )}
                 >
                   <XCircle className="w-4 h-4" />
                 </button>
@@ -689,12 +716,24 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                     setIsVisible(false);
                     setIsFolderMode(false);
                   }}
-                  className="p-1 text-zinc-400 hover:text-slate-900 rounded transition-colors"
+                  className={cn(
+                    "p-1 rounded transition-colors",
+                    isDark
+                      ? "text-zinc-400 hover:text-slate-900"
+                      : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                  )}
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
-              <button className="p-1 text-zinc-400 hover:text-slate-900 rounded transition-colors">
+              <button
+                className={cn(
+                  "p-1 rounded transition-colors",
+                  isDark
+                    ? "text-zinc-400 hover:text-slate-900"
+                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                )}
+              >
                 {isExpanded ? (
                   <ChevronDown className="w-4 h-4" />
                 ) : (
@@ -706,7 +745,7 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
 
           {/* Overall progress bar */}
           {activeCount > 0 && (
-            <div className="h-0.5 bg-[#232323]">
+            <div className={cn("h-0.5", isDark ? "bg-[#232323]" : "bg-slate-200")}>
               <div
                 className="h-full bg-blue-500 transition-all duration-300"
                 style={{ width: `${overallProgress}%` }}
@@ -716,13 +755,26 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
 
           {/* File list */}
           {isExpanded && (
-            <div className="max-h-60 overflow-y-auto divide-y divide-white/5/50">
+            <div
+              className={cn(
+                "max-h-60 overflow-y-auto divide-y",
+                isDark ? "divide-white/5/50" : "divide-slate-100"
+              )}
+            >
               {uploads.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center gap-3 px-4 py-2 hover:bg-[#232323]/30 transition-colors"
+                  className={cn(
+                    "flex items-center gap-3 px-4 py-2 transition-colors",
+                    isDark ? "hover:bg-[#232323]/30" : "hover:bg-slate-50"
+                  )}
                 >
-                  <div className="w-8 h-8 rounded-md bg-[#232323]/50 flex items-center justify-center shrink-0">
+                  <div
+                    className={cn(
+                      "w-8 h-8 rounded-md flex items-center justify-center shrink-0",
+                      isDark ? "bg-[#232323]/50" : "bg-slate-100"
+                    )}
+                  >
                     {item.status === "success" ? (
                       <CheckCircle className="w-4 h-4 text-green-400" />
                     ) : item.status === "error" ? (
@@ -736,7 +788,14 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs text-white truncate">{getDisplayName(item)}</p>
+                    <p
+                      className={cn(
+                        "text-xs truncate",
+                        isDark ? "text-white" : "text-slate-900"
+                      )}
+                    >
+                      {getDisplayName(item)}
+                    </p>
                     <div className="flex items-center gap-2 mt-0.5">
                       <p className="text-[10px] text-zinc-500">
                         {formatFileSize(item.file.size)}
@@ -752,7 +811,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                       )}
                     </div>
                     {(item.status === "uploading" || item.status === "paused") && (
-                      <div className="h-0.5 bg-[#232323] rounded-full mt-1">
+                      <div
+                        className={cn(
+                          "h-0.5 rounded-full mt-1",
+                          isDark ? "bg-[#232323]" : "bg-slate-200"
+                        )}
+                      >
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${item.status === "paused" ? "bg-amber-500" : "bg-blue-500"}`}
                           style={{ width: `${item.progress}%` }}
@@ -780,7 +844,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                   )}
                   <button
                     onClick={() => removeItem(item.id)}
-                    className="p-0.5 text-zinc-500 hover:text-slate-900 rounded transition-colors shrink-0"
+                    className={cn(
+                      "p-0.5 rounded transition-colors shrink-0",
+                      isDark
+                        ? "text-zinc-500 hover:text-slate-900"
+                        : "text-zinc-400 hover:text-slate-900"
+                    )}
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -801,13 +870,27 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                 <AlertCircle className="w-5 h-5 text-amber-400" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-medium text-white break-all">"{conflictName}"</p>
-                <p className="text-xs text-zinc-400 mt-1">
+                <p
+                  className={cn(
+                    "text-sm font-medium break-all",
+                    isDark ? "text-white" : "text-slate-900"
+                  )}
+                >
+                  "{conflictName}"
+                </p>
+                <p
+                  className={cn(
+                    "text-xs mt-1",
+                    isDark ? "text-zinc-400" : "text-zinc-600"
+                  )}
+                >
                   A file with this name already exists in this folder. What would you like to do?
                 </p>
                 <p className="text-[11px] text-zinc-500 mt-2">
-                  <span className="text-zinc-300">Overwrite</span> — the old file is saved as a
-                  version in the version history.
+                  <span className={cn(isDark ? "text-zinc-300" : "text-zinc-700")}>
+                    Overwrite
+                  </span>{" "}
+                  — the old file is saved as a version in the version history.
                 </p>
               </div>
             </div>
@@ -817,14 +900,24 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
             <div className="flex gap-1.5">
               <button
                 onClick={() => resolveConflict("skip")}
-                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-200 bg-[#232323] hover:bg-zinc-700 rounded-lg transition-colors"
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded-lg transition-colors",
+                  isDark
+                    ? "text-zinc-200 bg-[#232323] hover:bg-zinc-700"
+                    : "text-zinc-700 bg-slate-100 hover:bg-slate-200"
+                )}
               >
                 <SkipForward className="w-3.5 h-3.5" />
                 Skip
               </button>
               <button
                 onClick={() => resolveConflict("keep-both")}
-                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-white bg-[#232323] hover:bg-zinc-700 rounded-lg transition-colors"
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded-lg transition-colors",
+                  isDark
+                    ? "text-white bg-[#232323] hover:bg-zinc-700"
+                    : "text-slate-900 bg-slate-100 hover:bg-slate-200"
+                )}
               >
                 <Copy className="w-3.5 h-3.5" />
                 Keep both
@@ -841,21 +934,36 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
             <div className="flex gap-1.5">
               <button
                 onClick={() => resolveConflict("skip-all")}
-                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] border rounded-lg transition-colors",
+                  isDark
+                    ? "text-zinc-300 border-white/[0.04] hover:bg-[#232323]/50"
+                    : "text-zinc-600 border-slate-200 hover:bg-slate-100"
+                )}
               >
                 <SkipForward className="w-3 h-3" />
                 Skip all
               </button>
               <button
                 onClick={() => resolveConflict("keep-both-all")}
-                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] border rounded-lg transition-colors",
+                  isDark
+                    ? "text-zinc-300 border-white/[0.04] hover:bg-[#232323]/50"
+                    : "text-zinc-600 border-slate-200 hover:bg-slate-100"
+                )}
               >
                 <Copy className="w-3 h-3" />
                 Keep both all
               </button>
               <button
                 onClick={() => resolveConflict("overwrite-all")}
-                className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-zinc-300 border border-white/[0.04] hover:bg-[#232323]/50 rounded-lg transition-colors"
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] border rounded-lg transition-colors",
+                  isDark
+                    ? "text-zinc-300 border-white/[0.04] hover:bg-[#232323]/50"
+                    : "text-zinc-600 border-slate-200 hover:bg-slate-100"
+                )}
               >
                 <RefreshCw className="w-3 h-3" />
                 Overwrite all
@@ -864,7 +972,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
             {/* Cancel the whole upload */}
             <button
               onClick={() => resolveConflict("cancel")}
-              className="flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium text-red-400 border border-red-500/30 hover:bg-red-500/10 rounded-lg transition-colors"
+              className={cn(
+                "flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium border rounded-lg transition-colors",
+                isDark
+                  ? "text-red-400 border-red-500/30 hover:bg-red-500/10"
+                  : "text-red-600 border-red-200 hover:bg-red-50"
+              )}
             >
               <XCircle className="w-3.5 h-3.5" />
               Cancel upload

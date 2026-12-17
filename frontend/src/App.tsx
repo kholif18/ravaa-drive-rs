@@ -3,6 +3,7 @@
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "@/auth";
+import { useTheme } from "@/components/providers/theme-provider";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import LoginPage from "@/pages/Login";
 import DrivePage from "@/pages/Drive";
@@ -30,9 +31,15 @@ import MaintenancePage from "@/pages/Maintenance";
 import OfficePage from "@/pages/Office";
 
 function Splash() {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#0A0A0A]">
-      <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-blue-500" />
+    <div
+      className={`flex min-h-dvh items-center justify-center ${isDark ? "bg-[#0A0A0A]" : "bg-white"}`}
+    >
+      <div
+        className={`h-8 w-8 animate-spin rounded-full border-2 border-t-blue-500 ${isDark ? "border-white/20" : "border-slate-300"}`}
+      />
     </div>
   );
 }

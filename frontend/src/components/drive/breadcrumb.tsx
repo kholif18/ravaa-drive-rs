@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import type { ReactNode } from "react";
 import { ChevronRight, Home } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { useDropTarget } from "@/hooks/use-item-drag";
 
 interface BreadcrumbItem {
@@ -51,13 +52,16 @@ function CrumbLink({ href, folderId, onDropItems, children, className }: CrumbLi
 }
 
 export function Breadcrumb({ items, onDropItems }: BreadcrumbProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+  const crumbCls = isDark ? "text-zinc-400 hover:text-slate-900" : "text-zinc-500 hover:text-slate-900";
   return (
     <nav className="flex items-center gap-1 text-sm">
       <CrumbLink
         href="/drive"
         folderId={null}
         onDropItems={onDropItems}
-        className="flex items-center gap-1 text-zinc-400 hover:text-slate-900 transition-colors"
+        className={cn("flex items-center gap-1 transition-colors", crumbCls)}
       >
         <Home className="w-4 h-4" />
         <span>My Drive</span>
@@ -71,12 +75,21 @@ export function Breadcrumb({ items, onDropItems }: BreadcrumbProps) {
               href={`/drive/folder/${item.id}`}
               folderId={item.id}
               onDropItems={onDropItems}
-              className={cn(index === items.length - 1 ? "text-blue-400 font-semibold" : "text-zinc-400 hover:text-slate-900", "transition-colors")}
+              className={cn(
+                index === items.length - 1
+                  ? isDark
+                    ? "text-blue-400 font-semibold"
+                    : "text-blue-600 font-semibold"
+                  : crumbCls,
+                "transition-colors"
+              )}
             >
               {item.name}
             </CrumbLink>
           ) : (
-            <span className="text-white font-medium">{item.name}</span>
+            <span className={cn("font-medium", isDark ? "text-white" : "text-slate-900")}>
+              {item.name}
+            </span>
           )}
         </div>
       ))}

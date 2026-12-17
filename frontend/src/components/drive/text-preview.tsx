@@ -362,8 +362,8 @@ export function TextPreview({
         editorBg: "bg-[#0A0A0A]",
       }
     : {
-        text: "text-zinc-300",
-        textStrong: "text-white",
+        text: "text-zinc-700",
+        textStrong: "text-slate-900",
         subtle: "text-zinc-500",
         panel: "bg-white border border-slate-200",
         editorBg: "bg-white",
@@ -421,7 +421,7 @@ export function TextPreview({
           "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
           isDark
             ? "text-zinc-300 hover:bg-[#232323] hover:text-white"
-            : "text-zinc-400 hover:bg-slate-200 hover:text-white"
+            : "text-zinc-500 hover:bg-slate-200 hover:text-slate-900"
         )}
       >
         {children}
@@ -492,7 +492,7 @@ export function TextPreview({
               "h-7 w-7 flex items-center justify-center rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed",
               isDark
                 ? "text-zinc-300 hover:bg-[#232323] hover:text-white"
-                : "text-zinc-400 hover:bg-slate-200 hover:text-white"
+                : "text-zinc-500 hover:bg-slate-200 hover:text-slate-900"
             )}
           >
             <Undo2 className="w-4 h-4" />
@@ -507,7 +507,7 @@ export function TextPreview({
               "h-7 w-7 flex items-center justify-center rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed",
               isDark
                 ? "text-zinc-300 hover:bg-[#232323] hover:text-white"
-                : "text-zinc-400 hover:bg-slate-200 hover:text-white"
+                : "text-zinc-500 hover:bg-slate-200 hover:text-slate-900"
             )}
           >
             <Redo2 className="w-4 h-4" />
@@ -540,7 +540,7 @@ export function TextPreview({
           className={cn(
             "flex-1 w-full min-h-0 resize-none outline-none font-mono text-sm leading-relaxed p-4",
             base.editorBg,
-            isDark ? "text-zinc-100 placeholder-slate-600" : "text-white placeholder-zinc-500"
+            isDark ? "text-zinc-100 placeholder-slate-600" : "text-slate-900 placeholder-zinc-400"
           )}
           spellCheck={false}
           autoFocus
@@ -558,7 +558,7 @@ export function TextPreview({
             remarkPlugins={[remarkGfm]}
             components={{
               h1: ({ children }) => (
-                <h1 className={cn("text-2xl font-bold mt-6 mb-3 pb-2 border-b", isDark ? "text-white border-white/[0.04]" : "text-white border-slate-200")}>
+                <h1 className={cn("text-2xl font-bold mt-6 mb-3 pb-2 border-b", isDark ? "text-white border-white/[0.04]" : "text-slate-900 border-slate-200")}>
                   {children}
                 </h1>
               ),
@@ -659,7 +659,7 @@ export function TextPreview({
                 <th
                   className={cn(
                     "px-3 py-2 text-left font-semibold border",
-                    isDark ? "text-white border-white/[0.04]" : "text-white border-slate-300"
+                    isDark ? "text-white border-white/[0.04]" : "text-slate-900 border-slate-300"
                   )}
                 >
                   {children}
@@ -676,7 +676,7 @@ export function TextPreview({
           </ReactMarkdown>
         </div>
       ) : (
-        <pre className={cn("max-w-3xl mx-auto px-6 py-6 font-mono text-sm whitespace-pre-wrap break-words leading-relaxed", isDark ? "text-zinc-200" : "text-zinc-200")}>
+        <pre className={cn("max-w-3xl mx-auto px-6 py-6 font-mono text-sm whitespace-pre-wrap break-words leading-relaxed", isDark ? "text-zinc-200" : "text-zinc-800")}>
           {content}
         </pre>
       )}

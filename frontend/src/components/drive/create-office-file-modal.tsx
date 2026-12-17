@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileText, FileSpreadsheet, Presentation, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { OFFICE_TEMPLATES, type OfficeTemplateKind } from "@/lib/office-templates";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -54,6 +55,8 @@ export function CreateOfficeFileModal({
   const [name, setName] = useState(info.defaultName);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,12 +101,25 @@ export function CreateOfficeFileModal({
       <form onSubmit={handleSubmit}>
         <ModalBody className="px-4 py-3">
           {error && (
-            <div className="mb-3 p-2 bg-red-500/20 border border-red-500/50 rounded-lg text-red-200 text-xs">
+            <div
+              className={cn(
+                "mb-3 p-2 border rounded-lg text-xs",
+                isDark
+                  ? "bg-red-500/20 border-red-500/50 text-red-200"
+                  : "bg-red-50 border-red-200 text-red-600"
+              )}
+            >
               {error}
             </div>
           )}
 
-          <label htmlFor="officeFileName" className="block text-xs font-medium text-zinc-300 mb-1.5">
+          <label
+            htmlFor="officeFileName"
+            className={cn(
+              "block text-xs font-medium mb-1.5",
+              isDark ? "text-zinc-300" : "text-zinc-700"
+            )}
+          >
             File name
           </label>
           <input
@@ -118,7 +134,12 @@ export function CreateOfficeFileModal({
               const dot = e.target.value.lastIndexOf(".");
               e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length);
             }}
-            className="w-full px-3 py-2 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className={cn(
+              "w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500",
+              isDark
+                ? "bg-[#141414] border-white/[0.04] text-white placeholder-zinc-500"
+                : "bg-white border-slate-300 text-slate-900 placeholder-zinc-400"
+            )}
             placeholder={info.defaultName}
           />
           <p className="text-[11px] text-zinc-500 mt-1.5">
@@ -131,7 +152,12 @@ export function CreateOfficeFileModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-[#232323] rounded-lg transition-colors"
+            className={cn(
+              "px-3 py-1.5 text-xs rounded-lg transition-colors",
+              isDark
+                ? "text-zinc-300 hover:text-white hover:bg-[#232323]"
+                : "text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
+            )}
           >
             Cancel
           </button>

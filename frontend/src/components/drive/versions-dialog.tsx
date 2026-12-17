@@ -4,6 +4,7 @@ import { Modal, ModalHeader, ModalBody } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { KoraFileIcon } from "./kora-icon";
 import { cn, formatFileSize, formatDate } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 
 interface VersionItem {
   id: string;
@@ -40,6 +41,8 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
   const [error, setError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VersionItem | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const fetchVersions = useCallback(async () => {
     try {
@@ -117,7 +120,14 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
               <Loader2 className="w-5 h-5 text-zinc-400 animate-spin" />
             </div>
           ) : error ? (
-            <p className="text-sm text-red-400 text-center py-8 px-4">{error}</p>
+            <p
+              className={cn(
+                "text-sm text-center py-8 px-4",
+                isDark ? "text-red-400" : "text-red-500"
+              )}
+            >
+              {error}
+            </p>
           ) : data ? (
             <div className="space-y-1">
               {/* Current version */}
@@ -126,13 +136,25 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
                   <KoraFileIcon name={fileName} mimeType={data.current.mimeType} className="w-8 h-8" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-white flex items-center gap-2">
+                  <p
+                    className={cn(
+                      "text-sm font-medium flex items-center gap-2",
+                      isDark ? "text-white" : "text-slate-900"
+                    )}
+                  >
                     Current version
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-semibold uppercase">
+                    <span
+                      className={cn(
+                        "text-[10px] px-1.5 py-0.5 rounded-full font-semibold uppercase",
+                        isDark
+                          ? "bg-blue-500/20 text-blue-300"
+                          : "bg-blue-100 text-blue-700"
+                      )}
+                    >
                       Active
                     </span>
                   </p>
-                  <p className="text-xs text-zinc-400">
+                  <p className={cn("text-xs", isDark ? "text-zinc-400" : "text-zinc-500")}>
                     {formatFileSize(Number(data.current.fileSize))} · {formatDate(data.current.updatedAt)}
                   </p>
                 </div>
@@ -147,13 +169,21 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
                 data.versions.map((version) => (
                   <div
                     key={version.id}
-                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#232323]/40 transition-colors"
+                    className={cn(
+                      "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors",
+                      isDark ? "hover:bg-[#232323]/40" : "hover:bg-slate-100"
+                    )}
                   >
                     <div className="flex-shrink-0">
                       <KoraFileIcon name={fileName} mimeType={version.mimeType} className="w-8 h-8" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm text-zinc-200 font-medium">
+                      <p
+                        className={cn(
+                          "text-sm font-medium",
+                          isDark ? "text-zinc-200" : "text-zinc-800"
+                        )}
+                      >
                         {formatDate(version.createdAt)}
                       </p>
                       <p className="text-xs text-zinc-500">
@@ -164,7 +194,12 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
                       <a
                         href={`/api/files/${fileId}/versions/${version.id}/download`}
                         title="Download this version"
-                        className="p-1.5 text-zinc-400 hover:text-slate-900 hover:bg-[#232323] rounded-lg transition-colors"
+                        className={cn(
+                          "p-1.5 rounded-lg transition-colors",
+                          isDark
+                            ? "text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                            : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                        )}
                       >
                         <Download className="w-4 h-4" />
                       </a>
@@ -176,7 +211,9 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
                           "p-1.5 rounded-lg transition-colors",
                           restoringId === version.id
                             ? "text-zinc-500"
-                            : "text-zinc-400 hover:text-blue-400 hover:bg-[#232323]"
+                            : isDark
+                              ? "text-zinc-400 hover:text-blue-400 hover:bg-[#232323]"
+                              : "text-zinc-500 hover:text-blue-600 hover:bg-slate-100"
                         )}
                       >
                         {restoringId === version.id ? (
@@ -189,7 +226,12 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
                         <button
                           onClick={() => setDeleteTarget(version)}
                           title="Delete this version permanently"
-                          className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-[#232323] rounded-lg transition-colors"
+                          className={cn(
+                            "p-1.5 rounded-lg transition-colors",
+                            isDark
+                              ? "text-zinc-400 hover:text-red-400 hover:bg-[#232323]"
+                              : "text-zinc-500 hover:text-red-500 hover:bg-slate-100"
+                          )}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

@@ -378,7 +378,7 @@ export function Header({
                   "hidden sm:flex h-[30px] items-center gap-1.5 px-3 text-sm rounded-lg transition-colors border",
                   isDark
                     ? "bg-[#1A1A1A]/80 hover:bg-[#232323] text-white border-white/[0.03]/50"
-                    : "bg-slate-100 hover:bg-slate-200 text-white border-slate-200"
+                    : "bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-200"
                 )}
               >
                 <FolderPlus className="w-3.5 h-3.5" />
@@ -666,7 +666,7 @@ export function Header({
               "flex-1 min-w-0 bg-transparent text-sm focus:outline-none",
               isDark
                 ? "text-white placeholder-zinc-500"
-                : "text-white placeholder-zinc-500"
+                : "text-slate-900 placeholder-zinc-400"
             )}
           />
           {effectiveSearchQuery && (
@@ -675,7 +675,9 @@ export function Header({
               aria-label="Clear search"
               className={cn(
                 "shrink-0 rounded-lg p-1",
-                isDark ? "text-zinc-400 hover:text-slate-900" : "text-zinc-400 hover:text-slate-900"
+                isDark
+                  ? "text-zinc-400 hover:text-slate-900"
+                  : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
               )}
             >
               <X className="w-4 h-4" />
@@ -689,7 +691,9 @@ export function Header({
             aria-label="Close search"
             className={cn(
               "shrink-0 rounded-lg p-1",
-              isDark ? "text-zinc-400 hover:text-slate-900" : "text-zinc-400 hover:text-slate-900"
+              isDark
+                ? "text-zinc-400 hover:text-slate-900"
+                : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
             )}
           >
             <X className="w-4 h-4" />

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ChevronRight, Home, Loader2 } from "lucide-react";
 import { KoraFolderIcon } from "./kora-icon";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
 interface FolderItem {
@@ -28,6 +29,8 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
     { id: null, name: "My Drive" },
   ]);
   const [isMoving, setIsMoving] = useState(false);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const fetchFolders = async (parentId: string | null) => {
     const params = new URLSearchParams();
@@ -76,15 +79,27 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
       <ModalHeader title={`Move "${fileName}"`} onClose={onClose} />
 
       {/* Breadcrumbs */}
-      <div className="px-4 py-1.5 border-b border-white/[0.04] flex items-center gap-0.5 text-xs overflow-x-auto shrink-0">
+      <div
+        className={cn(
+          "px-4 py-1.5 border-b flex items-center gap-0.5 text-xs overflow-x-auto shrink-0",
+          isDark ? "border-white/[0.04]" : "border-slate-200"
+        )}
+      >
         {breadcrumbs.map((crumb, index) => (
           <div key={index} className="flex items-center gap-0.5 shrink-0">
             {index > 0 && <ChevronRight className="w-3 h-3 text-zinc-500" />}
             <button
               onClick={() => navigateToBreadcrumb(index)}
               className={cn(
-                "px-1 py-0.5 rounded hover:bg-[#232323] transition-colors",
-                index === breadcrumbs.length - 1 ? "text-white font-medium" : "text-zinc-400"
+                "px-1 py-0.5 rounded transition-colors",
+                isDark ? "hover:bg-[#232323]" : "hover:bg-slate-100",
+                index === breadcrumbs.length - 1
+                  ? isDark
+                    ? "text-white font-medium"
+                    : "text-slate-900 font-medium"
+                  : isDark
+                    ? "text-zinc-400"
+                    : "text-zinc-500"
               )}
             >
               {index === 0 ? (
@@ -112,10 +127,20 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
               <button
                 key={folder.id}
                 onClick={() => navigateToFolder(folder.id, folder.name)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#232323] transition-colors text-left"
+                className={cn(
+                  "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left",
+                  isDark ? "hover:bg-[#232323]" : "hover:bg-slate-100"
+                )}
               >
                 <KoraFolderIcon className="w-5 h-5 shrink-0" />
-                <span className="text-xs text-white truncate flex-1">{folder.name}</span>
+                <span
+                  className={cn(
+                    "text-xs truncate flex-1",
+                    isDark ? "text-white" : "text-slate-900"
+                  )}
+                >
+                  {folder.name}
+                </span>
                 <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
               </button>
             ))}
@@ -127,7 +152,12 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
       <ModalFooter>
         <button
           onClick={onClose}
-          className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-[#232323] rounded-lg transition-colors"
+          className={cn(
+            "px-3 py-1.5 text-xs rounded-lg transition-colors",
+            isDark
+              ? "text-zinc-300 hover:text-white hover:bg-[#232323]"
+              : "text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
+          )}
         >
           Cancel
         </button>

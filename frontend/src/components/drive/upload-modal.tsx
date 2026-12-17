@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { Upload, File, CheckCircle } from "lucide-react";
 import { cn, formatFileSize } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
 interface UploadModalProps {
@@ -21,6 +22,8 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
   const [isDragging, setIsDragging] = useState(false);
   const [autoCloseTimer, setAutoCloseTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const xhrRef = useState(() => ({ current: null as XMLHttpRequest | null }))[0];
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const addFiles = (files: FileList | File[]) => {
     const newUploads = Array.from(files).map((file) => ({
@@ -159,13 +162,20 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
             "border-2 border-dashed rounded-lg p-6 text-center transition-colors",
             isDragging
               ? "border-blue-500 bg-blue-500/10"
-              : "border-white/[0.04] hover:border-slate-500"
+              : isDark
+                ? "border-white/[0.04] hover:border-slate-500"
+                : "border-slate-300 hover:border-slate-400"
           )}
         >
           <Upload className="w-8 h-8 text-zinc-400 mx-auto mb-2" />
-          <p className="text-xs text-zinc-300 mb-1">
+          <p className={cn("text-xs mb-1", isDark ? "text-zinc-300" : "text-zinc-700")}>
             Drag & drop or{" "}
-            <label className="text-blue-400 hover:text-blue-300 cursor-pointer">
+            <label
+              className={cn(
+                "cursor-pointer",
+                isDark ? "text-blue-400 hover:text-blue-300" : "text-blue-600 hover:text-blue-700"
+              )}
+            >
               browse
               <input
                 type="file"
@@ -184,11 +194,16 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
             {uploads.map((upload, index) => (
               <div
                 key={index}
-                className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141414] rounded-lg"
+                className={cn(
+                  "flex items-center gap-2 px-2.5 py-1.5 rounded-lg",
+                  isDark ? "bg-[#141414]" : "bg-slate-100"
+                )}
               >
                 <File className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs text-white truncate">{upload.file.name}</p>
+                  <p className={cn("text-xs truncate", isDark ? "text-white" : "text-slate-900")}>
+                    {upload.file.name}
+                  </p>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <p className="text-[10px] text-zinc-400">
                       {formatFileSize(upload.file.size)}
@@ -204,7 +219,12 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
                     )}
                   </div>
                   {(upload.status === "uploading" || upload.status === "paused") && (
-                    <div className="h-0.5 bg-[#232323] rounded-full mt-1">
+                    <div
+                      className={cn(
+                        "h-0.5 rounded-full mt-1",
+                        isDark ? "bg-[#232323]" : "bg-slate-200"
+                      )}
+                    >
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${upload.status === "paused" ? "bg-amber-500" : "bg-blue-500"}`}
                         style={{ width: `${upload.progress}%` }}
@@ -260,7 +280,13 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
           <div className="mt-2">
             <div className={cn(
               "p-2 rounded-lg text-xs",
-              errorCount > 0 ? "bg-yellow-500/10 text-yellow-300" : "bg-green-500/10 text-green-300"
+              errorCount > 0
+                ? isDark
+                  ? "bg-yellow-500/10 text-yellow-300"
+                  : "bg-yellow-50 text-yellow-700"
+                : isDark
+                  ? "bg-green-500/10 text-green-300"
+                  : "bg-green-50 text-green-700"
             )}>
               {errorCount > 0
                 ? `${successCount} uploaded, ${errorCount} failed`
@@ -273,7 +299,12 @@ export function UploadModal({ folderId, onClose, onComplete }: UploadModalProps)
       <ModalFooter>
         <button
           onClick={onClose}
-          className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-[#232323] rounded-lg transition-colors"
+          className={cn(
+            "px-3 py-1.5 text-xs rounded-lg transition-colors",
+            isDark
+              ? "text-zinc-300 hover:text-white hover:bg-[#232323]"
+              : "text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
+          )}
         >
           {allDone ? "Close" : "Cancel"}
         </button>

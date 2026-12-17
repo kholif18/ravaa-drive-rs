@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Mail, Link, Copy, Check, Trash2, Globe, Lock, Clock, Eye, Download, Users, Shield, Calendar } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody } from "@/components/ui/modal";
 
 interface ShareUser {
@@ -53,6 +54,19 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
   const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [justCreatedLink, setJustCreatedLink] = useState<string | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+
+  // Kelas dasar input/select — ukuran & focus di-override pemakai lewat `extra`
+  // (twMerge menjaga urutan).
+  const field = (extra: string) =>
+    cn(
+      "text-xs border rounded-lg",
+      isDark
+        ? "bg-[#141414] border-white/[0.04] text-white placeholder-zinc-500"
+        : "bg-white border-slate-300 text-slate-900 placeholder-zinc-400",
+      extra
+    );
 
   const fetchShares = async () => {
     if (isBulk) return;
@@ -273,14 +287,21 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
       />
 
       {/* Tabs */}
-      <div className="flex gap-1 px-4 py-2 bg-[#141414]/50 border-b border-white/[0.04]">
+      <div
+        className={cn(
+          "flex gap-1 px-4 py-2 border-b",
+          isDark ? "bg-[#141414]/50 border-white/[0.04]" : "bg-slate-50 border-slate-200"
+        )}
+      >
         <button
           onClick={() => setActiveTab("link")}
           className={cn(
             "flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-lg transition-colors",
             activeTab === "link"
               ? "bg-blue-600 text-white"
-              : "bg-[#1A1A1A] text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+              : isDark
+                ? "bg-[#1A1A1A] text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                : "bg-white text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
           )}
         >
           <Link className="w-3.5 h-3.5" />
@@ -293,7 +314,9 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
             "flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-lg transition-colors",
             activeTab === "family"
               ? "bg-blue-600 text-white"
-              : "bg-[#1A1A1A] text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+              : isDark
+                ? "bg-[#1A1A1A] text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                : "bg-white text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
           )}
         >
           <Users className="w-3.5 h-3.5" />
@@ -306,20 +329,25 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
         <ModalBody className="px-4 py-3 space-y-3">
           <div className="flex gap-1.5">
             <div className="relative flex-1">
-              <Mail className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-zinc-400" />
+              <Mail
+                className={cn(
+                  "absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3",
+                  isDark ? "text-zinc-400" : "text-zinc-500"
+                )}
+              />
               <input
                 type="email"
                 placeholder="Email keluarga"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleShareWithEmail()}
-                className="w-full pl-7 pr-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={field("w-full pl-7 pr-2 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500")}
               />
             </div>
             <select
               value={permission}
               onChange={(e) => setPermission(e.target.value as "view" | "comment" | "edit")}
-              className="px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className={field("px-2 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500")}
             >
               <option value="view">View</option>
               <option value="comment">Comment</option>
@@ -335,7 +363,7 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
           </div>
           {groups.length > 0 && (
             <div className="flex gap-1.5">
-              <select value={selectedGroup} onChange={(e)=>setSelectedGroup(e.target.value)} className="flex-1 px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white">
+              <select value={selectedGroup} onChange={(e)=>setSelectedGroup(e.target.value)} className={field("flex-1 px-2 py-2")}>
                 <option value="">Pilih grup…</option>
                 {groups.map((g:any)=><option key={g.id} value={g.id}>{g.name} ({g._count?.members || 0})</option>)}
               </select>
@@ -350,7 +378,7 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
             <select
               value={expiresIn}
               onChange={(e) => setExpiresIn(e.target.value)}
-              className="flex-1 px-2 py-1 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white"
+              className={field("flex-1 px-2 py-1")}
             >
               <option value="7">7 hari (default)</option>
               <option value="1">1 hari</option>
@@ -364,15 +392,27 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                 placeholder="hari"
                 value={customExpiry}
                 onChange={(e) => setCustomExpiry(e.target.value)}
-                className="w-16 px-2 py-1 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white"
+                className={field("w-16 px-2 py-1")}
               />
             )}
           </div>
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && (
+            <p className={cn("text-xs", isDark ? "text-red-400" : "text-red-500")}>{error}</p>
+          )}
 
           {/* Family list */}
-          <div className="pt-2 border-t border-white/[0.04]/50">
-            <p className="text-[11px] font-medium text-zinc-400 mb-2 flex items-center gap-1">
+          <div
+            className={cn(
+              "pt-2 border-t",
+              isDark ? "border-white/[0.04]/50" : "border-slate-200"
+            )}
+          >
+            <p
+              className={cn(
+                "text-[11px] font-medium mb-2 flex items-center gap-1",
+                isDark ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
               <Users className="w-3 h-3" /> Shared dengan keluarga ({familyShares.length})
             </p>
             {familyShares.length === 0 ? (
@@ -380,13 +420,23 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
             ) : (
               <div className="space-y-2 max-h-40 overflow-y-auto">
                 {familyShares.map((share) => (
-                  <div key={share.id} className="flex items-center justify-between p-2 rounded-lg bg-[#1A1A1A]/50 border border-white/[0.04]/50">
+                  <div
+                    key={share.id}
+                    className={cn(
+                      "flex items-center justify-between p-2 rounded-lg border",
+                      isDark
+                        ? "bg-[#1A1A1A]/50 border-white/[0.04]/50"
+                        : "bg-slate-50 border-slate-200"
+                    )}
+                  >
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="w-7 h-7 bg-blue-600 rounded-full flex items-center justify-center text-[11px] text-white shrink-0">
                         {(share.sharedWith?.fullName || share.sharedWith?.email || "?").charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs text-white truncate">{share.sharedWith?.fullName || share.sharedWith?.email}</p>
+                        <p className={cn("text-xs truncate", isDark ? "text-white" : "text-slate-900")}>
+                          {share.sharedWith?.fullName || share.sharedWith?.email}
+                        </p>
                         <p className="text-[10px] text-zinc-400">
                           {share.permission === "edit" ? "Bisa edit" : share.permission === "comment" ? "Bisa komen" : "Hanya lihat"}
                           {share.expiresAt && ` · exp ${new Date(share.expiresAt).toLocaleDateString("id-ID")}`}
@@ -395,7 +445,12 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                     </div>
                     <button
                       onClick={() => handleRevoke(share.id)}
-                      className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-[#232323] rounded-lg transition-colors"
+                      className={cn(
+                        "p-1.5 rounded-lg transition-colors",
+                        isDark
+                          ? "text-zinc-400 hover:text-red-400 hover:bg-[#232323]"
+                          : "text-zinc-500 hover:text-red-500 hover:bg-slate-100"
+                      )}
                       title="Cabut akses"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -411,13 +466,18 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
           {/* Link options */}
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+              <label
+                className={cn(
+                  "text-[11px] flex items-center gap-1 mb-1",
+                  isDark ? "text-zinc-400" : "text-zinc-500"
+                )}
+              >
                 <Eye className="w-3 h-3" /> Permission
               </label>
               <select
                 value={permission}
                 onChange={(e) => setPermission(e.target.value as "view" | "comment" | "edit")}
-                className="w-full px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={field("w-full px-2 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500")}
               >
                 <option value="view">View (hanya lihat)</option>
                 <option value="comment">Comment (bisa komen)</option>
@@ -425,10 +485,22 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
               </select>
             </div>
             <div>
-              <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+              <label
+                className={cn(
+                  "text-[11px] flex items-center gap-1 mb-1",
+                  isDark ? "text-zinc-400" : "text-zinc-500"
+                )}
+              >
                 <Download className="w-3 h-3" /> Download
               </label>
-              <label className="flex items-center gap-2 px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white cursor-pointer">
+              <label
+                className={cn(
+                  "flex items-center gap-2 px-2 py-2 text-xs border rounded-lg cursor-pointer",
+                  isDark
+                    ? "bg-[#141414] border-white/[0.04] text-white"
+                    : "bg-white border-slate-300 text-slate-900"
+                )}
+              >
                 <input
                   type="checkbox"
                   checked={allowDownload}
@@ -441,7 +513,12 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
           </div>
 
           <div>
-            <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+            <label
+              className={cn(
+                "text-[11px] flex items-center gap-1 mb-1",
+                isDark ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
               <Lock className="w-3 h-3" /> Password (opsional — untuk pelanggan toko)
             </label>
             <input
@@ -449,20 +526,25 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
               placeholder="Kosongkan jika tidak pakai password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className={field("w-full px-2 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500")}
             />
             <p className="text-[10px] text-zinc-500 mt-1">Kirim password via WA terpisah — pelanggan akan diminta input sebelum lihat file</p>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+              <label
+                className={cn(
+                  "text-[11px] flex items-center gap-1 mb-1",
+                  isDark ? "text-zinc-400" : "text-zinc-500"
+                )}
+              >
                 <Clock className="w-3 h-3" /> Expiry
               </label>
               <select
                 value={expiresIn}
                 onChange={(e) => setExpiresIn(e.target.value)}
-                className="w-full px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={field("w-full px-2 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500")}
               >
                 <option value="7">7 hari (recommended)</option>
                 <option value="1">1 hari</option>
@@ -477,18 +559,25 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                   placeholder="jumlah hari"
                   value={customExpiry}
                   onChange={(e) => setCustomExpiry(e.target.value)}
-                  className="w-full mt-1 px-2 py-1.5 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white"
+                  className={field("w-full mt-1 px-2 py-1.5")}
                 />
               )}
             </div>
             <div>
-              <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">Max views (opsional)</label>
+              <label
+                className={cn(
+                  "text-[11px] flex items-center gap-1 mb-1",
+                  isDark ? "text-zinc-400" : "text-zinc-500"
+                )}
+              >
+                Max views (opsional)
+              </label>
               <input
                 type="number"
                 placeholder="misal 10"
                 value={maxViews}
                 onChange={(e) => setMaxViews(e.target.value)}
-                className="w-full px-2 py-2 text-xs bg-[#141414] border border-white/[0.04] rounded-lg text-white placeholder-zinc-500"
+                className={field("w-full px-2 py-2 placeholder-zinc-500")}
               />
             </div>
           </div>
@@ -510,16 +599,51 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
             )}
           </button>
           {justCreatedLink && (
-            <div className="p-2 bg-green-900/30 border border-green-700/50 rounded-lg">
-              <p className="text-[11px] text-green-400 break-all">{justCreatedLink}</p>
-              {password && <p className="text-[11px] text-amber-300 mt-1">Password: {password} (kirim via WA)</p>}
+            <div
+              className={cn(
+                "p-2 border rounded-lg",
+                isDark
+                  ? "bg-green-900/30 border-green-700/50"
+                  : "bg-green-50 border-green-200"
+              )}
+            >
+              <p
+                className={cn(
+                  "text-[11px] break-all",
+                  isDark ? "text-green-400" : "text-green-700"
+                )}
+              >
+                {justCreatedLink}
+              </p>
+              {password && (
+                <p
+                  className={cn(
+                    "text-[11px] mt-1",
+                    isDark ? "text-amber-300" : "text-amber-700"
+                  )}
+                >
+                  Password: {password} (kirim via WA)
+                </p>
+              )}
             </div>
           )}
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && (
+            <p className={cn("text-xs", isDark ? "text-red-400" : "text-red-500")}>{error}</p>
+          )}
 
           {/* Link list */}
-          <div className="pt-3 border-t border-white/[0.04]/50">
-            <p className="text-[11px] font-medium text-zinc-400 mb-2 flex items-center gap-1">
+          <div
+            className={cn(
+              "pt-3 border-t",
+              isDark ? "border-white/[0.04]/50" : "border-slate-200"
+            )}
+          >
+            <p
+              className={cn(
+                "text-[11px] font-medium mb-2 flex items-center gap-1",
+                isDark ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
               <Globe className="w-3 h-3" /> Link aktif ({linkShares.length})
             </p>
             {linkShares.length === 0 ? (
@@ -537,8 +661,12 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                       className={cn(
                         "p-2.5 rounded-lg border",
                         isInactive
-                          ? "bg-red-900/20 border-red-800/50 opacity-60"
-                          : "bg-[#1A1A1A]/50 border-white/[0.04]/50"
+                          ? isDark
+                            ? "bg-red-900/20 border-red-800/50 opacity-60"
+                            : "bg-red-50 border-red-200 opacity-60"
+                          : isDark
+                            ? "bg-[#1A1A1A]/50 border-white/[0.04]/50"
+                            : "bg-slate-50 border-slate-200"
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -551,7 +679,16 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                               </span>
                             )}
                             {!share.allowDownload && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-300">no download</span>
+                              <span
+                                className={cn(
+                                  "text-[10px] px-1.5 py-0.5 rounded",
+                                  isDark
+                                    ? "bg-zinc-700 text-zinc-300"
+                                    : "bg-slate-200 text-slate-600"
+                                )}
+                              >
+                                no download
+                              </span>
                             )}
                             {isExpired && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-600 text-white">expired</span>}
                             {isRevoked && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-600 text-white">revoked</span>}
@@ -569,7 +706,12 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                           <button
                             onClick={() => copyExistingLink(share)}
                             disabled={isInactive}
-                            className="p-1.5 text-zinc-400 hover:text-slate-900 hover:bg-[#232323] rounded-lg transition-colors disabled:opacity-30"
+                            className={cn(
+                              "p-1.5 rounded-lg transition-colors disabled:opacity-30",
+                              isDark
+                                ? "text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                                : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                            )}
                             title="Salin link"
                           >
                             {copiedShareId === share.id ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -577,7 +719,12 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
                           <button
                             onClick={() => handleRevoke(share.id)}
                             disabled={isInactive}
-                            className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-red-900/30 rounded-lg transition-colors disabled:opacity-30"
+                            className={cn(
+                              "p-1.5 rounded-lg transition-colors disabled:opacity-30",
+                              isDark
+                                ? "text-zinc-400 hover:text-red-400 hover:bg-red-900/30"
+                                : "text-zinc-500 hover:text-red-500 hover:bg-red-50"
+                            )}
                             title="Revoke link"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

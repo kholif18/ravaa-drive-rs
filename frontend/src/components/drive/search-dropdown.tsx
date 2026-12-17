@@ -2,6 +2,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Clock } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 
@@ -28,6 +30,8 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -111,9 +115,16 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
     const match = item.snippet.slice(start, start + query.trim().length) || item.snippet;
     const after = item.snippet.slice(start + query.trim().length);
     return (
-      <span className="block text-xs text-zinc-400 truncate">
+      <span className={cn("block text-xs truncate", isDark ? "text-zinc-400" : "text-zinc-600")}>
         {before}
-        <mark className="bg-amber-400/30 text-amber-200 rounded-sm px-0.5">{match}</mark>
+        <mark
+          className={cn(
+            "rounded-sm px-0.5",
+            isDark ? "bg-amber-400/30 text-amber-200" : "bg-amber-200 text-amber-900"
+          )}
+        >
+          {match}
+        </mark>
         {after}
       </span>
     );
@@ -125,7 +136,10 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
 
   return (
     <div
-      className="absolute top-full left-0 right-0 mt-1 bg-[#1A1A1A] border border-white/[0.04] rounded-xl shadow-2xl overflow-hidden z-50"
+      className={cn(
+        "absolute top-full left-0 right-0 mt-1 border rounded-xl shadow-2xl overflow-hidden z-50",
+        isDark ? "bg-[#1A1A1A] border-white/[0.04]" : "bg-white border-slate-200"
+      )}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Results */}
@@ -140,10 +154,13 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
               <button
                 key={i}
                 onClick={() => handleRecentSelect(q)}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-[#232323] transition-colors text-left"
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-2 transition-colors text-left",
+                  isDark ? "hover:bg-[#232323]" : "hover:bg-slate-100"
+                )}
               >
                 <Clock className="w-4 h-4 text-zinc-500" />
-                <span className="text-sm text-zinc-300">{q}</span>
+                <span className={cn("text-sm", isDark ? "text-zinc-300" : "text-zinc-700")}>{q}</span>
               </button>
             ))}
           </div>
@@ -161,11 +178,21 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
               <button
                 key={item.id}
                 onClick={() => handleSelect(item)}
-                className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#232323] transition-colors text-left"
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-2.5 transition-colors text-left",
+                  isDark ? "hover:bg-[#232323]" : "hover:bg-slate-100"
+                )}
               >
                 {getFileIcon(item)}
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm text-white truncate">{item.name}</span>
+                  <span
+                    className={cn(
+                      "block text-sm truncate",
+                      isDark ? "text-white" : "text-slate-900"
+                    )}
+                  >
+                    {item.name}
+                  </span>
                   {item.location && item.type === "file" && (
                     <span className="block text-[11px] text-zinc-500 truncate">{item.location}</span>
                   )}

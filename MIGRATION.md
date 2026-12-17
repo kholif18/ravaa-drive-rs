@@ -441,6 +441,24 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       groups list/create/409, upload-folder ke folder baru, zip
       `Uji Zip/cat.txt` berisi `ISI`. Gate: fmt/clippy 0, **26 suite**
       lulus, tsc/build/lint 0.
+- [x] **Batch 19 — light theme kompatibel penuh** (laporan user: tombol
+      "New Folder" tak terlihat, tabel admin Users masih dark, settings
+      terlalu cerah, banyak komponen belum kompatibel). Pola: tambah
+      `useTheme` + ternary `isDark ? dark : light` mengikuti konvensi
+      halaman admin (input light = `bg-white border-slate-300
+      text-slate-900`, label = `text-zinc-700`, badge = `bg-X-100
+      text-X-600/70`). Komponen inti `ui/modal.tsx` +
+      `ui/confirm-dialog.tsx` (termasuk PromptDialog) di-rewrite
+      conditional — menyinari semua modal. Lanjutan: header (New Folder,
+      search overlay mobile), admin Users/Settings/Plugins, seluruh
+      `drive/*` (breadcrumb, shared-badge, create-*/move-*/bulk-move
+      dialog, search-dropdown, upload-modal/widget, share-dialog,
+      text-preview, versions-dialog), `notes/share-note-dialog`,
+      `ui/move-note-dialog`, `pages/Office` (hint COLLABORA_URL dibangun
+      saat render agar `isDark` bukan dep efek), `App.tsx` Splash.
+      Audit otomatis: nol file berisi kelas fixed-dark tanpa `useTheme`,
+      nol cabang light berisi `text-white`. Gate: fmt/clippy 0, 26 suite
+      lulus, tsc/build/lint 0 (warning Notes/Todos pre-existing).
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
 
 ## Konvensi

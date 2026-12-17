@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Header } from "@/components/layout/header";
 import { useToast } from "@/components/providers/toast-provider";
+import { useTheme } from "@/components/providers/theme-provider";
 import { Plus, Pencil, Trash2, Loader2, Eye, EyeOff } from "lucide-react";
 import { cn, formatFileSize, formatDate } from "@/lib/utils";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
@@ -31,6 +32,8 @@ interface HeaderUser {
 
 export default function AdminUsersPage() {
   const { toast } = useToast();
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   const [users, setUsers] = useState<UserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -107,37 +110,57 @@ export default function AdminUsersPage() {
           </button>
         </div>
 
-        <div className="bg-[#1A1A1A]/50 rounded-xl border border-white/[0.04] overflow-hidden">
+        <div
+          className={cn(
+            "rounded-xl border overflow-hidden",
+            isDark ? "bg-[#1A1A1A]/50 border-white/[0.04]" : "bg-white border-slate-200"
+          )}
+        >
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-white/[0.04]">
-                  <th className="text-left px-4 py-2.5 font-medium text-zinc-400">User</th>
-                  <th className="text-left px-4 py-2.5 font-medium text-zinc-400 hidden sm:table-cell">Role</th>
-                  <th className="text-left px-4 py-2.5 font-medium text-zinc-400 hidden md:table-cell">Storage</th>
-                  <th className="text-left px-4 py-2.5 font-medium text-zinc-400 hidden lg:table-cell">Status</th>
-                  <th className="text-left px-4 py-2.5 font-medium text-zinc-400 hidden xl:table-cell">Joined</th>
-                  <th className="text-right px-4 py-2.5 font-medium text-zinc-400 w-20"></th>
+                <tr className={cn("border-b", isDark ? "border-white/[0.04]" : "border-slate-200")}>
+                  {["User", "Role", "Storage", "Status", "Joined"].map((h, i) => (
+                    <th
+                      key={h}
+                      className={cn(
+                        "text-left px-4 py-2.5 font-medium",
+                        i === 1 && "hidden sm:table-cell",
+                        i === 2 && "hidden md:table-cell",
+                        i === 3 && "hidden lg:table-cell",
+                        i === 4 && "hidden xl:table-cell",
+                        isDark ? "text-zinc-400" : "text-zinc-500"
+                      )}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                  <th
+                    className={cn(
+                      "text-right px-4 py-2.5 font-medium w-20",
+                      isDark ? "text-zinc-400" : "text-zinc-500"
+                    )}
+                  ></th>
                 </tr>
               </thead>
               <tbody>
                 {isLoading ? (
                   Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i} className="border-b border-white/[0.04]/50">
+                    <tr key={i} className={cn("border-b", isDark ? "border-white/[0.04]/50" : "border-slate-100")}>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-7 h-7 bg-[#232323] rounded-full animate-pulse" />
+                          <div className={cn("w-7 h-7 rounded-full animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} />
                           <div>
-                            <div className="h-3 bg-[#232323] rounded w-20 mb-1 animate-pulse" />
-                            <div className="h-2.5 bg-[#232323] rounded w-28 animate-pulse" />
+                            <div className={cn("h-3 rounded w-20 mb-1 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} />
+                            <div className={cn("h-2.5 rounded w-28 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} />
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-2.5 hidden sm:table-cell"><div className="h-4 bg-[#232323] rounded w-12 animate-pulse" /></td>
-                      <td className="px-4 py-2.5 hidden md:table-cell"><div className="h-3 bg-[#232323] rounded w-24 animate-pulse" /></td>
-                      <td className="px-4 py-2.5 hidden lg:table-cell"><div className="h-4 bg-[#232323] rounded w-12 animate-pulse" /></td>
-                      <td className="px-4 py-2.5 hidden xl:table-cell"><div className="h-3 bg-[#232323] rounded w-16 animate-pulse" /></td>
-                      <td className="px-4 py-2.5"><div className="h-4 bg-[#232323] rounded w-8 ml-auto animate-pulse" /></td>
+                      <td className="px-4 py-2.5 hidden sm:table-cell"><div className={cn("h-4 rounded w-12 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} /></td>
+                      <td className="px-4 py-2.5 hidden md:table-cell"><div className={cn("h-3 rounded w-24 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} /></td>
+                      <td className="px-4 py-2.5 hidden lg:table-cell"><div className={cn("h-4 rounded w-12 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} /></td>
+                      <td className="px-4 py-2.5 hidden xl:table-cell"><div className={cn("h-3 rounded w-16 animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} /></td>
+                      <td className="px-4 py-2.5"><div className={cn("h-4 rounded w-8 ml-auto animate-pulse", isDark ? "bg-[#232323]" : "bg-slate-200")} /></td>
                     </tr>
                   ))
                 ) : users.length === 0 ? (
@@ -150,7 +173,12 @@ export default function AdminUsersPage() {
                   users.map((user) => (
                     <tr
                       key={user.id}
-                      className="border-b border-white/[0.04]/50 hover:bg-[#232323]/30 transition-colors"
+                      className={cn(
+                        "border-b transition-colors",
+                        isDark
+                          ? "border-white/[0.04]/50 hover:bg-[#232323]/30"
+                          : "border-slate-100 hover:bg-slate-50"
+                      )}
                     >
                       <td className="px-4 py-2">
                         <div className="flex items-center gap-2.5">
@@ -160,7 +188,7 @@ export default function AdminUsersPage() {
                               : user.email.charAt(0).toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-medium text-white truncate">
+                            <p className={cn("font-medium truncate", isDark ? "text-white" : "text-slate-900")}>
                               {user.fullName || "No name"}
                             </p>
                             <p className="text-zinc-500 truncate">{user.email}</p>
@@ -172,8 +200,12 @@ export default function AdminUsersPage() {
                           className={cn(
                             "px-1.5 py-0.5 text-[10px] font-medium rounded-full",
                             user.role === "admin"
-                              ? "bg-purple-500/20 text-purple-400"
-                              : "bg-zinc-700/50 text-zinc-400"
+                              ? isDark
+                                ? "bg-purple-500/20 text-purple-400"
+                                : "bg-purple-100 text-purple-600"
+                              : isDark
+                                ? "bg-zinc-700/50 text-zinc-400"
+                                : "bg-zinc-100 text-zinc-600"
                           )}
                         >
                           {user.role}
@@ -185,7 +217,12 @@ export default function AdminUsersPage() {
                             <span>{formatFileSize(Number(user.storageUsed))}</span>
                             <span>{formatFileSize(Number(user.storageLimit))}</span>
                           </div>
-                          <div className="h-1 bg-[#232323] rounded-full overflow-hidden">
+                          <div
+                            className={cn(
+                              "h-1 rounded-full overflow-hidden",
+                              isDark ? "bg-[#232323]" : "bg-slate-200"
+                            )}
+                          >
                             <div
                               className={cn(
                                 "h-full rounded-full",
@@ -208,8 +245,12 @@ export default function AdminUsersPage() {
                           className={cn(
                             "px-1.5 py-0.5 text-[10px] font-medium rounded-full",
                             user.isActive
-                              ? "bg-green-500/20 text-green-400"
-                              : "bg-red-500/20 text-red-400"
+                              ? isDark
+                                ? "bg-green-500/20 text-green-400"
+                                : "bg-green-100 text-green-600"
+                              : isDark
+                                ? "bg-red-500/20 text-red-400"
+                                : "bg-red-100 text-red-600"
                           )}
                         >
                           {user.isActive ? "Active" : "Inactive"}
@@ -222,14 +263,24 @@ export default function AdminUsersPage() {
                         <div className="flex items-center justify-end gap-0.5">
                           <button
                             onClick={() => setEditingUser(user)}
-                            className="p-1.5 text-zinc-400 hover:text-slate-900 hover:bg-[#232323] rounded-lg transition-colors"
+                            className={cn(
+                              "p-1.5 rounded-lg transition-colors",
+                              isDark
+                                ? "text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                                : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                            )}
                             title="Edit"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleDelete(user)}
-                            className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-[#232323] rounded-lg transition-colors"
+                            className={cn(
+                              "p-1.5 rounded-lg transition-colors",
+                              isDark
+                                ? "text-zinc-400 hover:text-red-400 hover:bg-[#232323]"
+                                : "text-zinc-500 hover:text-red-500 hover:bg-slate-100"
+                            )}
                             title="Delete"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -300,6 +351,16 @@ function UserModal({
   });
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+
+  const inputCls = cn(
+    "w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500",
+    isDark
+      ? "bg-[#141414] border-white/[0.04] text-white placeholder-zinc-500"
+      : "bg-white border-slate-300 text-slate-900 placeholder-zinc-400"
+  );
+  const labelCls = cn("block text-xs font-medium mb-1", isDark ? "text-zinc-300" : "text-zinc-700");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -353,30 +414,30 @@ function UserModal({
       <form onSubmit={handleSubmit}>
         <ModalBody className="px-4 py-3 space-y-3">
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">Email</label>
+            <label className={labelCls}>Email</label>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="w-full px-3 py-2 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className={inputCls}
               placeholder="user@example.com"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">Full Name</label>
+            <label className={labelCls}>Full Name</label>
             <input
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3 py-2 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className={inputCls}
               placeholder="John Doe"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">
+            <label className={labelCls}>
               Password {user && "(leave blank to keep)"}
             </label>
             <div className="relative">
@@ -385,7 +446,7 @@ function UserModal({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required={!user}
-                className="w-full px-3 py-2 pr-10 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={cn(inputCls, "pr-10")}
                 placeholder="••••••••"
               />
               <button
@@ -397,7 +458,12 @@ function UserModal({
                   setShowPassword((v) => !v);
                 }}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-400 hover:text-slate-900 hover:bg-[#232323] rounded-lg transition-colors"
+                className={cn(
+                  "absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors",
+                  isDark
+                    ? "text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                )}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -406,22 +472,22 @@ function UserModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Storage (GB)</label>
+              <label className={labelCls}>Storage (GB)</label>
               <input
                 type="number"
                 value={storageLimit}
                 onChange={(e) => setStorageLimit(e.target.value)}
                 min="0.1"
                 step="0.1"
-                className="w-full px-3 py-2 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={inputCls}
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">Role</label>
+              <label className={labelCls}>Role</label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full px-3 py-2 bg-[#141414] border border-white/[0.04] rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={inputCls}
               >
                 <option value="user">User</option>
                 <option value="admin">Admin</option>
@@ -430,8 +496,10 @@ function UserModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">Plugins (Drive selalu aktif)</label>
-            <p className="text-[11px] text-zinc-500 mb-2">User baru default hanya Drive. Centang untuk aktifkan.</p>
+            <label className={labelCls}>Plugins (Drive selalu aktif)</label>
+            <p className={cn("text-[11px] mb-2", isDark ? "text-zinc-500" : "text-zinc-500")}>
+              User baru default hanya Drive. Centang untuk aktifkan.
+            </p>
             <div className="grid grid-cols-2 gap-2">
               {[
                 { id: "notes", label: "Notes", desc: "Notebook & markdown" },
@@ -439,10 +507,28 @@ function UserModal({
                 { id: "office", label: "Office", desc: "Collabora editor" },
                 { id: "photos", label: "Photos", desc: "Timeline" },
               ].map(p => (
-                <label key={p.id} className={cn("flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors", enabledPlugins.includes(p.id) ? "bg-blue-500/10 border-blue-500/30" : "bg-[#141414] border-white/[0.04] hover:border-white/[0.08]")}>
-                  <input type="checkbox" checked={enabledPlugins.includes(p.id)} onChange={(e)=> setEnabledPlugins(e.target.checked ? [...enabledPlugins, p.id] : enabledPlugins.filter(x=>x!==p.id))} className="mt-0.5 rounded border-white/20 bg-[#1A1A1A] text-blue-600 focus:ring-blue-500" />
+                <label
+                  key={p.id}
+                  className={cn(
+                    "flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors",
+                    enabledPlugins.includes(p.id)
+                      ? "bg-blue-500/10 border-blue-500/30"
+                      : isDark
+                        ? "bg-[#141414] border-white/[0.04] hover:border-white/[0.08]"
+                        : "bg-white border-slate-200 hover:border-slate-300"
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={enabledPlugins.includes(p.id)}
+                    onChange={(e) => setEnabledPlugins(e.target.checked ? [...enabledPlugins, p.id] : enabledPlugins.filter(x => x !== p.id))}
+                    className={cn(
+                      "mt-0.5 rounded text-blue-600 focus:ring-blue-500",
+                      isDark ? "border-white/20 bg-[#1A1A1A]" : "border-slate-300 bg-white"
+                    )}
+                  />
                   <div>
-                    <p className="text-xs font-medium text-white">{p.label}</p>
+                    <p className={cn("text-xs font-medium", isDark ? "text-white" : "text-slate-900")}>{p.label}</p>
                     <p className="text-[11px] text-zinc-500">{p.desc}</p>
                   </div>
                 </label>
@@ -455,7 +541,12 @@ function UserModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-[#232323] rounded-lg transition-colors"
+            className={cn(
+              "px-3 py-1.5 text-xs rounded-lg transition-colors",
+              isDark
+                ? "text-zinc-300 hover:text-white hover:bg-[#232323]"
+                : "text-zinc-600 hover:text-slate-900 hover:bg-slate-100"
+            )}
           >
             Cancel
           </button>

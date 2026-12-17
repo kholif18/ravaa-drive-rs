@@ -274,7 +274,7 @@ function PluginCard({
           <p
             className={cn(
               "text-sm mt-2 line-clamp-2",
-              "text-zinc-400"
+              isDark ? "text-zinc-400" : "text-zinc-500"
             )}
           >
             {plugin.description}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/theme-provider";
 
 interface ModalProps {
   children: React.ReactNode;
@@ -21,6 +22,8 @@ const sizeClasses = {
 export function Modal({ children, onClose, size = "md", className }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const pointerDownTargetRef = useRef<EventTarget | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   // Close on Escape
   useEffect(() => {
@@ -61,7 +64,8 @@ export function Modal({ children, onClose, size = "md", className }: ModalProps)
     >
       <div
         className={cn(
-          "bg-[#1A1A1A] border border-white/[0.04] rounded-xl shadow-2xl w-full flex flex-col max-h-[90vh]",
+          "border rounded-xl shadow-2xl w-full flex flex-col max-h-[90vh]",
+          isDark ? "bg-[#1A1A1A] border-white/[0.04]" : "bg-white border-slate-200",
           sizeClasses[size],
           className
         )}
@@ -84,20 +88,46 @@ export function ModalHeader({
   onClose: () => void;
   icon?: React.ReactNode;
 }) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   return (
-    <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.04] shrink-0">
+    <div
+      className={cn(
+        "flex items-center justify-between px-4 py-2.5 border-b shrink-0",
+        isDark ? "border-white/[0.04]" : "border-slate-200"
+      )}
+    >
       <div className="flex items-center gap-2 min-w-0">
         {icon}
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-white truncate">{title}</h3>
+          <h3
+            className={cn(
+              "text-sm font-semibold truncate",
+              isDark ? "text-white" : "text-slate-900"
+            )}
+          >
+            {title}
+          </h3>
           {subtitle && (
-            <p className="text-xs text-zinc-400 truncate">{subtitle}</p>
+            <p
+              className={cn(
+                "text-xs truncate",
+                isDark ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
+              {subtitle}
+            </p>
           )}
         </div>
       </div>
       <button
         onClick={onClose}
-        className="p-1 text-zinc-400 hover:text-slate-900 hover:bg-[#232323] rounded-lg transition-colors shrink-0 ml-2"
+        className={cn(
+          "p-1 rounded-lg transition-colors shrink-0 ml-2",
+          isDark
+            ? "text-zinc-400 hover:text-slate-900 hover:bg-[#232323]"
+            : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+        )}
       >
         <X className="w-4 h-4" />
       </button>
@@ -128,10 +158,13 @@ export function ModalFooter({
   children: React.ReactNode;
   className?: string;
 }) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   return (
     <div
       className={cn(
-        "flex items-center justify-end gap-2 px-4 py-2.5 border-t border-white/[0.04] shrink-0",
+        "flex items-center justify-end gap-2 px-4 py-2.5 border-t shrink-0",
+        isDark ? "border-white/[0.04]" : "border-slate-200",
         className
       )}
     >
