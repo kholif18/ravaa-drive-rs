@@ -340,7 +340,18 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       retensi keep=3, uploads hilang → skip, DB hilang → gagal tanpa file nyasar)
       lulus; smoke live terhadap DB server berjalan → 17 file uploads tersalin,
       prune jalan, exit 0.
-- [ ] Docker `compose.home.yml` baru: 1 container app (+ Collabora), tanpa Node
+- [x] **Docker compose** (batch 15) — `docker-compose.home.yml` baru:
+      1 container app + Collabora, **tanpa Node** (healthcheck `curl -fsS`
+      ala Dockerfile, tanpa `node -e`; tanpa `NODE_ENV`/`NEXT_PUBLIC_*` —
+      SPA memakai `window.location.origin`), `APP_ENV=production` +
+      `MIMALLOC_PURGE_DELAY=0`, `BACKUP_DIR=/app/data/backups` di volume
+      `ravaa_data`, contoh cron host: `docker exec … ravaa-drive backup`.
+      Image `kholif18/ravaa-drive-rs:latest` (build di PC dev, pull di mini
+      PC). `Dockerfile` divalidasi end-to-end: **build 24 langkah sukses**
+      → smoke container (`/api/health` 200 & status `healthy`, `/login` 200,
+      login tanpa user 401, subcommand `backup` di dalam container exit 0 —
+      jalur uploads-belum-ada ikut teruji); `docker compose config` valid
+      (butuh `.env` — salin `.env.example`).
 - [ ] Ukur RSS idle/beban di Atom → target ≤ OxiCloud
 - [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
 

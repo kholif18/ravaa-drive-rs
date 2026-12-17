@@ -1,0 +1,60 @@
+# Ravaa-Drive (Rust) — Home Server (mini PC, 1 app container + Collabora)
+# Image dari Docker Hub: kholif18/ravaa-drive-rs:latest (build di PC dev,
+# tinggal pull di mini PC — RAM kecil, jangan build di sana).
+# Jalankan: docker compose -f docker-compose.home.yml up -d
+#
+# Beda dengan versi Node lama:
+# - Tanpa NODE_ENV/NEXT_PUBLIC_* — SPA memakai window.location.origin.
+# - Healthcheck pakai curl (sudah ada di image), bukan node.
+# - Backup di dalam container: `docker exec <app> ravaa-drive backup`
+#   (BACKUP_DIR=/app/data/backups, retensi BACKUP_KEEP, default 7).
+#   Contoh cron host jam 02:00:
+#     0 2 * * * docker exec ravaa-drive-app-1 ravaa-drive backup >> /var/log/ravaa-backup.log 2>&1
+# - WOPI/Collabora (/office/*) belum diport — service Collabora disertakan
+#   lebih dulu agar siap saat Fase 3 selesai.
+
+services:
+  app:
+    image: kholif18/ravaa-drive-rs:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      UPLOAD_DIR: /app/data/uploads
+      DATABASE_URL: "file:/app/data/ravaa.db"
+      BACKUP_DIR: /app/data/backups
+      PORT: 2713
+      APP_ENV: production
+      MIMALLOC_PURGE_DELAY: "0"
+    volumes:
+      - ravaa_data:/app/data
+    ports:
+      - "2713:2713"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:2713/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  collabora:
+    image: collabora/code:latest
+    restart: unless-stopped
+    environment:
+      extra_params: --o:ssl.enable=false --o:ssl.termination=true --o:wopi.host[0]=app --o:net.post_allow.host[0]=. --o:storage.wopi.host[0]=app
+      username: ${COLLABORA_ADMIN_USER:-admin}
+      password: ${COLLABORA_ADMIN_PASSWORD:-admin}
+      DONT_GEN_SSL_CERT: "true"
+    ports:
+      - "9980:9980"
+    volumes:
+      - collabora_config:/etc/coolwsd
+    healthcheck:
+      test: ["CMD-SHELL", "exit 0"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  ravaa_data:
+  collabora_config:
