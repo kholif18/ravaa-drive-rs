@@ -1,0 +1,27 @@
+{
+  "id": "tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "description": "Task management with priorities and due dates. Organize tasks in lists, set priorities and due dates.",
+  "author": "Ravaa",
+  "category": "productivity",
+  "minCoreVersion": "1.0.0",
+  "navigation": {
+    "label": "Tasks",
+    "href": "/todos",
+    "icon": "CheckSquare",
+    "section": "tools",
+    "order": 21
+  },
+  "routes": [
+    { "page": "/todos", "component": "./src/pages/todos/page.tsx" }
+  ],
+  "apiRoutes": [
+    { "path": "/api/todo-lists", "handler": "./src/api/todo-lists/route.ts" },
+    { "path": "/api/todos", "handler": "./src/api/todos/route.ts" }
+  ],
+  "prismaSchema": "./prisma/schema.prisma",
+  "settings": {
+    "enableTaskBoard": true
+  }
+}

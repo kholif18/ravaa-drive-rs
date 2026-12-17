@@ -1,0 +1,25 @@
+{
+  "id": "photos",
+  "name": "Photos",
+  "version": "1.0.0",
+  "description": "Photo timeline grouped by month. Browse your images chronologically.",
+  "author": "Ravaa",
+  "category": "media",
+  "minCoreVersion": "1.0.0",
+  "navigation": {
+    "label": "Photos",
+    "href": "/drive/photos",
+    "icon": "ImageIcon",
+    "section": "tools",
+    "order": 19
+  },
+  "routes": [
+    { "page": "/drive/photos", "component": "./src/pages/photos/page.tsx" }
+  ],
+  "apiRoutes": [
+    { "path": "/api/files/photos", "handler": "./src/api/files/photos/route.ts" }
+  ],
+  "settings": {
+    "timeline": true
+  }
+}

@@ -250,7 +250,32 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       restore lama = 404) — kedua path (`.../{vid}` dan `.../{vid}/restore`)
       dipetakan ke handler sama agar fitur berfungsi.
       Test `versions_smoke` (2 test: alur penuh + prune max 10) lulus.
-- [ ] Multi storage-location (admin storage-locations)
+- [x] **Multi storage-location (admin storage-locations)** (batch 11) —
+      `lib/storage-locations.ts` + `lib/migrate-location.ts` dipetakan penuh:
+      GET `{locations,mounts}` (default dulu, `fileCount` groupBy semua file
+      termasuk trashed, `free` bavail, mounts `/proc/mounts` fs-nyata +
+      isUserMount, `/` disembunyikan bila terpakai, urut `/` dulu);
+      POST validasi 400 (absolut/direktori/writable/bukan default/belum
+      terdaftar, id `loc_`+base36+6 acak); DELETE berjenjang (default →
+      400, kosong → 400 pesan jumlo file/versi); PATCH `defaultEnabled`
+      wajib boolean; `move` copy-verifikasi-ukuran → update baris → unlink
+      → `finally` restore enabled sumber. Gate **401** semua method.
+- [x] **Admin** (batch 11) — 9 route `app/api/admin/*`: users (GET/POST 201
+      cek-unique-409 `Email sudah digunakan`, Math.round BigInt, PATCH
+      updateData kondisional + plugin sync sebelum update, P2025 → 404
+      `User tidak ditemukan`, self-delete 400), settings (**GET/PATCH**
+      objek flat 6 kunci, gate 401, `String()` koersi, kosong → 400
+      `No valid keys`), stats (angka number, hostStorage **bfree**,
+      uptime static Instant), tokens (raw `ravaa_`+base64url 32B, prefix
+      12, SHA-256, DELETE = update revokedAt → revoke ulang tetap sukses),
+      plugins (manifest `./plugins/*/manifest.json` dari cwd — 4 folder
+      disalin dari repo lama, AppSettings `enabledPlugins` JSON array).
+      Fix deviasi: `profile.rs` bcrypt 10 → **12** (selaras `hashPassword`
+      lama). FE: 5 halaman `frontend/src/pages/admin/*` + route `/admin*`
+      (guard AdminOnly: belum sesi → /login, bukan admin → /drive, ala
+      `app/admin/layout.tsx`) + Tools → `/drive/storage` (StorageStats).
+      Test `admin_smoke` (3) + `admin_storage_smoke` (3) lulus; E2E
+      Playwright 11 skenario 0 error; smoke live semua endpoint OK.
 - [x] **Profile/avatar + user tokens** (batch 7) — `GET/PATCH /api/profile`
       (urutan alur password → fullName; key `null` tetap memicu alur password
       `!== undefined`; UTF-16 length; `fullName?.trim() || null`, non-string →
@@ -265,7 +290,6 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       port dari `app/(dashboard)/activity/page.tsx` + route `/activity`
       di App.tsx (sidebar sudah menautkan `/activity` tapi route tak ada →
       selalu redirect; backend `/api/activity` sudah ada sejak batch 1).
-- [ ] Admin (users/settings/tokens/storage-locations/stats)
 - [ ] PWA `sw.js`, idle logout, Ctrl+K — pindah apa adanya
 
 ### Fase 3 — Integrasi & cutover

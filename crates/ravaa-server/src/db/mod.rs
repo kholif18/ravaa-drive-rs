@@ -47,6 +47,14 @@ pub fn prisma_now() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string()
 }
 
+/// Sama dengan `prisma_now` tapi dari epoch millis (untuk `new Date(x)`).
+pub fn prisma_from_millis(ms: i64) -> String {
+    match Utc.timestamp_millis_opt(ms).single() {
+        Some(dt) => dt.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string(),
+        None => prisma_now(),
+    }
+}
+
 /// Parse datetime dari DB Prisma; format campur:
 /// - ISO8601 dengan offset (`2026-09-20T04:43:21.532+00:00`) — ditulis Prisma
 /// - `2026-09-20 07:03:26` — DEFAULT CURRENT_TIMESTAMP SQLite

@@ -1,0 +1,133 @@
+/**
+ * Notes & Tasks Plugin Schema
+ * 
+ * This schema defines the data models for the notes plugin.
+ * It will be merged with the core schema during build.
+ */
+
+// Notebook (Ravaa-style nested folders)
+model Notebook {
+  id        String   @id @default(cuid())
+  name      String
+  color     String   @default("#6366f1") // Indigo accent
+  icon      String?  @default("Folder")
+  
+  // Tree structure
+  parentId  String?
+  parent    Notebook? @relation("NotebookTree", fields: [parentId], references: [id])
+  children  Notebook[] @relation("NotebookTree")
+  
+  // Relations
+  notes     Note[]
+  
+  // Ownership
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@unique([name, userId])
+  @@index([userId])
+  @@index([parentId])
+}
+
+// Note (primary entity)
+model Note {
+  id          String   @id @default(cuid())
+  title       String
+  content     String   @default("") // Markdown body
+  contentType String   @default("markdown") // markdown | html | json
+  
+  // Organization
+  isArchived  Boolean  @default(false)
+  isPinned    Boolean  @default(false)
+  isFavorite  Boolean  @default(false)
+  
+  // Task extension (optional)
+  isTask      Boolean  @default(false)
+  task        TaskMetadata?
+  
+  // Relations
+  notebookId  String?
+  notebook    Notebook? @relation(fields: [notebookId], references: [id], onDelete: SetNull)
+  tags        Tag[]
+  attachments Attachment[]
+  
+  // Ownership
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Timestamps
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@index([userId])
+  @@index([notebookId])
+  @@index([isTask])
+  @@index([isPinned])
+  @@index([isArchived])
+}
+
+// Task Metadata (extension for notes that are tasks)
+model TaskMetadata {
+  id          String   @id @default(cuid())
+  noteId      String   @unique
+  note        Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  
+  // Task properties
+  isCompleted Boolean  @default(false)
+  priority    Int      @default(0) // 0=none, 1=low, 2=medium, 3=high
+  dueDate     DateTime?
+  completedAt DateTime?
+  
+  // Subtask support
+  parentTaskId String?
+  parentTask  TaskMetadata? @relation("SubTasks", fields: [parentTaskId], references: [id])
+  subTasks    TaskMetadata[] @relation("SubTasks")
+  
+  // Time tracking
+  estimatedMinutes Int?
+  actualMinutes    Int?
+  
+  @@index([isCompleted])
+  @@index([priority])
+  @@index([dueDate])
+  @@index([parentTaskId])
+}
+
+// Tag
+model Tag {
+  id      String @id @default(cuid())
+  name    String
+  color   String? @default("#8b5cf6") // Violet
+  
+  // Relations
+  notes   Note[]
+  
+  // Ownership
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([name, userId])
+  @@index([userId])
+}
+
+// Attachment (files attached to notes)
+model Attachment {
+  id        String  @id @default(cuid())
+  fileName  String
+  mimeType  String
+  fileSize  BigInt
+  filePath  String
+  
+  // Relations
+  noteId    String
+  note      Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  
+  @@index([noteId])
+}

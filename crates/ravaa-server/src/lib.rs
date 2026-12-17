@@ -3,6 +3,7 @@
 //! `ravaa-drive` (main.rs) dan integration test.
 
 pub mod activity;
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -220,6 +221,48 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/api/folders", post(files::routes::folders::create));
 
+    // Admin — sesi saja; gate role (403/401 sesuai route lama) di handler.
+    let admin_guarded = Router::new()
+        .route(
+            "/api/admin/users",
+            get(admin::users::list).post(admin::users::create),
+        )
+        .route(
+            "/api/admin/users/{userId}",
+            get(admin::users::get)
+                .patch(admin::users::patch)
+                .delete(admin::users::delete),
+        )
+        .route(
+            "/api/admin/settings",
+            get(admin::settings::get).patch(admin::settings::patch),
+        )
+        .route("/api/admin/stats", get(admin::stats::get))
+        .route(
+            "/api/admin/tokens",
+            get(admin::tokens::list).post(admin::tokens::create),
+        )
+        .route("/api/admin/tokens/{id}", delete(admin::tokens::revoke))
+        .route(
+            "/api/admin/storage-locations",
+            get(admin::storage::list)
+                .post(admin::storage::create)
+                .patch(admin::storage::patch)
+                .delete(admin::storage::remove),
+        )
+        .route(
+            "/api/admin/storage-locations/move",
+            post(admin::storage::move_loc),
+        )
+        .route(
+            "/api/admin/plugins",
+            get(admin::plugins::list).patch(admin::plugins::patch),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
     let max_body_size = state.config.max_body_size;
     let static_dir = state.config.static_dir.clone();
     let cors = cors_layer(&state.config.cors_origins);
@@ -228,6 +271,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(api_protected)
         .merge(files_guarded)
         .merge(files_conditional)
+        .merge(admin_guarded)
         // /api sisa yang tidak dikenal → 404 JSON (bukan index.html).
         .route("/api/{*rest}", any(web::api_not_found))
         // Selain itu → SPA React (fallback index.html).

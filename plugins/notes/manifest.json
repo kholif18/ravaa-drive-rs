@@ -1,0 +1,57 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Ravaa notes with notebooks and markdown. Create notebooks, organize notes with tags and versioning.",
+  "author": "Ravaa",
+  "category": "productivity",
+  "minCoreVersion": "1.0.0",
+  "navigation": {
+    "label": "Notes",
+    "href": "/drive/notes",
+    "icon": "StickyNote",
+    "section": "tools",
+    "order": 20
+  },
+  "routes": [
+    {
+      "page": "/drive/notes",
+      "component": "./src/pages/notes/page.tsx"
+    },
+    {
+      "page": "/drive/notes/[id]",
+      "component": "./src/pages/notes/[id]/page.tsx"
+    },
+    {
+      "page": "/drive/notebooks",
+      "component": "./src/pages/notebooks/page.tsx"
+    },
+    {
+      "page": "/drive/embed/notes",
+      "component": "./src/pages/embed/page.tsx"
+    }
+  ],
+  "apiRoutes": [
+    {
+      "path": "/api/notes",
+      "handler": "./src/api/notes/route.ts"
+    },
+    {
+      "path": "/api/notes/[id]",
+      "handler": "./src/api/notes/[id]/route.ts"
+    },
+    {
+      "path": "/api/notebooks",
+      "handler": "./src/api/notebooks/route.ts"
+    },
+    {
+      "path": "/api/tags",
+      "handler": "./src/api/tags/route.ts"
+    }
+  ],
+  "prismaSchema": "./prisma/schema.prisma",
+  "settings": {
+    "enableNotebooks": true,
+    "enableTags": true
+  }
+}

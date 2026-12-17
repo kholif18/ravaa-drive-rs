@@ -1,0 +1,25 @@
+{
+  "id": "office",
+  "name": "Office",
+  "version": "1.0.0",
+  "description": "Collabora Online editor for Word, Spreadsheet and Presentation. Edit office files directly in browser.",
+  "author": "Ravaa",
+  "category": "productivity",
+  "minCoreVersion": "1.0.0",
+  "navigation": {
+    "label": "Office",
+    "href": "/office",
+    "icon": "FileText",
+    "section": "tools",
+    "order": 22
+  },
+  "routes": [
+    { "page": "/office/[fileId]", "component": "./src/pages/office/page.tsx" }
+  ],
+  "apiRoutes": [
+    { "path": "/api/wopi/files/[id]", "handler": "./src/api/wopi/route.ts" }
+  ],
+  "settings": {
+    "collaboraUrl": "https://office.ravaa.my.id"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@ravaa/notes-plugin",
+  "version": "1.0.0",
+  "description": "Notes & Tasks plugin for Ravaa Drive",
+  "private": true,
+  "main": "plugin.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "next": ">=15.0.0",
+    "prisma": ">=6.0.0"
+  }
+}

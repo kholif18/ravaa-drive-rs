@@ -9,7 +9,7 @@
 //! - PATCH urutan: alur password dulu **bila salah satu key ada**
 //!   (`!== undefined` → key `null` pun ikut alur), `"Current and new
 //!   password required"`, panjang `newPassword.length` = unit UTF-16,
-//!   bcrypt cost 10, verify gagal → `"Current password is incorrect"`,
+//!   bcrypt cost 12 (selaras `hashPassword` lama), verify gagal → `"Current password is incorrect"`,
 //!   lalu alur `fullName` (`fullName?.trim() || null`; value bukan
 //!   string → JS `.trim()` TypeError → 500), tanpa field →
 //!   `"No fields to update"`; respons PATCH hanya select 6 kolom
@@ -145,7 +145,7 @@ pub async fn patch(
         if !bcrypt::verify(cp, &hash).unwrap_or(false) {
             return Err(ApiError::bad_request("Current password is incorrect"));
         }
-        let new_hash = bcrypt::hash(np, 10).map_err(|e| {
+        let new_hash = bcrypt::hash(np, 12).map_err(|e| {
             tracing::error!(error = %e, "bcrypt hash");
             ApiError::internal_leaky("Internal server error")
         })?;

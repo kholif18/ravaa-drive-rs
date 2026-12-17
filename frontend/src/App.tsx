@@ -18,6 +18,12 @@ import TodosPage from "@/pages/Todos";
 import PhotosPage from "@/pages/Photos";
 import ActivityPage from "@/pages/Activity";
 import DuplicatesPage from "@/pages/Duplicates";
+import StorageStatsPage from "@/pages/StorageStats";
+import AdminDashboardPage from "@/pages/admin/Dashboard";
+import AdminUsersPage from "@/pages/admin/Users";
+import AdminSettingsPage from "@/pages/admin/Settings";
+import AdminStoragePage from "@/pages/admin/Storage";
+import AdminPluginsPage from "@/pages/admin/Plugins";
 
 function Splash() {
   return (
@@ -66,6 +72,22 @@ function IndexRedirect() {
   return user ? <Navigate to="/drive" replace /> : <Navigate to="/login" replace />;
 }
 
+/**
+ * Pengganti `app/admin/layout.tsx`: belum sesi → /login, bukan admin →
+ * /drive; admin tetap dibungkus DashboardShell (sidebar + header).
+ */
+function AdminOnly({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <Splash />;
+  if (!user) {
+    const from = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?from=${from}`} replace />;
+  }
+  if (user.role !== "admin") return <Navigate to="/drive" replace />;
+  return <Dashboard>{children}</Dashboard>;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -86,6 +108,15 @@ export default function App() {
       <Route path="/activity" element={dash(<ActivityPage />)} />
       {/* Duplicates — mirror app/(dashboard)/drive/duplicates/page.tsx. */}
       <Route path="/drive/duplicates" element={dash(<DuplicatesPage />)} />
+      {/* Storage stats (Tools) — mirror app/(dashboard)/drive/storage/page.tsx. */}
+      <Route path="/drive/storage" element={dash(<StorageStatsPage />)} />
+      {/* Admin — mirror app/admin/{page,users,settings,storage,plugins}/page.tsx
+          + layout.tsx (guard role: sesi & admin). */}
+      <Route path="/admin" element={<AdminOnly><AdminDashboardPage /></AdminOnly>} />
+      <Route path="/admin/users" element={<AdminOnly><AdminUsersPage /></AdminOnly>} />
+      <Route path="/admin/settings" element={<AdminOnly><AdminSettingsPage /></AdminOnly>} />
+      <Route path="/admin/storage" element={<AdminOnly><AdminStoragePage /></AdminOnly>} />
+      <Route path="/admin/plugins" element={<AdminOnly><AdminPluginsPage /></AdminOnly>} />
       {/* Preview full-screen: sesi wajib (middleware lama), tanpa shell. */}
       <Route
         path="/preview/:fileId"
