@@ -191,8 +191,21 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       limit: falsy→50, clamp 1..200, hex `0x10`→16, pecahan → asumsi
       truncate; `updatedAt DESC`) & `/api/files/starred` (tanpa limit,
       `name ASC`). `storage-stats` sudah ada sejak batch 1.
+- [x] **Comments + tags** (batch 9) — `files/routes/comments.rs` +
+      `files/routes/tags.rs`: GET/POST komentar & tag **pemilik saja**
+      (bukan `canEditFile` → 404 `"Not found"`, bukan 403);
+      `String(body.content || "").trim().slice(0, 1000)` (koersi JS +
+      UTF-16), `String(body.name || "").trim().slice(0, 30).toLowerCase()`,
+      `color = body.color || "#3b82f6"` (truthy non-string → 500 ala
+      Prisma validation), duplikat `(fileId, name)` → 409
+      `"Tag already exists"`; komentar POST → activity `comment`
+      fire-and-forget `details: { content }`; DELETE komentar cek
+      `fileId` + `userId` (404), DELETE tag **tanpa cek file**
+      (`tagId or name required` → findFirst id-dulu-lalu-name → cek
+      `userId`), respons hapus `{ success: true }` tanpa `data`.
+      Test `comments_tags_smoke` (2 test, 40+ skenario) lulus; smoke
+      live lulus.
 - [ ] Shared/duplicates (SHA-1 lazy)
-- [ ] Comments/tags
 - [x] **Bulk ops + copy** (batch 6) — `POST /api/files/bulk-delete`,
       `/bulk-move`, `/bulk-share`, `/bulk-download`, `/copy` (mirror persis).
       Quirk dipertahankan: `deleted` = panjang array klasifikasi awal (folder

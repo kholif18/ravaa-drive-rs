@@ -135,6 +135,21 @@ pub fn build_app(state: AppState) -> Router {
                 .patch(files::routes::item::patch)
                 .delete(files::routes::item::delete),
         )
+        // Komentar + tag file (pemilik saja, ikut route lama).
+        .route(
+            "/api/files/{fileId}/comments",
+            get(files::routes::comments::list).post(files::routes::comments::create),
+        )
+        .route(
+            "/api/files/{fileId}/comments/{commentId}",
+            delete(files::routes::comments::delete),
+        )
+        .route(
+            "/api/files/{fileId}/tags",
+            get(files::routes::tags::list)
+                .post(files::routes::tags::create)
+                .delete(files::routes::tags::delete),
+        )
         // Versi file (restore juga di path `/restore` — deviasi sadar,
         // lihat doc modul versions).
         .route(
