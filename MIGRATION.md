@@ -210,7 +210,21 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       Test `bulk_smoke` (5 test: delete/move/share/copy/download termasuk
       isi ZIP terverifikasi) lulus.
 - [ ] Versions (max 10), multi storage-location
-- [ ] Profile/avatar, admin (users/settings/tokens/storage-locations/stats)
+- [x] **Profile/avatar + user tokens** (batch 7) — `GET/PATCH /api/profile`
+      (urutan alur password → fullName; key `null` tetap memicu alur password
+      `!== undefined`; UTF-16 length; `fullName?.trim() || null`, non-string →
+      500; respons PATCH select 6 kolom tanpa `isActive`/`createdAt`),
+      avatar `POST/GET/DELETE /api/profile/avatar` (`<cwd>/data/avatars`,
+      ext `split(".").pop() || "png"`, mime png/webp/jpeg,
+      `Cache-Control: public, max-age=86400`, DELETE tanpa `data`),
+      `GET /api/user/tokens` (`revokedAt IS NULL`, `lastUsedAt DESC` NULL
+      terakhir) + `DELETE ?id=` (hanya milik sendiri, `id required`).
+      Test `profile_smoke` (3 test) lulus; E2E Playwright lulus.
+- [x] **Halaman Activity** (fix UI dilaporkan) — `frontend/src/pages/Activity.tsx`
+      port dari `app/(dashboard)/activity/page.tsx` + route `/activity`
+      di App.tsx (sidebar sudah menautkan `/activity` tapi route tak ada →
+      selalu redirect; backend `/api/activity` sudah ada sejak batch 1).
+- [ ] Admin (users/settings/tokens/storage-locations/stats)
 - [ ] PWA `sw.js`, idle logout, Ctrl+K — pindah apa adanya
 
 ### Fase 3 — Integrasi & cutover

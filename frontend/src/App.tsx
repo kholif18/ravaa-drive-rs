@@ -16,6 +16,7 @@ import PreviewPage from "@/pages/Preview";
 import NotesPage from "@/pages/Notes";
 import TodosPage from "@/pages/Todos";
 import PhotosPage from "@/pages/Photos";
+import ActivityPage from "@/pages/Activity";
 
 function Splash() {
   return (
@@ -80,6 +81,8 @@ export default function App() {
       {/* Notes & Tasks — mirror app/(dashboard)/{notes,todos}/page.tsx. */}
       <Route path="/notes" element={dash(<NotesPage />)} />
       <Route path="/todos" element={dash(<TodosPage />)} />
+      {/* Activity — mirror app/(dashboard)/activity/page.tsx. */}
+      <Route path="/activity" element={dash(<ActivityPage />)} />
       {/* Preview full-screen: sesi wajib (middleware lama), tanpa shell. */}
       <Route
         path="/preview/:fileId"
