@@ -38,6 +38,13 @@ pub enum ApiError {
     /// tak pernah ada di API lama karena ditangkap di level layout).
     #[error("{0}")]
     Maintenance(String),
+    /// Respons bisnis rute launcher office (`GET /api/office/{fileId}`):
+    /// status arbitrer + body `{success,error,code}`. Endpoint ini BARU
+    /// (halaman office lama adalah server component yang redirect / render
+    /// layar), sehingga `code` bebas dipakai FE memilih tujuan redirect
+    /// atau layar error.
+    #[error("{1}")]
+    Coded(StatusCode, String, String),
     #[error("{0}")]
     Gone(String),
     #[error("{0}")]
@@ -86,6 +93,10 @@ impl ApiError {
     pub fn maintenance(msg: impl Into<String>) -> Self {
         Self::Maintenance(msg.into())
     }
+    /// Respons bisnis rute office-launcher: status + pesan + `code` FE.
+    pub fn coded(status: StatusCode, msg: impl Into<String>, code: &str) -> Self {
+        Self::Coded(status, msg.into(), code.to_string())
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -107,13 +118,22 @@ impl IntoResponse for ApiError {
             Self::InternalLeaky(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Maintenance(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Coded(s, _, _) => *s,
         };
         // Jangan bocorkan detail error DB ke klien.
         let msg = match &self {
             Self::Sqlx(_) | Self::Internal(_) => "Kesalahan server".to_string(),
             Self::InternalLeaky(m) => m.clone(),
+            Self::Coded(_, m, _) => m.clone(),
             other => other.to_string(),
         };
+        if let Self::Coded(_, _, code) = &self {
+            return (
+                status,
+                Json(json!({ "success": false, "error": msg, "code": code })),
+            )
+                .into_response();
+        }
         if let Self::ConflictExtra(_, extra) = &self {
             let mut body = json!({ "success": false, "error": msg });
             if let (Some(obj), serde_json::Value::Object(extra)) = (body.as_object_mut(), extra) {

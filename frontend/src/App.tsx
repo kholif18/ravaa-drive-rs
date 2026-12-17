@@ -27,6 +27,7 @@ import AdminPluginsPage from "@/pages/admin/Plugins";
 import SharedLinkPage from "@/pages/SharedLink";
 import SharedPreviewPage from "@/pages/SharedPreview";
 import MaintenancePage from "@/pages/Maintenance";
+import OfficePage from "@/pages/Office";
 
 function Splash() {
   return (
@@ -154,6 +155,9 @@ export default function App() {
       <Route path="/shared/preview/:token/:fileId" element={<SharedPreviewPage />} />
       {/* Maintenance — tujuan redirect saat maintenance_block_shares = 1. */}
       <Route path="/maintenance" element={<MaintenancePage />} />
+      {/* Office launcher — mirror app/office/[fileId] (publicPaths `/office`):
+          sesi ATAU ?token= share, tanpa shell; pindah ke URL Collabora. */}
+      <Route path="/office/:fileId" element={<OfficePage />} />
       {/* Link pendek /s/* (next.config.ts rewrites). */}
       <Route path="/s/:token" element={<ShortShareRedirect />} />
       <Route path="/s/preview/:token/:fileId" element={<ShortShareRedirect preview />} />

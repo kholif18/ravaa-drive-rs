@@ -1,0 +1,106 @@
+//! Mirror `app/office/[fileId]/page.tsx` — launcher editor Collabora.
+//!
+//! Halaman lama adalah server component yang langsung `redirect()` ke URL
+//! editor. Di SPA: fetch `GET /api/office/{fileId}` (semua validasi +
+//! discovery + tanda tangan token terjadi di server), lalu navigasi ke
+//! `data.url`. Layar error & tujuan redirect mengikuti cabang-cabang
+//! halaman lama (dipetakan lewat field `code`).
+
+import { useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useAuth } from "@/auth";
+
+export default function OfficePage() {
+  const { fileId = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get("token");
+  const { user, loading } = useAuth();
+  const navigate = useNavigate();
+  const [screen, setScreen] = useState<{ title: string; desc: React.ReactNode } | null>(null);
+
+  useEffect(() => {
+    if (loading) return;
+    // Tanpa sesi DAN tanpa token share → login (redirect lama
+    // `redirect(/login?from=/office/{id})`).
+    if (!user && !token) {
+      navigate(`/login?from=${encodeURIComponent(`/office/${fileId}`)}`, { replace: true });
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+        const res = await fetch(`/api/office/${fileId}${qs}`);
+        const j = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (j?.success && j.data?.url) {
+          // Mirror `redirect(finalUrl)` — pindah penuh ke server Collabora.
+          window.location.href = j.data.url as string;
+          return;
+        }
+        switch (j?.code as string | undefined) {
+          case "unauthenticated":
+            navigate(`/login?from=${encodeURIComponent(`/office/${fileId}`)}`, { replace: true });
+            return;
+          case "plugin":
+          case "denied":
+            // Plugin mati → /drive; izin ditolak → user ? /drive : /login.
+            navigate(user ? "/drive" : "/login", { replace: true });
+            return;
+          case "not_found":
+          case "not_office":
+            // File hilang/bukan format office → preview bila sesi, login bila tamu.
+            navigate(user ? `/preview/${fileId}` : "/login", { replace: true });
+            return;
+          case "not_configured":
+            setScreen({
+              title: "Office editor belum dikonfigurasi",
+              desc: (
+                <>
+                  Set <code className="text-blue-400">COLLABORA_URL</code> di file .env untuk
+                  mengaktifkan pengeditan dokumen online.
+                </>
+              ),
+            });
+            return;
+          default:
+            // discovery_failed / internal — pesan dari server (memuat URL office).
+            setScreen({
+              title: "Editor tidak dapat dijalankan",
+              desc: j?.error ?? "Server office tidak merespons. Periksa apakah container Collabora berjalan, lalu coba lagi.",
+            });
+            return;
+        }
+      } catch {
+        if (!cancelled) {
+          setScreen({
+            title: "Editor tidak dapat dijalankan",
+            desc: "Server office tidak merespons. Periksa apakah container Collabora berjalan, lalu coba lagi.",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, user, token, fileId, navigate]);
+
+  if (screen) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0A0A0A]">
+        <div className="text-center p-6">
+          <h1 className="text-white text-lg font-medium mb-2">{screen.title}</h1>
+          <p className="text-zinc-400 text-sm">{screen.desc}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#0A0A0A]">
+      <div className="text-center p-6">
+        <p className="text-zinc-400 text-sm">Membuka editor…</p>
+      </div>
+    </div>
+  );
+}

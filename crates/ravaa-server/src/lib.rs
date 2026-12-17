@@ -11,6 +11,7 @@ pub mod db;
 pub mod error;
 pub mod files;
 pub mod notes;
+pub mod office;
 pub mod plugin;
 pub mod profile;
 pub mod state;
@@ -18,6 +19,7 @@ pub mod todos;
 pub mod user;
 pub mod util;
 pub mod web;
+pub mod wopi;
 
 use axum::{
     middleware,
@@ -40,7 +42,20 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/token", post(auth::routes::validate_token))
         .route("/api/auth/mobile-login", post(auth::routes::mobile_login))
         // Resolve share link publik — mirror publicPaths `/api/shared`.
-        .route("/api/shared/{token}", get(files::routes::shared::resolve));
+        .route("/api/shared/{token}", get(files::routes::shared::resolve))
+        // Launcher office (sesi ATAU `?token=` share — guard di handler,
+        // mirror halaman `/office` yang ada di publicPaths middleware).
+        .route("/api/office/{fileId}", get(office::launch))
+        // WOPI host — dipanggil Collabora server-to-server dengan
+        // `?access_token=`; mirror publicPaths `/api/wopi`.
+        .route(
+            "/api/wopi/files/{fileId}",
+            get(wopi::check_file_info).post(wopi::check_file_info_unsupported),
+        )
+        .route(
+            "/api/wopi/files/{fileId}/contents",
+            get(wopi::get_contents).post(wopi::put_contents),
+        );
 
     let api_protected = Router::new()
         .route("/api/auth/me", get(auth::routes::me))

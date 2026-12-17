@@ -10,8 +10,9 @@
 #   (BACKUP_DIR=/app/data/backups, retensi BACKUP_KEEP, default 7).
 #   Contoh cron host jam 02:00:
 #     0 2 * * * docker exec ravaa-drive-app-1 ravaa-drive backup >> /var/log/ravaa-backup.log 2>&1
-# - WOPI/Collabora (/office/*) belum diport — service Collabora disertakan
-#   lebih dulu agar siap saat Fase 3 selesai.
+# - WOPI/Collabora (/office/*): set COLLABORA_URL_LAN (browser → Collabora,
+#   mis. http://<ip-host>:9980) dan COLLABORA_WOPI_SECRET di .env.
+#   WOPI_INTERNAL_URL default http://app:2713 sudah sesuai service ini.
 
 services:
   app:
@@ -25,6 +26,10 @@ services:
       PORT: 2713
       APP_ENV: production
       MIMALLOC_PURGE_DELAY: "0"
+      # WOPI: Collabora memanggil host ini server-to-server.
+      WOPI_INTERNAL_URL: http://app:2713
+      # Browser → Collabora (di-override dari .env per lingkungan).
+      COLLABORA_URL: ${COLLABORA_URL:-http://localhost:9980}
     volumes:
       - ravaa_data:/app/data
     ports:

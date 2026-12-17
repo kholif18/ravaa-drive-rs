@@ -67,6 +67,10 @@ mimalloc = { version = "0.1", default-features = false }
 mime_guess = "2"
 hex = "0.4"
 dotenvy = "0.15"
+# office: fetch discovery Collabora (server-side, ala fetch Next lama)
+# + parsing URL/percent-encode WOPISrc
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+url = "2"
 
 # thumbnail (pola OxiCloud: decode image → resize cepat → WebP disk cache)
 image = { version = "0.25", default-features = false, features = [

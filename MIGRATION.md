@@ -323,7 +323,41 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       Escape, maintenance on/off, buka tanpa sesi, cleanup link uji).
 
 ### Fase 3 — Integrasi & cutover
-- [ ] WOPI (CheckFileInfo/GetFile/PutFile, JWT 24h, discovery) → Collabora
+- [x] **WOPI + office launcher** (batch 17) — `crates/ravaa-server/src/wopi.rs`
+      (mirror `lib/wopi.ts`): token JWT HS256 per-file TTL 24 j (`exp`/`iat`),
+      secret `COLLABORA_WOPI_SECRET` — production tanpa secret → verify
+      selalu gagal / create 500 (hard-fail `lib/secret.ts`), dev default
+      `ravaa-drive-wopi-secret-key`; `resolveWopiPermission` (owner/share
+      per-user + share token publik, expired/trashed → ditolak) memakai
+      `can_view_file`/`can_edit_file` yang sama dengan rute share; URL
+      Collabora per-request (tunnel/LAN/fallback, regex IP/localhost lama);
+      `WOPI_INTERNAL_URL` default `http://app:2713`. Rute:
+      `GET/POST /api/wopi/files/{id}` (CheckFileInfo field persis —
+      POST → **501** tanpa lock/rename; body hanya `{"error":…}` tanpa
+      envelope `success`), `GET/contents` (stream byte + mime),
+      `POST/contents` (PutFile: kuota delta bila request membawa cookie
+      sesi — quirk server-to-server tanpa cookie → cek dilewati, byte lama
+      jadi `FileVersion` di path sendiri, tulis in-place atomik, prune 10,
+      rollback bila transaksi DB gagal). Launcher
+      `GET /api/office/{fileId}` (`office.rs`, mirror halaman server
+      `/office/[fileId]`): sesi **atau** `?token=` share → gate plugin
+      (admin lolos) → cek format office (`isOfficeFile`) → izin →
+      discovery Collabora (fetch server-side, timeout 8 dtk) → normalisasi
+      origin (ssl.termination → https, koreksi ERR_SSL) → susun URL
+      `access_token`+`WOPISrc`. **Penyimpangan sadar**: halaman lama
+      server-component `redirect()` — di SPA endpoint baru
+      `{"success":true,"data":{"url"}}` / error bercodong `code`
+      (`unauthenticated`/`plugin`/`not_found`/`not_office`/`denied`/
+      `not_configured`/`discovery_failed`) → FE `Office.tsx`
+      (`/office/:fileId`, publicPaths lama) menavigasi/redirect persis
+      cabang halaman lama. Env baru: `COLLABORA_URL(_LAN/_TUNNEL)`,
+      `COLLABORA_WOPI_SECRET`, `WOPI_INTERNAL_URL` (.env.example +
+      compose). Test `wopi_smoke` 1 skenario penuh (13 bab: field
+      CheckFileInfo, 501, GetFile/PutFile+versi, token salah/hilang/
+      fileId beda, trashed 404, share view-only ditolak tulis, launcher
+      401/403/404/501, discovery palsu → URL final + roundtrip token).
+      Smoke live: 401 unauthenticated, 403 plugin, 403 denied (admin bukan
+      pemilik → FE `/drive`, identik halaman lama).
 - [x] **Keputusan: tanpa migrasi data** (17 Des 2026) — ini aplikasi baru,
       data user lama **ditiadakan**: DB & uploads mulai bersih saat cutover.
       Migrasi *config* lama opsional — skema identik, salin per key

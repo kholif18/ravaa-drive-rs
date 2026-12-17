@@ -293,7 +293,8 @@ async fn can_edit_with_token(
 }
 
 /// Apakah `file_id` berada di dalam subpohon `folder_id` (naik ke parent).
-async fn is_file_inside_folder(
+/// Dipakai juga oleh rute WOPI (share-folder → file di dalamnya).
+pub(crate) async fn is_file_inside_folder(
     state: &AppState,
     file_id: &str,
     folder_id: &str,
