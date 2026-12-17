@@ -1,6 +1,6 @@
 //! Routing SPA — menggantikan file-file page.tsx App Router Next.js.
 
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "@/auth";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
@@ -24,6 +24,9 @@ import AdminUsersPage from "@/pages/admin/Users";
 import AdminSettingsPage from "@/pages/admin/Settings";
 import AdminStoragePage from "@/pages/admin/Storage";
 import AdminPluginsPage from "@/pages/admin/Plugins";
+import SharedLinkPage from "@/pages/SharedLink";
+import SharedPreviewPage from "@/pages/SharedPreview";
+import MaintenancePage from "@/pages/Maintenance";
 
 function Splash() {
   return (
@@ -88,6 +91,25 @@ function AdminOnly({ children }: { children: ReactNode }) {
   return <Dashboard>{children}</Dashboard>;
 }
 
+/**
+ * Mirror `next.config.ts` rewrites — link pendek pelanggan toko:
+ * `/s/{token}` → `/shared/{token}`, `/s/preview/{token}/{fileId}` dan
+ * `/s/{token}/{fileId}` → `/shared/preview/{token}/{fileId}`.
+ */
+function ShortShareRedirect({ preview }: { preview?: boolean }) {
+  const { token = "", fileId = "" } = useParams();
+  return (
+    <Navigate
+      to={
+        preview
+          ? `/shared/preview/${token}/${fileId}`
+          : `/shared/${token}`
+      }
+      replace
+    />
+  );
+}
+
 export default function App() {
   return (
     <Routes>
@@ -126,6 +148,16 @@ export default function App() {
           </Protected>
         }
       />
+      {/* Share link publik — mirror app/shared/{layout.tsx,[token],preview}.
+          Tanpa sesi (publicPaths middleware: `/shared`), tanpa shell. */}
+      <Route path="/shared/:token" element={<SharedLinkPage />} />
+      <Route path="/shared/preview/:token/:fileId" element={<SharedPreviewPage />} />
+      {/* Maintenance — tujuan redirect saat maintenance_block_shares = 1. */}
+      <Route path="/maintenance" element={<MaintenancePage />} />
+      {/* Link pendek /s/* (next.config.ts rewrites). */}
+      <Route path="/s/:token" element={<ShortShareRedirect />} />
+      <Route path="/s/preview/:token/:fileId" element={<ShortShareRedirect preview />} />
+      <Route path="/s/:token/:fileId" element={<ShortShareRedirect preview />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

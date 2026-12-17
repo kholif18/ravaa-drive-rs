@@ -767,5 +767,53 @@ async fn shared_resolve_flow() {
     let v = body_json(res).await;
     assert_eq!(v["error"], "Notes moved");
 
+    // 10. Maintenance: `maintenance_mode` + `maintenance_block_shares` = 1 →
+    //     503 (pengganti redirect server `app/shared/layout.tsx` ke
+    //     /maintenance; FE SPA memakai status ini untuk navigate). Berlaku
+    //     SEBELUM share di-resolve, jadi token tak dikenal pun 503.
+    for (k, val) in [("maintenance_mode", "1"), ("maintenance_block_shares", "1")] {
+        sqlx::query("INSERT INTO AppSettings (id, key, value, updatedAt) VALUES (?, ?, ?, ?)")
+            .bind(format!("set-{k}"))
+            .bind(k)
+            .bind(val)
+            .bind(db::prisma_now())
+            .execute(&pool)
+            .await
+            .expect("set maintenance");
+    }
+    for uri in [
+        format!("/api/shared/{share_token}"),
+        "/api/shared/token-salah".to_string(),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        let v = body_json(res).await;
+        assert_eq!(v["error"], "Maintenance");
+    }
+    // Hanya maintenance_block_shares=1 (mode off) → tetap 200.
+    sqlx::query("UPDATE AppSettings SET value = '0' WHERE key = 'maintenance_mode'")
+        .execute(&pool)
+        .await
+        .expect("matikan mode");
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/shared/{share_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    sqlx::query("UPDATE AppSettings SET value = '0' WHERE key = 'maintenance_block_shares'")
+        .execute(&pool)
+        .await
+        .expect("matikan blokir");
+
     let _ = std::fs::remove_file(&db_path);
 }

@@ -33,6 +33,11 @@ pub enum ApiError {
     /// 413 — konten teks melebihi 1 MB (route content).
     #[error("{0}")]
     PayloadTooLarge(String),
+    /// 503 — link publik diblokir `maintenance_block_shares` (pengganti
+    /// redirect server `app/shared/layout.tsx` ke `/maintenance`; kasus ini
+    /// tak pernah ada di API lama karena ditangkap di level layout).
+    #[error("{0}")]
+    Maintenance(String),
     #[error("{0}")]
     Gone(String),
     #[error("{0}")]
@@ -77,6 +82,10 @@ impl ApiError {
     pub fn payload_too_large(msg: impl Into<String>) -> Self {
         Self::PayloadTooLarge(msg.into())
     }
+    /// 503 — maintenance memblokir share link (FE → /maintenance).
+    pub fn maintenance(msg: impl Into<String>) -> Self {
+        Self::Maintenance(msg.into())
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -97,6 +106,7 @@ impl IntoResponse for ApiError {
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::InternalLeaky(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Maintenance(_) => StatusCode::SERVICE_UNAVAILABLE,
         };
         // Jangan bocorkan detail error DB ke klien.
         let msg = match &self {

@@ -66,7 +66,8 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
 - [x] Frontend Vite Fase 1: **batch A–D** — 18 fondasi providers/ui/hooks/lib, layout shell+
       sidebar+header+mobile-nav+idle-logout, 19 komponen drive, 7 halaman (drive, folder/:id,
       trash, recent, starred, shared, profile) + wiring route SPA (DashboardShell + guard) —
-      `npm run build` ✓, oxlint 0 error; sisa: halaman preview/shared-link publik, photos/notes/todos
+      `npm run build` ✓, oxlint 0 error; sisa: photos/notes/todos (sudah
+      menyusul di batch berikutnya)
 - [x] Upload quota delta + storageUsed (`storageUsed` update = no-op, ikut quirk lama)
 - [x] Fix byte-match susulan: datetime response = `toISOString()` ala Prisma (`Z`, 3 digit ms),
       `?limit` files negatif = `|n|` sebagai LIMIT (empiris, bukan 500), NaN → pesan
@@ -300,6 +301,26 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       `generateMetadata`. Idle logout (`components/auth/idle-logout.tsx`)
       & Ctrl+K header sudah ada sejak batch awal. E2E Playwright PWA
       (SW aktif, cache shell, reload offline, manifest+meta) lulus 0 error.
+- [x] **Share-link publik** (batch 13) — FE `frontend/src/pages/`:
+      `SharedLink.tsx` (mirror `app/shared/[token]/page.tsx` 882 baris:
+      kartu file/folder, breadcrumb, view single-file/note-markdown,
+      form password, upload/menu buat folder-teks-office via token,
+      drag-drop), `SharedPreview.tsx` (mirror `app/shared/preview/…`,
+      prev/next saudara, Esc, edit teks via `TextPreview`), `Maintenance.tsx`
+      (mirror `app/maintenance/page.tsx`); route `/shared/:token`,
+      `/shared/preview/:token/:fileId`, `/maintenance` (tanpa sesi —
+      `publicPaths` middleware lama). **Link pendek** `/s/:token`,
+      `/s/:token/:fileId`, `/s/preview/:token/:fileId` dipetakan ke
+      `/shared/*` — mirror `next.config.ts` rewrites (belum ada di SPA).
+      **Penyimpangan sadar**: `app/shared/layout.tsx` (redirect server ke
+      `/maintenance` saat `maintenance_mode`+`maintenance_block_shares`=1)
+      dipindah ke backend — `shared::resolve` mengembalikan **503**
+      `{"error":"Maintenance"}` (varian baru `ApiError::Maintenance`;
+      kasus ini tak pernah muncul di API lama karena ditangkap layout),
+      FE lalu `navigate("/maintenance")`. Test `shared_resolve_flow`
+      tambah kasus 503 (termasuk token tak dikenal) + pulih 200; E2E
+      Playwright 13 skenario 0 error (termasuk navigasi sub-folder,
+      Escape, maintenance on/off, buka tanpa sesi, cleanup link uji).
 
 ### Fase 3 — Integrasi & cutover
 - [ ] WOPI (CheckFileInfo/GetFile/PutFile, JWT 24h, discovery) → Collabora

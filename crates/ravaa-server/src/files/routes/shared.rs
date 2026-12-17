@@ -194,6 +194,17 @@ pub async fn resolve(
     Path(token): Path<String>,
     Query(q): Query<ResolveQuery>,
 ) -> ApiResult<Json<Value>> {
+    // Mirror `app/shared/layout.tsx` (server layout): maintenance_mode=1 +
+    // maintenance_block_shares=1 → pengunjung link publik diarahkan ke
+    // /maintenance SEBELUM share di-resolve (layout berjalan untuk token
+    // apa pun, termasuk yang tidak valid). 503 = penanda agar FE SPA
+    // melakukan navigate("/maintenance") — di repo lama ini HTTP redirect.
+    if crate::admin::get_setting(&state, "maintenance_mode").await == "1"
+        && crate::admin::get_setting(&state, "maintenance_block_shares").await == "1"
+    {
+        return Err(ApiError::maintenance("Maintenance"));
+    }
+
     let folder_param = q.folder.filter(|s| !s.is_empty());
     let file_param = q.file.filter(|s| !s.is_empty());
 
