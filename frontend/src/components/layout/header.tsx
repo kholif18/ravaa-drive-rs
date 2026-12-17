@@ -475,7 +475,7 @@ export function Header({
                             "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                             isDark
                               ? "text-zinc-300 hover:bg-[#232323]"
-                              : "text-zinc-400 hover:bg-slate-100"
+                              : "text-slate-700 hover:bg-slate-100"
                           )}
                         >
                           <FileText className="w-4 h-4" />
@@ -495,7 +495,7 @@ export function Header({
                             "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                             isDark
                               ? "text-zinc-300 hover:bg-[#232323]"
-                              : "text-zinc-400 hover:bg-slate-100"
+                              : "text-slate-700 hover:bg-slate-100"
                           )}
                         >
                           <FileText className="w-4 h-4 text-blue-400" />
@@ -510,7 +510,7 @@ export function Header({
                             "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                             isDark
                               ? "text-zinc-300 hover:bg-[#232323]"
-                              : "text-zinc-400 hover:bg-slate-100"
+                              : "text-slate-700 hover:bg-slate-100"
                           )}
                         >
                           <FileSpreadsheet className="w-4 h-4 text-green-400" />
@@ -525,7 +525,7 @@ export function Header({
                             "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                             isDark
                               ? "text-zinc-300 hover:bg-[#232323]"
-                              : "text-zinc-400 hover:bg-slate-100"
+                              : "text-slate-700 hover:bg-slate-100"
                           )}
                         >
                           <Presentation className="w-4 h-4 text-orange-400" />
@@ -615,7 +615,7 @@ export function Header({
                     "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                     isDark
                       ? "text-zinc-300 hover:bg-[#232323]"
-                      : "text-zinc-400 hover:bg-slate-100"
+                      : "text-slate-700 hover:bg-slate-100"
                   )}
                   onClick={() => setShowUserMenu(false)}
                 >
@@ -628,7 +628,7 @@ export function Header({
                     "w-full px-3 py-2 text-left text-sm flex items-center gap-2",
                     isDark
                       ? "text-zinc-300 hover:bg-[#232323]"
-                      : "text-zinc-400 hover:bg-slate-100"
+                      : "text-slate-700 hover:bg-slate-100"
                   )}
                 >
                   <LogOut className="w-4 h-4" />

@@ -21,7 +21,7 @@ import { useUpload } from "@/components/providers/upload-provider";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { isInternalItemDrag } from "@/hooks/use-item-drag";
 import { cn } from "@/lib/utils";
-import { HardDrive, Upload, FolderPlus } from "lucide-react";
+import { HardDrive, Upload, FolderPlus, FileText, FileSpreadsheet, Presentation } from "lucide-react";
 
 interface UserInfo {
   fullName: string | null;
@@ -424,6 +424,36 @@ function DriveContent() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
             </svg>
             Upload Folder
+          </ContextMenuItem>
+          <div className={cn("my-1 border-t", theme === "dark" ? "border-white/[0.03]" : "border-slate-200")} />
+          <ContextMenuItem onClick={() => {
+            setShowCreateTextFileModal(true);
+            setContextMenu(null);
+          }}>
+            <FileText className="w-4 h-4" />
+            New Text File
+          </ContextMenuItem>
+          <div className={cn("my-1 border-t", theme === "dark" ? "border-white/[0.03]" : "border-slate-200")} />
+          <ContextMenuItem onClick={() => {
+            setShowCreateOfficeKind("word");
+            setContextMenu(null);
+          }}>
+            <FileText className="w-4 h-4 text-blue-400" />
+            New Word Document
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => {
+            setShowCreateOfficeKind("spreadsheet");
+            setContextMenu(null);
+          }}>
+            <FileSpreadsheet className="w-4 h-4 text-green-400" />
+            New Spreadsheet
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => {
+            setShowCreateOfficeKind("presentation");
+            setContextMenu(null);
+          }}>
+            <Presentation className="w-4 h-4 text-orange-400" />
+            New Presentation
           </ContextMenuItem>
         </MenuAt>
       )}
