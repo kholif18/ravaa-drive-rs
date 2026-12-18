@@ -40,11 +40,19 @@ function getFileType(mimeType: string, name: string): string {
 export function DetailsPanel({ file, onClose }: DetailsPanelProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
+  const [closing, setClosing] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   const [tags, setTags] = useState<any[]>([]);
   const [newTag, setNewTag] = useState("");
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState("");
+
+  const close = () => {
+    setClosing(true);
+    window.setTimeout(onClose, 300);
+  };
+
+
 
   useEffect(() => {
     fetch(`/api/files/${file.id}/tags`, { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setTags(d.data.tags); }).catch(()=>{});
@@ -73,11 +81,15 @@ export function DetailsPanel({ file, onClose }: DetailsPanelProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose} data-modal-overlay="true">
-      <div className="absolute inset-0 bg-black/30" />
+    <div className="fixed inset-0 z-50 flex justify-end" onClick={close} data-modal-overlay="true">
+      <div className={cn(
+        "absolute inset-0 bg-black/30",
+        closing ? "animate-fade-out" : "animate-fade-in"
+      )} />
       <div
         className={cn(
           "relative w-72 h-full flex flex-col shadow-2xl border-l",
+          closing ? "animate-slide-out" : "animate-slide-in",
           isDark ? "bg-[#141414] border-white/[0.04]/50" : "bg-white border-slate-200"
         )}
         onClick={(e) => e.stopPropagation()}
@@ -91,7 +103,7 @@ export function DetailsPanel({ file, onClose }: DetailsPanelProps) {
         >
           <h3 className={cn("text-sm font-semibold", isDark ? "text-white" : "text-slate-900")}>Details</h3>
           <button
-            onClick={onClose}
+            onClick={close}
             className={cn(
               "p-1 rounded-lg transition-colors",
               isDark ? "text-zinc-400 hover:text-slate-900 hover:bg-[#1A1A1A]" : "text-zinc-400 hover:text-slate-900 hover:bg-slate-100"

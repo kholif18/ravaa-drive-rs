@@ -34,8 +34,8 @@ import { bulkDownload } from "./bulk-download";
 const ShareDialog = lazy(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog })));
 const MoveDialog = lazy(() => import("./move-dialog").then((m) => ({ default: m.MoveDialog })));
 const BulkMoveDialog = lazy(() => import("./bulk-move-dialog").then((m) => ({ default: m.BulkMoveDialog })));
-const DetailsPanel = lazy(() => import("./details-panel").then((m) => ({ default: m.DetailsPanel })));
-const VersionsDialog = lazy(() => import("./versions-dialog").then((m) => ({ default: m.VersionsDialog })));
+import { DetailsPanel } from "./details-panel";
+import { VersionsDialog } from "./versions-dialog";
 
 interface FileItem {
   id: string;
@@ -1047,33 +1047,29 @@ const FileCard = memo(function FileCard({
         />
       )}
       {showDetails && (
-        <Suspense fallback={null}>
-          <DetailsPanel
-            file={{
-              id: file.id,
-              name: file.name,
-              mimeType: file.mimeType,
-              fileSize: file.fileSize,
-              isStarred: optimisticStarred,
-              createdAt: file.createdAt,
-              updatedAt: file.createdAt,
-              folderId: null,
-              ownerId: "",
-              _count: file._count,
-            }}
-            onClose={() => setShowDetails(false)}
-          />
-        </Suspense>
+        <DetailsPanel
+          file={{
+            id: file.id,
+            name: file.name,
+            mimeType: file.mimeType,
+            fileSize: file.fileSize,
+            isStarred: optimisticStarred,
+            createdAt: file.createdAt,
+            updatedAt: file.createdAt,
+            folderId: null,
+            ownerId: "",
+            _count: file._count,
+          }}
+          onClose={() => setShowDetails(false)}
+        />
       )}
       {showVersions && (
-        <Suspense fallback={null}>
-          <VersionsDialog
-            fileId={file.id}
-            fileName={file.name}
-            onClose={() => setShowVersions(false)}
-            onChanged={onRefresh}
-          />
-        </Suspense>
+        <VersionsDialog
+          fileId={file.id}
+          fileName={file.name}
+          onClose={() => setShowVersions(false)}
+          onChanged={onRefresh}
+        />
       )}
     </>
   );
