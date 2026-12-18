@@ -4,6 +4,7 @@
 //! MIME teks; konten diambil dari lokasi **default** saja; kegagalan apa pun
 //! berakhir dengan menghapus indeks (stale tidak boleh bisa dicari).
 
+use crate::js::slice_utf16;
 use crate::state::AppState;
 
 pub const MAX_INDEX_SIZE: usize = 1024 * 1024;
@@ -46,25 +47,6 @@ pub fn is_indexable_file(name: &str, mime: &str, file_size: i64) -> bool {
     MIME_PREFIXES.iter().any(|p| lower_mime.starts_with(p))
 }
 
-/// Potong ke maksimum `MAX_INDEX_SIZE` **unit UTF-16** (persis `slice(0, N)`
-/// pada string JS — bukan byte).
-fn slice_utf16(s: &str, max_units: usize) -> String {
-    if s.len() <= max_units {
-        // cepat: bila byte ≤ unit, pasti muat
-        return s.to_string();
-    }
-    let units: Vec<u16> = s.encode_utf16().collect();
-    if units.len() <= max_units {
-        return s.to_string();
-    }
-    let mut end = max_units;
-    // jangan potong di tengah surrogate pair
-    if end > 0 && (0xD800..0xDC00).contains(&units[end - 1]) {
-        end -= 1;
-    }
-    String::from_utf16(&units[..end]).unwrap_or_else(|_| s.chars().take(max_units).collect())
-}
-
 /// `indexFileContent(file)` — upsert satu baris per file; bukan teks → hapus
 /// indeks. Selalu menelan error (kegagalan → indeks lama dihapus).
 pub async fn index_file_content(state: &AppState, file: &FileIndexInput<'_>) {
@@ -80,15 +62,19 @@ pub async fn index_file_content(state: &AppState, file: &FileIndexInput<'_>) {
         let bytes = tokio::fs::read(full).await.map_err(|_| ())?;
         let text = String::from_utf8_lossy(&bytes);
         let content = slice_utf16(&text, MAX_INDEX_SIZE);
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "INSERT INTO \"FileContentIndex\" (\"id\", \"fileId\", \"content\", \"updatedAt\") \
+             VALUES ($1, $2, $3, $4::timestamptz) \
+             ON CONFLICT(\"fileId\") DO UPDATE SET \"content\" = EXCLUDED.\"content\", \"updatedAt\" = EXCLUDED.\"updatedAt\""
+        } else {
             "INSERT INTO FileContentIndex (id, fileId, content, updatedAt) \
              VALUES (?, ?, ?, ?) \
-             ON CONFLICT(fileId) DO UPDATE SET content = excluded.content, updatedAt = excluded.updatedAt",
-        )
+             ON CONFLICT(fileId) DO UPDATE SET content = excluded.content, updatedAt = excluded.updatedAt"
+        })
         .bind(crate::util::new_id())
         .bind(file.id)
         .bind(&content)
-        .bind(crate::db::prisma_now())
+        .bind(chrono::Utc::now())
         .execute(&state.db)
         .await
         .map_err(|_| ())
@@ -104,7 +90,6 @@ pub async fn index_file_content(state: &AppState, file: &FileIndexInput<'_>) {
 pub struct FileIndexInput<'a> {
     pub id: &'a str,
     pub file_path: &'a str,
-    #[allow(dead_code)]
     pub name: &'a str,
     pub mime_type: &'a str,
     pub file_size: i64,
@@ -112,10 +97,14 @@ pub struct FileIndexInput<'a> {
 
 /// `removeFileContentIndex(fileId)` — idempoten.
 pub async fn remove_file_content_index(state: &AppState, file_id: &str) {
-    let _ = sqlx::query("DELETE FROM FileContentIndex WHERE fileId = ?")
-        .bind(file_id)
-        .execute(&state.db)
-        .await;
+    let _ = sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"FileContentIndex\" WHERE \"fileId\" = $1"
+    } else {
+        "DELETE FROM FileContentIndex WHERE fileId = ?"
+    })
+    .bind(file_id)
+    .execute(&state.db)
+    .await;
 }
 
 /// `removeFileContentIndexMany(ids)` — no-op bila kosong.
@@ -124,9 +113,13 @@ pub async fn remove_file_content_index_many(state: &AppState, file_ids: &[String
         return;
     }
     let json = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".into());
-    let _ = sqlx::query(
-        "DELETE FROM FileContentIndex WHERE fileId IN (SELECT value FROM json_each(?))",
-    )
+    // SQLite: `json_each(?)`; PostgreSQL: `json_array_elements_text($1::json)`.
+    let _ = sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"FileContentIndex\" WHERE \"fileId\" IN \
+         (SELECT json_array_elements_text($1::json))"
+    } else {
+        "DELETE FROM FileContentIndex WHERE fileId IN (SELECT value FROM json_each(?))"
+    })
     .bind(&json)
     .execute(&state.db)
     .await;

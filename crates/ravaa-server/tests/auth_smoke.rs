@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test Fase 1: alur auth lengkap lewat router sungguhan
 //! (health → 401 guard → login gagal/benar → cookie → /me → 404 API).
 
@@ -18,17 +19,18 @@ use tower::ServiceExt;
 fn test_config(db_path: PathBuf) -> Config {
     Config {
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+        database_url: format!("file:{}", db_path.display()),
         database_path: db_path,
         upload_dir: std::env::temp_dir().join("ravaa-test-uploads"),
         static_dir: std::env::temp_dir().join("ravaa-test-dist-missing"),
         port: 0,
         is_production: false,
-        app_url: None,
         trash_retention_days: 30,
         max_login_attempts: 5,
         login_lockout_minutes: 15,
         cors_origins: CorsOrigins::Any,
         max_body_size: 1024 * 1024,
+        db_max_connections: 4,
     }
 }
 
@@ -47,7 +49,7 @@ async fn auth_flow() {
     let db_path =
         std::env::temp_dir().join(format!("ravaa-drive-test-auth-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&db_path);
-    let pool = db::connect(&db_path).await.expect("buka db");
+    let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();
     sqlx::query(
@@ -62,8 +64,8 @@ async fn auth_flow() {
     .bind(5_368_709_120i64)
     .bind(0i64)
     .bind(true)
-    .bind(db::prisma_now())
-    .bind(db::prisma_now())
+    .bind(crate::db::prisma_now())
+    .bind(crate::db::prisma_now())
     .execute(&pool)
     .await
     .expect("insert user uji");

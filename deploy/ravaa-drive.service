@@ -1,0 +1,32 @@
+# Ravaa-Drive — systemd service (Rust production, mirip Next.js)
+#
+# Install:
+#   sudo cp deploy/ravaa-drive.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ravaa-drive
+#
+# Binary dijalankan langsung (bukan `npm run`), env dari /opt/ravaa-drive/.env
+
+[Unit]
+Description=Ravaa-Drive Personal Cloud (Rust)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ravaa
+Group=ravaa
+WorkingDirectory=/opt/ravaa-drive
+EnvironmentFile=/opt/ravaa-drive/.env
+ExecStart=/opt/ravaa-drive/ravaa-drive
+Restart=always
+RestartSec=5s
+
+# Proteksi tambahan (opsional, hardening systemd)
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ravaa-drive/data /opt/ravaa-drive/uploads
+
+[Install]
+WantedBy=multi-user.target

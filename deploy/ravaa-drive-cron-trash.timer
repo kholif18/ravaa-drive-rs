@@ -1,0 +1,23 @@
+# Ravaa-Drive — systemd timer untuk auto-purge trash (Rust)
+#
+# Install bersama ravaa-drive-cron-trash.service:
+#   sudo cp deploy/ravaa-drive-cron-trash.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ravaa-drive-cron-trash.timer
+#
+# Memanggil /api/cron/trash via curl dengan header x-cron-secret
+# (mirror systemd timer lama yang jalankan `cleanTrash()`).
+
+[Unit]
+Description=Ravaa-Drive trash auto-purge
+Requires=ravaa-drive.service
+After=ravaa-drive.service
+
+[Timer]
+# Tiap hari jam 02:00
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

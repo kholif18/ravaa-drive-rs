@@ -19,72 +19,55 @@ use sqlx::Row;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::js::{js_string, slice_utf16, truthy};
 use crate::state::AppState;
 
-/// Truthiness JS (untuk `body.x || fallback` / `if (!tagId && !name)`).
-fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(false),
-        Some(_) => true, // array / object
-    }
-}
-
-/// `String(v)` JS.
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i.to_string(),
-            None => n.to_string(),
-        },
-        Value::Null => "null".to_string(),
-        Value::Array(_) => "[object Array]".to_string(),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-/// Potong string pada batas unit UTF-16 (`.slice(0, n)` JS).
-fn slice_utf16(s: &str, max_units: usize) -> String {
-    let mut out = String::new();
-    let mut units = 0usize;
-    for c in s.chars() {
-        let w = c.len_utf16();
-        if units + w > max_units {
-            break;
-        }
-        units += w;
-        out.push(c);
-    }
-    out
-}
-
 /// Baris `FileTag` → JSON (urutan kolom schema).
+/// FileTag columns: 0=id, 1=fileId, 2=userId, 3=name, 4=color, 5=createdAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn tag_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     json!({
-        "id": r.get::<String, _>("id"),
-        "fileId": r.get::<String, _>("fileId"),
-        "userId": r.get::<String, _>("userId"),
-        "name": r.get::<String, _>("name"),
-        "color": r.get::<String, _>("color"),
-        "createdAt": dt_to_iso(&r.get::<String, _>("createdAt")),
+        "id": r.try_get::<String, _>(0usize).ok().unwrap_or_default(),
+        "fileId": r.try_get::<String, _>(1usize).ok().unwrap_or_default(),
+        "userId": r.try_get::<String, _>(2usize).ok().unwrap_or_default(),
+        "name": r.try_get::<String, _>(3usize).ok().unwrap_or_default(),
+        "color": r.try_get::<String, _>(4usize).ok().unwrap_or_default(),
+        "createdAt": dt_to_iso(&r.try_get::<String, _>(5usize).ok().unwrap_or_default()),
+    })
+}
+
+#[cfg(feature = "postgres")]
+fn tag_json(r: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "id": r.try_get::<String, _>(0usize).ok().unwrap_or_default(),
+        "fileId": r.try_get::<String, _>(1usize).ok().unwrap_or_default(),
+        "userId": r.try_get::<String, _>(2usize).ok().unwrap_or_default(),
+        "name": r.try_get::<String, _>(3usize).ok().unwrap_or_default(),
+        "color": r.try_get::<String, _>(4usize).ok().unwrap_or_default(),
+        "createdAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>(5usize)
+            .map(pg_dt_str)
+            .unwrap_or_default(),
     })
 }
 
 /// Cek file ada + milik sesi; selain itu → 404 `"Not found"`.
 async fn owner_file(state: &AppState, user_id: &str, file_id: &str) -> ApiResult<()> {
-    let row = sqlx::query("SELECT ownerId FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "tags file");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "tags file");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     match row {
         Some(r) if r.get::<String, _>("ownerId") == user_id => Ok(()),
         _ => Err(ApiError::not_found("Not found")),
@@ -92,6 +75,17 @@ async fn owner_file(state: &AppState, user_id: &str, file_id: &str) -> ApiResult
 }
 
 /// `GET /api/files/{fileId}/tags`.
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/tags",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -99,14 +93,18 @@ pub async fn list(
 ) -> ApiResult<axum::Json<Value>> {
     owner_file(&state, &user.id, &file_id).await?;
 
-    let rows = sqlx::query("SELECT * FROM FileTag WHERE fileId = ? ORDER BY createdAt DESC")
-        .bind(&file_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "GET tags");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"FileTag\" WHERE \"fileId\" = $1 ORDER BY \"createdAt\" DESC"
+    } else {
+        "SELECT * FROM FileTag WHERE fileId = ? ORDER BY createdAt DESC"
+    })
+    .bind(&file_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "GET tags");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let tags: Vec<Value> = rows.iter().map(tag_json).collect();
     Ok(axum::Json(
         json!({ "success": true, "data": { "tags": tags } }),
@@ -114,6 +112,19 @@ pub async fn list(
 }
 
 /// `POST /api/files/{fileId}/tags`.
+#[utoipa::path(
+    post,
+    path = "/api/files/{fileId}/tags",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -146,10 +157,13 @@ pub async fn create(
 
     let id = crate::util::new_id();
     let now = crate::db::prisma_now();
-    let res = sqlx::query(
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"FileTag\" (\"id\", \"fileId\", \"userId\", \"name\", \"color\", \"createdAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6::timestamptz)"
+    } else {
         "INSERT INTO FileTag (id, fileId, userId, name, color, createdAt) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?)"
+    })
     .bind(&id)
     .bind(&file_id)
     .bind(&user.id)
@@ -172,14 +186,18 @@ pub async fn create(
         return Err(ApiError::internal_leaky("Internal server error"));
     }
 
-    let row = sqlx::query("SELECT * FROM FileTag WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "POST tags readback");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"FileTag\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM FileTag WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "POST tags readback");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     Ok(axum::Json(
         json!({ "success": true, "data": { "tag": tag_json(&row) } }),
     ))
@@ -193,6 +211,18 @@ pub struct TagQuery {
 }
 
 /// `DELETE /api/files/{fileId}/tags?tagId=|name=`.
+#[utoipa::path(
+    delete,
+    path = "/api/files/{fileId}/tags",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -208,17 +238,25 @@ pub async fn delete(
 
     // findFirst: bila `tagId` truthy → where id; selain itu where name.
     let found = if let Some(tid) = &tag_id {
-        sqlx::query("SELECT * FROM FileTag WHERE fileId = ? AND id = ? LIMIT 1")
-            .bind(&file_id)
-            .bind(tid)
-            .fetch_optional(&state.db)
-            .await
+        sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT * FROM \"FileTag\" WHERE \"fileId\" = $1 AND \"id\" = $2 LIMIT 1"
+        } else {
+            "SELECT * FROM FileTag WHERE fileId = ? AND id = ? LIMIT 1"
+        })
+        .bind(&file_id)
+        .bind(tid)
+        .fetch_optional(&state.db)
+        .await
     } else {
-        sqlx::query("SELECT * FROM FileTag WHERE fileId = ? AND name = ? LIMIT 1")
-            .bind(&file_id)
-            .bind(name.as_deref().unwrap_or(""))
-            .fetch_optional(&state.db)
-            .await
+        sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT * FROM \"FileTag\" WHERE \"fileId\" = $1 AND \"name\" = $2 LIMIT 1"
+        } else {
+            "SELECT * FROM FileTag WHERE fileId = ? AND name = ? LIMIT 1"
+        })
+        .bind(&file_id)
+        .bind(name.as_deref().unwrap_or(""))
+        .fetch_optional(&state.db)
+        .await
     };
     let found = found.map_err(|e| {
         tracing::error!(error = %e, "DELETE tag find");
@@ -233,14 +271,18 @@ pub async fn delete(
     }
     let tag_row_id: String = tag.get("id");
 
-    let res = sqlx::query("DELETE FROM FileTag WHERE id = ?")
-        .bind(&tag_row_id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "DELETE tag row");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"FileTag\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM FileTag WHERE id = ?"
+    })
+    .bind(&tag_row_id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "DELETE tag row");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if res.rows_affected() == 0 {
         return Err(ApiError::not_found("Not found")); // P2025
     }

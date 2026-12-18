@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test upload — dua jalur yang pernah rusak empiris:
 //! 1. Single `POST /api/files/upload` > 2 MB: tanpa `DefaultBodyLimit` axum
 //!    membatasi body Multipart ke 2 MB → "Error parsing multipart/form-data
@@ -25,18 +26,20 @@ use tower::ServiceExt;
 fn test_config(db_path: PathBuf) -> Config {
     Config {
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+        database_url: format!("file:{}", db_path.display()),
         database_path: db_path,
         upload_dir: std::env::temp_dir().join("ravaa-test-uploads"),
         static_dir: std::env::temp_dir().join("ravaa-test-dist-missing"),
         port: 0,
         is_production: false,
-        app_url: None,
         trash_retention_days: 30,
         max_login_attempts: 5,
         login_lockout_minutes: 15,
         cors_origins: CorsOrigins::Any,
         // Body upload uji > 2 MB (5 MB) — lantai lama axum = 2 MB.
-        max_body_size: 64 * 1024 * 1024,
+        // Middleware limit > upload size agar multipart parser bisa handle.
+        max_body_size: 10 * 1024 * 1024,
+        db_max_connections: 4,
     }
 }
 

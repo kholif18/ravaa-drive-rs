@@ -38,6 +38,11 @@ pub async fn run() -> anyhow::Result<PathBuf> {
         .unwrap_or(7)
         .max(1);
 
+    // DATABASE_URL PostgreSQL → jalur `pg_dump` (bukan file SQLite).
+    if raw_db.starts_with("postgres://") || raw_db.starts_with("postgresql://") {
+        return backup_postgres(&raw_db, &upload_dir, &backup_root, keep).await;
+    }
+
     backup(&db_path, &upload_dir, &backup_root, keep).await
 }
 
@@ -106,6 +111,71 @@ pub async fn backup(
     }
 
     // 3. Retensi — sisakan N backup terbaru (urut nama = urut waktu).
+    prune_old_backups(backup_root, keep).await?;
+
+    println!(
+        "\nBackup selesai: {} (keeping {keep} latest)",
+        dest.display()
+    );
+    Ok(dest)
+}
+
+/// Backup PostgreSQL: `pg_dump` (plain SQL) + salin uploads + retensi.
+/// Format folder sama dengan jalur SQLite (`backup-<stamp>`) supaya retensi
+/// lama tetap terbaca.
+async fn backup_postgres(
+    database_url: &str,
+    upload_dir: &Path,
+    backup_root: &Path,
+    keep: usize,
+) -> anyhow::Result<PathBuf> {
+    let stamp = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S");
+    let dest = backup_root.join(format!("backup-{stamp}"));
+
+    println!("Database   : postgresql (pg_dump)");
+    println!("Uploads    : {}", upload_dir.display());
+    println!("Destination: {}", dest.display());
+
+    tokio::fs::create_dir_all(&dest)
+        .await
+        .with_context(|| format!("gagal membuat {}", dest.display()))?;
+
+    let snapshot = dest.join("ravaa.sql");
+    let out = tokio::process::Command::new("pg_dump")
+        .arg("--no-owner")
+        .arg("--no-privileges")
+        .arg("-f")
+        .arg(&snapshot)
+        .arg(database_url)
+        .output()
+        .await
+        .context("gagal menjalankan pg_dump (apakah terpasang?)")?;
+    if !out.status.success() {
+        bail!(
+            "pg_dump gagal: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    println!("✓ database snapshot (pg_dump)");
+
+    if upload_dir.is_dir() {
+        copy_dir(upload_dir, &dest.join("uploads")).await?;
+        println!("✓ uploads copied");
+    } else {
+        println!("⚠ uploads dir not found — skipping");
+    }
+
+    prune_old_backups(backup_root, keep).await?;
+
+    println!(
+        "\nBackup selesai: {} (keeping {keep} latest)",
+        dest.display()
+    );
+    Ok(dest)
+}
+
+/// Retensi: sisakan N backup terbaru (urut nama = urut waktu).
+async fn prune_old_backups(backup_root: &Path, keep: usize) -> anyhow::Result<()> {
     let mut backups: Vec<String> = Vec::new();
     let mut entries = tokio::fs::read_dir(backup_root)
         .await
@@ -124,12 +194,7 @@ pub async fn backup(
             .with_context(|| format!("gagal membuang {old}"))?;
         println!("  pruned old backup: {old}");
     }
-
-    println!(
-        "\nBackup selesai: {} (keeping {keep} latest)",
-        dest.display()
-    );
-    Ok(dest)
+    Ok(())
 }
 
 /// Salin direktori rekursif (mirror `fs.cp(..., { recursive: true })`).

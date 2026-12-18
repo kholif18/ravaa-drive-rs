@@ -107,6 +107,19 @@ pub(crate) async fn move_or_copy(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/files/upload",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 413, description = "File melebihi kuota/batas ukuran", body = Value),
+    )
+)]
 pub async fn upload(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -178,10 +191,13 @@ pub async fn upload(
     };
 
     // 4. deteksi konflik nama (owner + folder, non-trashed)
-    let existing = sqlx::query(
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"fileSize\" FROM \"File\" \
+         WHERE \"name\" = $1 AND \"folderId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
+    } else {
         "SELECT id, fileSize FROM File \
-         WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1",
-    )
+         WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
+    })
     .bind(&name)
     .bind(folder_id.as_deref())
     .bind(&actor.owner_id)
@@ -290,17 +306,22 @@ pub async fn upload(
         let tx_result: Result<(), ApiError> = async {
             let mut tx = state.db.begin().await.map_err(ApiError::Sqlx)?;
             // baris versi = bytes LAMA (filePath lama ikut tersimpan)
-            let old = sqlx::query(
-                "SELECT filePath, storageLocation, fileSize, mimeType FROM File WHERE id = ?",
-            )
+            let old = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\" FROM \"File\" WHERE \"id\" = $1"
+            } else {
+                "SELECT filePath, storageLocation, fileSize, mimeType FROM File WHERE id = ?"
+            })
             .bind(&file_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(ApiError::Sqlx)?;
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "INSERT INTO \"FileVersion\" (\"id\", \"fileId\", \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\", \"createdAt\") \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)"
+            } else {
                 "INSERT INTO FileVersion (id, fileId, filePath, storageLocation, fileSize, mimeType, createdAt) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
-            )
+                 VALUES (?, ?, ?, ?, ?, ?, ?)"
+            })
             .bind(crate::util::new_id())
             .bind(&file_id)
             .bind(old.get::<String, _>("filePath"))
@@ -312,10 +333,13 @@ pub async fn upload(
             .await
             .map_err(ApiError::Sqlx)?;
 
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "UPDATE \"File\" SET \"filePath\" = $1, \"storageLocation\" = $2, \"mimeType\" = $3, \"fileSize\" = $4, \
+                 \"contentHash\" = NULL, \"updatedAt\" = $5::timestamptz WHERE \"id\" = $6"
+            } else {
                 "UPDATE File SET filePath = ?, storageLocation = ?, mimeType = ?, fileSize = ?, \
-                 contentHash = NULL, updatedAt = ? WHERE id = ?",
-            )
+                 contentHash = NULL, updatedAt = ? WHERE id = ?"
+            })
             .bind(&rel_path)
             .bind(loc_id.as_deref())
             .bind(&mime)
@@ -369,11 +393,15 @@ pub async fn upload(
 
     // 7b. file baru / keep-both
     let id = crate::util::new_id();
-    let insert = sqlx::query(
+    let insert = sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"File\" (\"id\", \"name\", \"folderId\", \"ownerId\", \"filePath\", \"storageLocation\", \"mimeType\", \
+         \"fileSize\", \"isStarred\", \"isTrashed\", \"contentHash\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, NULL, $9::timestamptz, $10::timestamptz)"
+    } else {
         "INSERT INTO File (id, name, folderId, ownerId, filePath, storageLocation, mimeType, \
          fileSize, isStarred, isTrashed, contentHash, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)"
+    })
     .bind(&id)
     .bind(&final_name)
     .bind(folder_id.as_deref())

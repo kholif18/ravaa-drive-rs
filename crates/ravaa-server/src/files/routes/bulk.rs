@@ -44,10 +44,14 @@ async fn is_folder_descendant(
         if id == ancestor_id {
             return Ok(true);
         }
-        let row = sqlx::query("SELECT parentId FROM Folder WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT parentId FROM Folder WHERE id = ?"
+        })
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
         let Some(row) = row else {
             return Ok(false);
         };
@@ -66,22 +70,30 @@ async fn classify(
     let mut file_ids = Vec::new();
     let mut folder_ids = Vec::new();
     for id in ids {
-        let is_file = sqlx::query("SELECT id FROM File WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?
-            .is_some();
+        let is_file = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id FROM File WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?
+        .is_some();
         if is_file {
             file_ids.push(id.clone());
             continue;
         }
-        let is_folder = sqlx::query("SELECT id FROM Folder WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?
-            .is_some();
+        let is_folder = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id FROM Folder WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?
+        .is_some();
         if is_folder {
             folder_ids.push(id.clone());
         }
@@ -100,6 +112,19 @@ fn ids_body(body: &Value) -> Result<Vec<String>, ApiError> {
 }
 
 /// `POST /api/files/bulk-delete`.
+#[utoipa::path(
+    post,
+    path = "/api/files/bulk-delete",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn bulk_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -120,10 +145,13 @@ pub async fn bulk_delete(
     }
     if !trashed_file_ids.is_empty() {
         let json = serde_json::to_string(&trashed_file_ids).unwrap_or_else(|_| "[]".into());
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"isTrashed\" = true \
+             WHERE \"id\" IN (SELECT json_array_elements_text($1::json))"
+        } else {
             "UPDATE File SET isTrashed = 1 \
-             WHERE id IN (SELECT value FROM json_each(?))",
-        )
+             WHERE id IN (SELECT value FROM json_each(?))"
+        })
         .bind(&json)
         .execute(&state.db)
         .await
@@ -135,10 +163,13 @@ pub async fn bulk_delete(
     // Folder → trash hanya milik user (editor share tak bisa).
     if !folder_ids.is_empty() {
         let json = serde_json::to_string(&folder_ids).unwrap_or_else(|_| "[]".into());
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"Folder\" SET \"isTrashed\" = true \
+             WHERE \"id\" IN (SELECT json_array_elements_text($1::json)) AND \"ownerId\" = $2"
+        } else {
             "UPDATE Folder SET isTrashed = 1 \
-             WHERE id IN (SELECT value FROM json_each(?)) AND ownerId = ?",
-        )
+             WHERE id IN (SELECT value FROM json_each(?)) AND ownerId = ?"
+        })
         .bind(&json)
         .bind(&user.id)
         .execute(&state.db)
@@ -171,6 +202,19 @@ pub struct MoveBody {
 }
 
 /// `POST /api/files/bulk-move`.
+#[utoipa::path(
+    post,
+    path = "/api/files/bulk-move",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn bulk_move(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -186,20 +230,28 @@ pub async fn bulk_move(
     let mut file_ids: Vec<String> = Vec::new();
     let mut folder_ids_owned: Vec<String> = Vec::new();
     for id in &ids {
-        let file = sqlx::query("SELECT id FROM File WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let file = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id FROM File WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         if file.is_some() {
             file_ids.push(id.clone());
             continue;
         }
-        let folder = sqlx::query("SELECT id, isTrashed FROM Folder WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let folder = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"isTrashed\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, isTrashed FROM Folder WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         if let Some(f) = folder {
             if !f.get::<bool, _>("isTrashed") {
                 folder_ids_owned.push(id.clone());
@@ -210,11 +262,15 @@ pub async fn bulk_move(
     // File — owner + editor; aturan target (lihat modul docs).
     let mut moveable: Vec<String> = Vec::new();
     for id in &file_ids {
-        let row = sqlx::query("SELECT ownerId, isTrashed FROM File WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"ownerId\", \"isTrashed\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT ownerId, isTrashed FROM File WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         let Some(row) = row else { continue };
         if row.get::<bool, _>("isTrashed") {
             continue; // trashed tak bisa dipindah
@@ -229,11 +285,15 @@ pub async fn bulk_move(
         if owner != user.id {
             // File orang lain — target wajib pohon owner yang sama.
             let Some(target_id) = target else { continue };
-            let t = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-                .bind(target_id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?;
+            let t = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+            } else {
+                "SELECT ownerId FROM Folder WHERE id = ?"
+            })
+            .bind(target_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
             match t {
                 Some(t) if t.get::<String, _>("ownerId") == owner => {}
                 _ => continue,
@@ -255,10 +315,13 @@ pub async fn bulk_move(
 
     if !moveable.is_empty() {
         let json = serde_json::to_string(&moveable).unwrap_or_else(|_| "[]".into());
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"folderId\" = $1 \
+             WHERE \"id\" IN (SELECT json_array_elements_text($2::json))"
+        } else {
             "UPDATE File SET folderId = ? \
-             WHERE id IN (SELECT value FROM json_each(?))",
-        )
+             WHERE id IN (SELECT value FROM json_each(?))"
+        })
         .bind(target)
         .bind(&json)
         .execute(&state.db)
@@ -284,10 +347,13 @@ pub async fn bulk_move(
             }
         }
         let json = serde_json::to_string(&folder_ids_owned).unwrap_or_else(|_| "[]".into());
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"Folder\" SET \"parentId\" = $1 \
+             WHERE \"id\" IN (SELECT json_array_elements_text($2::json)) AND \"ownerId\" = $3"
+        } else {
             "UPDATE Folder SET parentId = ? \
-             WHERE id IN (SELECT value FROM json_each(?)) AND ownerId = ?",
-        )
+             WHERE id IN (SELECT value FROM json_each(?)) AND ownerId = ?"
+        })
         .bind(target)
         .bind(&json)
         .bind(&user.id)
@@ -311,6 +377,19 @@ pub struct ShareBody {
 }
 
 /// `POST /api/files/bulk-share`.
+#[utoipa::path(
+    post,
+    path = "/api/files/bulk-share",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn bulk_share(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -325,12 +404,16 @@ pub async fn bulk_share(
         None => return Err(ApiError::bad_request("Email is required")),
     };
 
-    let target = sqlx::query("SELECT id, email, fullName FROM User WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?
-        .ok_or_else(|| ApiError::not_found("User not found"))?;
+    let target = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"email\", \"fullName\" FROM \"User\" WHERE \"email\" = $1"
+    } else {
+        "SELECT id, email, fullName FROM User WHERE email = ?"
+    })
+    .bind(&email)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?
+    .ok_or_else(|| ApiError::not_found("User not found"))?;
     let target_id: String = target.get("id");
     if target_id == user.id {
         return Err(ApiError::bad_request("Cannot share with yourself"));
@@ -340,12 +423,16 @@ pub async fn bulk_share(
     let mut shared_count = 0i64;
     for id in &ids {
         // File — hanya milik user.
-        let file = sqlx::query("SELECT id FROM File WHERE id = ? AND ownerId = ?")
-            .bind(id)
-            .bind(&user.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let file = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"File\" WHERE \"id\" = $1 AND \"ownerId\" = $2"
+        } else {
+            "SELECT id FROM File WHERE id = ? AND ownerId = ?"
+        })
+        .bind(id)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         if file.is_some() {
             shared_count +=
                 upsert_email_share(&state, "file", id, &user.id, &target_id, permission_str)
@@ -353,12 +440,16 @@ pub async fn bulk_share(
             continue;
         }
         // Folder — hanya milik user.
-        let folder = sqlx::query("SELECT id FROM Folder WHERE id = ? AND ownerId = ?")
-            .bind(id)
-            .bind(&user.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let folder = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Folder\" WHERE \"id\" = $1 AND \"ownerId\" = $2"
+        } else {
+            "SELECT id FROM Folder WHERE id = ? AND ownerId = ?"
+        })
+        .bind(id)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         if folder.is_some() {
             shared_count +=
                 upsert_email_share(&state, "folder", id, &user.id, &target_id, permission_str)
@@ -387,11 +478,15 @@ async fn upsert_email_share(
     shared_with: &str,
     permission_str: &str,
 ) -> Result<i64, ApiError> {
-    let existing = sqlx::query(
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"recipientRemovedAt\" FROM \"Share\" \
+         WHERE \"shareableType\" = $1 AND \"shareableId\" = $2 AND \"sharedWithId\" = $3 \
+         LIMIT 1"
+    } else {
         "SELECT id, recipientRemovedAt FROM Share \
          WHERE shareableType = ? AND shareableId = ? AND sharedWithId = ? \
-         LIMIT 1",
-    )
+         LIMIT 1"
+    })
     .bind(shareable_type)
     .bind(shareable_id)
     .bind(shared_with)
@@ -402,10 +497,13 @@ async fn upsert_email_share(
     match existing {
         None => {
             let now = crate::db::prisma_now();
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "INSERT INTO \"Share\" (\"id\", \"shareableType\", \"shareableId\", \"sharedById\", \"sharedWithId\", \
+                 \"permission\", \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz)"
+            } else {
                 "INSERT INTO Share (id, shareableType, shareableId, sharedById, sharedWithId, \
-                 permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            )
+                 permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            })
             .bind(util::new_id())
             .bind(shareable_type)
             .bind(shareable_id)
@@ -421,11 +519,15 @@ async fn upsert_email_share(
         }
         Some(row) if row.get::<Option<String>, _>("recipientRemovedAt").is_some() => {
             // Penerima pernah menghapus → re-aktivasi, tak dihitung.
-            sqlx::query("UPDATE Share SET recipientRemovedAt = NULL WHERE id = ?")
-                .bind(row.get::<String, _>("id"))
-                .execute(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?;
+            sqlx::query(if cfg!(feature = "postgres") {
+                "UPDATE \"Share\" SET \"recipientRemovedAt\" = NULL WHERE \"id\" = $1"
+            } else {
+                "UPDATE Share SET recipientRemovedAt = NULL WHERE id = ?"
+            })
+            .bind(row.get::<String, _>("id"))
+            .execute(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
             Ok(0)
         }
         Some(_) => Ok(0), // sudah ada & aktif — diabaikan

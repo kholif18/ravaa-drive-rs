@@ -1,0 +1,24 @@
+# Ravaa-Drive — systemd oneshot untuk /api/cron/trash (Rust)
+#
+# Install (bersama ravaa-drive-cron-trash.timer):
+#   sudo cp deploy/ravaa-drive-cron-trash.service deploy/ravaa-drive-cron-trash.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ravaa-drive-cron-trash.timer
+#
+# Memanggil /api/cron/trash dengan header x-cron-secret dari .env
+# (pengganti cron shell script atau Node event scheduler).
+
+[Unit]
+Description=Ravaa-Drive trash auto-purge oneshot
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ravaa
+Group=ravaa
+WorkingDirectory=/opt/ravaa-drive
+EnvironmentFile=/opt/ravaa-drive/.env
+# Panggil endpoint cron trash dengan secret
+ExecStart=/usr/bin/curl -fsS -H "x-cron-secret: ${CRON_SECRET}" http://127.0.0.1:2713/api/cron/trash -o /dev/null
+StandardOutput=journal
+StandardError=journal

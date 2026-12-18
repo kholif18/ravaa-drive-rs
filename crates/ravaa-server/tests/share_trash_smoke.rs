@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test perbaikan bug versi lama: **file/folder yang di-trash
 //! tak boleh terlihat/diakses lewat share link**.
 //!
@@ -29,17 +30,18 @@ use tower::ServiceExt;
 fn test_config(db_path: PathBuf, upload_dir: PathBuf) -> Config {
     Config {
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+        database_url: format!("file:{}", db_path.display()),
         database_path: db_path,
         upload_dir,
         static_dir: std::env::temp_dir().join("ravaa-test-dist-missing"),
         port: 0,
         is_production: false,
-        app_url: None,
         trash_retention_days: 30,
         max_login_attempts: 5,
         login_lockout_minutes: 15,
         cors_origins: CorsOrigins::Any,
         max_body_size: 1024 * 1024,
+        db_max_connections: 4,
     }
 }
 

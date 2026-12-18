@@ -14,6 +14,11 @@ interface Settings {
   sync_mode?: string;
   sync_poll_interval?: string;
   file_version_retention?: string;
+  google_oauth_client_id?: string;
+  google_oauth_client_secret?: string;
+  google_oauth_redirect_uri?: string;
+  google_oauth_enabled?: string;
+  google_oauth_configured?: boolean;
 }
 
 export default function AdminSettingsPage() {
@@ -60,6 +65,10 @@ export default function AdminSettingsPage() {
           sync_mode: settings.sync_mode || "server_wins",
           sync_poll_interval: settings.sync_poll_interval || "300",
           file_version_retention: settings.file_version_retention || "10",
+          google_oauth_client_id: settings.google_oauth_client_id || "",
+          google_oauth_client_secret: settings.google_oauth_client_secret || "",
+          google_oauth_redirect_uri: settings.google_oauth_redirect_uri || "",
+          google_oauth_enabled: settings.google_oauth_enabled || "1",
         }),
       });
       const data = await res.json();
@@ -134,8 +143,40 @@ export default function AdminSettingsPage() {
               </div>
             </Section>
 
-            {/* Right — Maintenance + Defaults */}
+            {/* Right — Google OAuth + Maintenance + Defaults */}
             <div className="space-y-6">
+              <Section title="Google Calendar OAuth" isDark={isDark}>
+                <div className="space-y-3">
+                  <div className={cn("rounded-lg border px-3 py-2 text-xs", settings.google_oauth_configured ? "border-green-500/30 bg-green-500/10 text-green-500" : "border-amber-500/30 bg-amber-500/10 text-amber-500")}>
+                    {settings.google_oauth_configured ? "Google OAuth configured — user accounts dapat Connect." : "Belum dikonfigurasi — isi Client ID dan Client Secret."}
+                  </div>
+                  <Field label="Google OAuth Client ID" isDark={isDark}>
+                    <input
+                      value={settings.google_oauth_client_id || ""}
+                      onChange={e => setSettings(prev => ({ ...prev, google_oauth_client_id: e.target.value }))}
+                      placeholder="xxx.apps.googleusercontent.com"
+                      className={cn("w-full px-3 py-2 text-sm rounded-lg border", isDark ? "bg-[#232323] border-white/[0.04] text-white" : "bg-white border-slate-300 text-slate-900")}
+                    />
+                  </Field>
+                  <Field label="Google OAuth Client Secret" isDark={isDark}>
+                    <input
+                      type="password"
+                      value={settings.google_oauth_client_secret || ""}
+                      onChange={e => setSettings(prev => ({ ...prev, google_oauth_client_secret: e.target.value }))}
+                      placeholder={settings.google_oauth_configured ? "Secret tersimpan — kosongkan agar tidak berubah" : "GOCSPX-..."}
+                      className={cn("w-full px-3 py-2 text-sm rounded-lg border", isDark ? "bg-[#232323] border-white/[0.04] text-white" : "bg-white border-slate-300 text-slate-900")}
+                    />
+                  </Field>
+                  <Field label="OAuth Redirect URI" isDark={isDark}>
+                    <input
+                      value={settings.google_oauth_redirect_uri || "http://localhost:2713/api/calendar/google/callback"}
+                      onChange={e => setSettings(prev => ({ ...prev, google_oauth_redirect_uri: e.target.value }))}
+                      className={cn("w-full px-3 py-2 text-sm rounded-lg border", isDark ? "bg-[#232323] border-white/[0.04] text-white" : "bg-white border-slate-300 text-slate-900")}
+                    />
+                  </Field>
+                  <p className={cn("text-xs", isDark ? "text-zinc-500" : "text-slate-500")}>Tambahkan Redirect URI yang sama persis pada Google Cloud → Credentials → OAuth client.</p>
+                </div>
+              </Section>
               <Section title="Maintenance" isDark={isDark}>
                 {/* Toggle 1 — Maintenance Mode */}
                 <div className="flex items-center justify-between gap-4">

@@ -25,29 +25,51 @@
 
 use axum::extract::{Extension, Path, State};
 use axum::Json;
+#[cfg(feature = "postgres")]
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::admin::{js_round_bigint, js_truthy, require_forbidden};
+use crate::admin::require_forbidden;
 use crate::auth::AuthUser;
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::js::{js_round_bigint, js_truthy};
 use crate::state::AppState;
 use crate::util::new_id;
 
 /// SELECT kolom user (urut field = urutan `select` Prisma lama).
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 const USER_COLS: &str = "id, email, fullName, role, storageLimit, storageUsed, isActive, createdAt";
 
+#[cfg(feature = "postgres")]
+const USER_COLS: &str = "\"id\", \"email\", \"fullName\", \"role\", \"storageLimit\", \"storageUsed\", \"isActive\", \"createdAt\"";
+
 /// `GET /api/admin/users`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/users",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
-    let rows = sqlx::query(&format!(
-        "SELECT {USER_COLS} FROM User ORDER BY createdAt DESC"
-    ))
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"email\", \"fullName\", \"role\", \"storageLimit\", \"storageUsed\", \"isActive\", \"createdAt\" FROM \"User\" ORDER BY \"createdAt\" DESC"
+    } else {
+        "SELECT id, email, fullName, role, storageLimit, storageUsed, isActive, createdAt FROM User ORDER BY createdAt DESC"
+    })
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -61,6 +83,20 @@ pub async fn list(
 }
 
 /// `POST /api/admin/users` → 201.
+#[utoipa::path(
+    post,
+    path = "/api/admin/users",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 409, description = "Konflik (nama sudah dipakai)", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -87,14 +123,18 @@ pub async fn create(
         .ok_or_else(|| ApiError::internal_leaky("Internal server error"))?
         .to_string();
 
-    let existing = sqlx::query("SELECT id FROM User WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin create user: cek email");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\" FROM \"User\" WHERE \"email\" = $1"
+    } else {
+        "SELECT \"id\" FROM \"User\" WHERE \"email\" = ?"
+    })
+    .bind(&email)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin create user: cek email");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if existing.is_some() {
         return Err(ApiError::conflict("Email sudah digunakan"));
     }
@@ -142,10 +182,13 @@ pub async fn create(
     })?;
     let now = db::prisma_now();
     let id = new_id();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"User\" (\"id\", \"email\", \"password\", \"fullName\", \"role\", \"storageLimit\", \"storageUsed\", \"isActive\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6, 0, true, $7::timestamptz, $8::timestamptz)"
+    } else {
         "INSERT INTO User (id, email, password, fullName, role, storageLimit, storageUsed, isActive, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?)"
+    })
     .bind(&id)
     .bind(&email)
     .bind(&hash)
@@ -185,13 +228,29 @@ pub async fn create(
 }
 
 /// `GET /api/admin/users/{userId}`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/users/{userId}",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(user_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
-    let row = sqlx::query(&format!("SELECT {USER_COLS} FROM User WHERE id = ?"))
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"email\", \"fullName\", \"role\", \"storageLimit\", \"storageUsed\", \"isActive\", \"createdAt\" FROM \"User\" WHERE \"id\" = $1"
+    } else {
+        "SELECT id, email, fullName, role, storageLimit, storageUsed, isActive, createdAt FROM User WHERE id = ?"
+    })
         .bind(&user_id)
         .fetch_optional(&state.db)
         .await
@@ -209,6 +268,20 @@ pub async fn get(
 }
 
 /// `PATCH /api/admin/users/{userId}`.
+#[utoipa::path(
+    patch,
+    path = "/api/admin/users/{userId}",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -233,14 +306,18 @@ pub async fn patch(
             );
         }
         {
-            sqlx::query("DELETE FROM UserPlugin WHERE userId = ?")
-                .bind(&user_id)
-                .execute(&state.db)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "admin patch user: delete plugins");
-                    ApiError::internal_leaky("Internal server error")
-                })?;
+            sqlx::query(if cfg!(feature = "postgres") {
+                "DELETE FROM \"UserPlugin\" WHERE \"userId\" = $1"
+            } else {
+                "DELETE FROM UserPlugin WHERE userId = ?"
+            })
+            .bind(&user_id)
+            .execute(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "admin patch user: delete plugins");
+                ApiError::internal_leaky("Internal server error")
+            })?;
         }
         for p in &out {
             insert_plugin(&state, &user_id, p, &db::prisma_now()).await?;
@@ -336,6 +413,18 @@ pub async fn patch(
 }
 
 /// `DELETE /api/admin/users/{userId}`.
+#[utoipa::path(
+    delete,
+    path = "/api/admin/users/{userId}",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -345,14 +434,18 @@ pub async fn delete(
     if user_id == user.id {
         return Err(ApiError::bad_request("Tidak dapat menghapus akun sendiri"));
     }
-    let res = sqlx::query("DELETE FROM User WHERE id = ?")
-        .bind(&user_id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin delete user");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"User\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM User WHERE id = ?"
+    })
+    .bind(&user_id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin delete user");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if res.rows_affected() == 0 {
         return Err(ApiError::not_found("User tidak ditemukan"));
     }
@@ -365,15 +458,19 @@ pub async fn delete(
 /// kemunculan = urutan rowid, sama dengan include Prisma).
 async fn all_plugins(state: &AppState) -> std::collections::HashMap<String, Vec<Value>> {
     let mut map: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
-    let rows = sqlx::query("SELECT userId, pluginId, enabled FROM UserPlugin")
-        .fetch_all(&state.db)
-        .await;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"userId\", \"pluginId\", \"enabled\" FROM \"UserPlugin\""
+    } else {
+        "SELECT userId, pluginId, enabled FROM UserPlugin"
+    })
+    .fetch_all(&state.db)
+    .await;
     if let Ok(rows) = rows {
         for r in &rows {
             let uid: String = r.get("userId");
             map.entry(uid).or_default().push(json!({
-                "pluginId": r.get::<String, _>("pluginId"),
-                "enabled": r.get::<bool, _>("enabled"),
+                "pluginId": r.get::<String, _>( "pluginId" ),
+                "enabled": r.get::<bool, _>( "enabled" ),
             }));
         }
     }
@@ -381,13 +478,15 @@ async fn all_plugins(state: &AppState) -> std::collections::HashMap<String, Vec<
 }
 
 /// Serialisasi `select` user lama + BigInt → string + createdAt ISO.
+/// Kolom: 0=id, 1=email, 2=fullName, 3=role, 4=storageLimit, 5=storageUsed, 6=isActive, 7=createdAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn user_json(
     row: &sqlx::sqlite::SqliteRow,
     plugins: &std::collections::HashMap<String, Vec<Value>>,
 ) -> Value {
-    let id: String = row.get("id");
+    let id: String = row.get::<String, _>("id");
     let full_name: Option<String> = row.get("fullName");
-    let created: String = row.get("createdAt");
+    let created: String = row.get::<String, _>("createdAt");
     let empty: Vec<Value> = Vec::new();
     json!({
         "id": id,
@@ -402,16 +501,41 @@ fn user_json(
     })
 }
 
+#[cfg(feature = "postgres")]
+fn user_json(
+    row: &sqlx::postgres::PgRow,
+    plugins: &std::collections::HashMap<String, Vec<Value>>,
+) -> Value {
+    let id: String = row.get::<String, _>("id");
+    let full_name: Option<String> = row.get("fullName");
+    let created: DateTime<Utc> = row.get("createdAt");
+    let empty: Vec<Value> = Vec::new();
+    json!({
+        "id": id,
+        "email": row.get::<String, _>("email"),
+        "fullName": full_name,
+        "role": row.get::<String, _>("role"),
+        "storageLimit": row.get::<i64, _>("storageLimit").to_string(),
+        "storageUsed": row.get::<i64, _>("storageUsed").to_string(),
+        "isActive": row.get::<bool, _>("isActive"),
+        "createdAt": pg_dt_str(created),
+        "enabledPlugins": plugins.get(&id).unwrap_or(&empty),
+    })
+}
+
 async fn insert_plugin(
     state: &AppState,
     user_id: &str,
     plugin_id: &str,
     now: &str,
 ) -> ApiResult<()> {
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"UserPlugin\" (\"id\", \"userId\", \"pluginId\", \"enabled\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, true, $4::timestamptz, $5::timestamptz)"
+    } else {
         "INSERT INTO UserPlugin (id, userId, pluginId, enabled, createdAt, updatedAt) \
-         VALUES (?, ?, ?, 1, ?, ?)",
-    )
+         VALUES (?, ?, ?, 1, ?, ?)"
+    })
     .bind(new_id())
     .bind(user_id)
     .bind(plugin_id)

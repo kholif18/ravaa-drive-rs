@@ -16,6 +16,7 @@ import ProfilePage from "@/pages/Profile";
 import PreviewPage from "@/pages/Preview";
 import NotesPage from "@/pages/Notes";
 import TodosPage from "@/pages/Todos";
+import CalendarPage from "@/pages/Calendar";
 import PhotosPage from "@/pages/Photos";
 import ActivityPage from "@/pages/Activity";
 import DuplicatesPage from "@/pages/Duplicates";
@@ -134,6 +135,7 @@ export default function App() {
       {/* Notes & Tasks — mirror app/(dashboard)/{notes,todos}/page.tsx. */}
       <Route path="/notes" element={dash(<NotesPage />)} />
       <Route path="/todos" element={dash(<TodosPage />)} />
+      <Route path="/calendar" element={dash(<CalendarPage />)} />
       {/* Activity — mirror app/(dashboard)/activity/page.tsx. */}
       <Route path="/activity" element={dash(<ActivityPage />)} />
       {/* Duplicates — mirror app/(dashboard)/drive/duplicates/page.tsx. */}

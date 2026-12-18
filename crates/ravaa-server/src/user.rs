@@ -11,6 +11,8 @@ use sqlx::Row;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::state::AppState;
 
 /// `GET /api/user/plugins` — mirror `app/api/user/plugins/route.ts`.
@@ -21,6 +23,16 @@ use crate::state::AppState;
 /// - user → `UserPlugin` dengan `enabled = 1` saja, urutan insert (tanpa
 ///   `orderBy` → rowid);
 /// - tanpa sesi → 401 guard; error → 500 `"Internal server error"` (catch lama).
+#[utoipa::path(
+    get,
+    path = "/api/user/plugins",
+    tag = "system",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Status plugin milik pengguna", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn plugins(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -32,14 +44,18 @@ pub async fn plugins(
         })));
     }
 
-    let rows = sqlx::query("SELECT pluginId FROM UserPlugin WHERE userId = ? AND enabled = 1")
-        .bind(&user.id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "user plugins");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"pluginId\" FROM \"UserPlugin\" WHERE \"userId\" = $1 AND \"enabled\" = true"
+    } else {
+        "SELECT pluginId FROM UserPlugin WHERE userId = ? AND enabled = 1"
+    })
+    .bind(&user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "user plugins");
+        ApiError::internal_leaky("Internal server error")
+    })?;
 
     let plugins: Vec<String> = rows
         .iter()
@@ -63,15 +79,31 @@ pub struct IdQuery {
 /// Quirk: `revokedAt IS NULL`, `ORDER BY lastUsedAt DESC` (SQLite — NULL
 /// terakhir, sama dengan Prisma di SQLite), select 7 kolom (BigInt sudah
 /// string-free — tidak ada), error → 500 `"Internal server error"`.
+#[utoipa::path(
+    get,
+    path = "/api/user/tokens",
+    tag = "auth",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Daftar token API pengguna", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn tokens_list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        // PG: `DESC` default NULLS FIRST — pakai `NULLS LAST` agar sama
+        // dengan urutan SQLite (NULL dianggap terkecil → di akhir saat DESC).
+        "SELECT \"id\", \"name\", \"prefix\", \"scopes\", \"lastUsedAt\", \"createdAt\", \"expiresAt\" \
+         FROM \"ApiToken\" WHERE \"userId\" = $1 AND \"revokedAt\" IS NULL \
+         ORDER BY \"lastUsedAt\" DESC NULLS LAST"
+    } else {
         "SELECT id, name, prefix, scopes, lastUsedAt, createdAt, expiresAt \
          FROM ApiToken WHERE userId = ? AND revokedAt IS NULL \
-         ORDER BY lastUsedAt DESC",
-    )
+         ORDER BY lastUsedAt DESC"
+    })
     .bind(&user.id)
     .fetch_all(&state.db)
     .await
@@ -82,9 +114,21 @@ pub async fn tokens_list(
 
     let mut tokens = Vec::with_capacity(rows.len());
     for r in &rows {
-        let last: Option<String> = r.get("lastUsedAt");
-        let created: String = r.get("createdAt");
-        let expires: Option<String> = r.get("expiresAt");
+        // `*At`: TEXT (SQLite) vs TIMESTAMPTZ (PG) → seragamkan ke String ISO.
+        #[cfg(feature = "postgres")]
+        let (last, created, expires) = (
+            r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("lastUsedAt")
+                .map(pg_dt_str),
+            pg_dt_str(r.get::<chrono::DateTime<chrono::Utc>, _>("createdAt")),
+            r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expiresAt")
+                .map(pg_dt_str),
+        );
+        #[cfg(not(feature = "postgres"))]
+        let (last, created, expires) = (
+            r.get::<Option<String>, _>("lastUsedAt"),
+            r.get::<String, _>("createdAt"),
+            r.get::<Option<String>, _>("expiresAt"),
+        );
         tokens.push(json!({
             "id": r.get::<String, _>("id"),
             "name": r.get::<String, _>("name"),
@@ -101,6 +145,18 @@ pub async fn tokens_list(
 }
 
 /// `DELETE /api/user/tokens?id=` — cabut token milik sesi sendiri.
+#[utoipa::path(
+    delete,
+    path = "/api/user/tokens",
+    tag = "auth",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Token dicabut", body = Value),
+        (status = 400, description = "Token id kosong", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn tokens_revoke(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -110,29 +166,37 @@ pub async fn tokens_revoke(
     let Some(id) = q.id.filter(|s| !s.is_empty()) else {
         return Err(ApiError::bad_request("id required"));
     };
-    let owner: Option<String> = sqlx::query("SELECT userId FROM ApiToken WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "revoke token");
-            ApiError::internal_leaky("Internal server error")
-        })?
-        .and_then(|r| r.get::<Option<String>, _>("userId"));
+    let owner: Option<String> = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"userId\" FROM \"ApiToken\" WHERE \"id\" = $1"
+    } else {
+        "SELECT userId FROM ApiToken WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "revoke token");
+        ApiError::internal_leaky("Internal server error")
+    })?
+    .and_then(|r| r.get::<Option<String>, _>("userId"));
     match owner {
         None => return Err(ApiError::not_found("Not found")),
         Some(o) if o != user.id => return Err(ApiError::not_found("Not found")),
         _ => {}
     }
-    let res = sqlx::query("UPDATE ApiToken SET revokedAt = ? WHERE id = ?")
-        .bind(crate::db::prisma_now())
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "revoke token update");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"ApiToken\" SET \"revokedAt\" = $1::timestamptz WHERE \"id\" = $2"
+    } else {
+        "UPDATE ApiToken SET revokedAt = ? WHERE id = ?"
+    })
+    .bind(crate::db::prisma_now())
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "revoke token update");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if res.rows_affected() == 0 {
         return Err(ApiError::not_found("Not found")); // P2025
     }

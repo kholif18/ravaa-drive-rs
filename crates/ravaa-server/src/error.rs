@@ -11,7 +11,6 @@ use serde_json::json;
 pub type ApiResult<T> = std::result::Result<T, ApiError>;
 
 #[derive(Debug, thiserror::Error)]
-#[allow(dead_code)] // varian dipakai bertahap per rute tiap fase
 pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
@@ -55,7 +54,6 @@ pub enum ApiError {
     Internal(String),
 }
 
-#[allow(dead_code)] // konstruktor dipakai bertahap per rute tiap fase
 impl ApiError {
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self::BadRequest(msg.into())

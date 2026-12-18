@@ -4,7 +4,7 @@ import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn, formatFileSize } from "@/lib/utils";
-import { Upload, Save, Trash2, Lock, Eye, EyeOff, Check, X } from "lucide-react";
+import { Upload, Save, Trash2, Lock, Eye, EyeOff, Check, X, Cloud, RefreshCw } from "lucide-react";
 
 interface UserProfile {
   id: string;
@@ -30,6 +30,8 @@ export default function ProfilePage() {
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [googleStatus, setGoogleStatus] = useState<{ configured: boolean; connected: boolean; accountEmail?: string | null } | null>(null);
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
 
   const fetchUser = useCallback(async () => {
     try {
@@ -46,11 +48,38 @@ export default function ProfilePage() {
 
   useEffect(() => {
     fetchUser();
+    fetch("/api/calendar/google/status", { credentials: "include" })
+      .then(r => r.json())
+      .then(d => { if (d.success) setGoogleStatus(d.data); })
+      .catch(() => {});
   }, [fetchUser]);
 
   const storageUsed = Number(user?.storageUsed || 0);
   const storageLimit = Number(user?.storageLimit || 5368709120);
   const storagePercentage = (storageUsed / storageLimit) * 100;
+
+  const connectGoogle = async () => {
+    setConnectingGoogle(true);
+    const res = await fetch("/api/calendar/google/connect", { credentials: "include" })
+      .then(r => r.json())
+      .catch(() => ({ success: false, error: "Gagal membuka Google OAuth" }));
+    setConnectingGoogle(false);
+    if (!res.success) {
+      toast.error("Google Calendar", res.error || "OAuth belum dikonfigurasi");
+      return;
+    }
+    window.location.assign(res.data.authorizationUrl);
+  };
+
+  const disconnectGoogle = async () => {
+    const res = await fetch("/api/calendar/google", { method: "DELETE", credentials: "include" })
+      .then(r => r.json())
+      .catch(() => ({ success: false }));
+    if (res.success) {
+      setGoogleStatus(prev => ({ ...(prev || { configured: true, connected: false }), connected: false, accountEmail: null }));
+      toast.success("Google Calendar diputus", "Sinkronisasi Google dihentikan.");
+    }
+  };
 
   const handleSaveProfile = async () => {
     setIsSaving(true);
@@ -166,261 +195,302 @@ export default function ProfilePage() {
     <div className="h-full flex flex-col">
       <Header title="My Profile" showActions={false} />
       <div className="flex-1 overflow-auto p-6">
-        <div className="max-w-2xl mx-auto space-y-6">
-          {/* Avatar Section */}
-          <Section title="Avatar" isDark={isDark}>
-            <div className="flex items-center gap-6">
-              <div className="relative">
-                <div
-                  className={cn(
-                    "w-20 h-20 rounded-full flex items-center justify-center overflow-hidden",
-                    isDark ? "bg-[#232323]" : "bg-slate-100"
-                  )}
-                >
-                  {user.avatarPath ? (
-                    <img
-                      src={user.avatarPath}
-                      alt="Avatar"
-                      className="w-full h-full object-cover"
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* LEFT COLUMN */}
+          <div className="space-y-6">
+            {/* Avatar Section */}
+            <Section title="Avatar" isDark={isDark}>
+              <div className="flex flex-col items-center gap-4">
+                <div className="relative">
+                  <div
+                    className={cn(
+                      "w-24 h-24 rounded-full flex items-center justify-center overflow-hidden",
+                      isDark ? "bg-[#232323]" : "bg-slate-100"
+                    )}
+                  >
+                    {user.avatarPath ? (
+                      <img
+                        src={user.avatarPath}
+                        alt="Avatar"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-4xl font-bold text-white bg-gradient-to-br from-green-500 to-teal-600 w-full h-full flex items-center justify-center">
+                        {user.fullName
+                          ? user.fullName.charAt(0).toUpperCase()
+                          : user.email.charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex gap-2 w-full">
+                  <label
+                    className={cn(
+                      "flex-1 flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg border cursor-pointer transition-colors",
+                      isDark
+                        ? "border-white/[0.04] text-zinc-300 hover:bg-[#232323]"
+                        : "border-slate-300 text-zinc-400 hover:bg-slate-50"
+                    )}
+                  >
+                    <Upload className="w-4 h-4" />
+                    Upload
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleAvatarUpload(file);
+                      }}
                     />
-                  ) : (
-                    <span className="text-2xl font-bold text-white bg-gradient-to-br from-green-500 to-teal-600 w-full h-full flex items-center justify-center">
-                      {user.fullName
-                        ? user.fullName.charAt(0).toUpperCase()
-                        : user.email.charAt(0).toUpperCase()}
-                    </span>
+                  </label>
+                  {user.avatarPath && (
+                    <button
+                      onClick={handleAvatarDelete}
+                      className={cn(
+                        "flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg border transition-colors",
+                        isDark
+                          ? "border-white/[0.04] text-red-400 hover:bg-[#232323]"
+                          : "border-slate-300 text-red-500 hover:bg-slate-50"
+                      )}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   )}
                 </div>
               </div>
-              <div className="flex gap-2">
-                <label
+            </Section>
+
+            {/* Info Section */}
+            <Section title="Information" isDark={isDark}>
+              <Field label="Full Name" isDark={isDark}>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Your name"
                   className={cn(
-                    "flex items-center gap-2 px-3 py-2 text-sm rounded-lg border cursor-pointer transition-colors",
+                    "w-full px-3 py-2 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
                     isDark
-                      ? "border-white/[0.04] text-zinc-300 hover:bg-[#232323]"
-                      : "border-slate-300 text-zinc-400 hover:bg-slate-50"
+                      ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
+                      : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
+                  )}
+                />
+              </Field>
+              <Field label="Email" isDark={isDark}>
+                <input
+                  type="email"
+                  value={user.email}
+                  disabled
+                  className={cn(
+                    "w-full px-3 py-2 text-sm rounded-lg border cursor-not-allowed",
+                    isDark
+                      ? "bg-[#1A1A1A] border-white/[0.04] text-zinc-400"
+                      : "bg-slate-50 border-slate-200 text-zinc-500"
+                  )}
+                />
+              </Field>
+              <button
+                onClick={handleSaveProfile}
+                disabled={isSaving}
+                className={cn(
+                  "w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors",
+                  isSaving
+                    ? "bg-blue-400 cursor-not-allowed"
+                    : "bg-blue-600 hover:bg-blue-700"
+                )}
+              >
+                <Save className="w-4 h-4" />
+                {isSaving ? "Saving..." : "Save Info"}
+              </button>
+            </Section>
+
+            {/* Storage Section */}
+            <Section title="Storage" isDark={isDark}>
+              <div className="space-y-3">
+                <div className="flex justify-between text-sm">
+                  <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
+                    {formatFileSize(storageUsed)} used
+                  </span>
+                  <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
+                    {formatFileSize(storageLimit)} total
+                  </span>
+                </div>
+                <div
+                  className={cn(
+                    "h-2.5 rounded-full overflow-hidden",
+                    isDark ? "bg-[#232323]" : "bg-slate-200"
                   )}
                 >
-                  <Upload className="w-4 h-4" />
-                  Upload
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleAvatarUpload(file);
-                    }}
-                  />
-                </label>
-                {user.avatarPath && (
-                  <button
-                    onClick={handleAvatarDelete}
+                  <div
                     className={cn(
-                      "flex items-center gap-2 px-3 py-2 text-sm rounded-lg border transition-colors",
-                      isDark
-                        ? "border-white/[0.04] text-red-400 hover:bg-[#232323]"
-                        : "border-slate-300 text-red-500 hover:bg-slate-50"
+                      "h-full transition-all duration-300",
+                      storagePercentage > 90
+                        ? "bg-red-500"
+                        : storagePercentage > 70
+                        ? "bg-yellow-500"
+                        : "bg-blue-500"
                     )}
+                    style={{ width: `${Math.min(storagePercentage, 100)}%` }}
+                  />
+                </div>
+              </div>
+            </Section>
+          </div>
+
+          {/* RIGHT COLUMN */}
+          <div className="space-y-6">
+            <Section title="Google Calendar" isDark={isDark}>
+              <div className={cn("rounded-xl border p-4", isDark ? "border-white/[0.06] bg-[#232323]" : "border-slate-200 bg-slate-50")}>
+                <div className="flex items-start gap-3">
+                  <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center", isDark ? "bg-blue-500/15 text-blue-400" : "bg-blue-100 text-blue-600")}>
+                    <Cloud className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">Akun Google</p>
+                    {googleStatus?.connected ? (
+                      <p className="mt-1 text-xs text-green-500 truncate">Terhubung{googleStatus.accountEmail ? `: ${googleStatus.accountEmail}` : ""}</p>
+                    ) : googleStatus?.configured === false ? (
+                      <p className="mt-1 text-xs text-amber-500">OAuth Google belum dikonfigurasi oleh admin.</p>
+                    ) : (
+                      <p className="mt-1 text-xs opacity-60">Belum terhubung. Login sekali untuk sinkronisasi.</p>
+                    )}
+                  </div>
+                </div>
+
+                {googleStatus?.connected ? (
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    <button onClick={async () => { const r = await fetch('/api/calendar/google/sync', { method: 'POST', credentials: 'include' }).then(v => v.json()).catch(() => ({ success: false, error: 'Sync gagal' })); if (r.success) toast.success('Google sinkron', `${r.data.importedCalendars} kalender, ${r.data.importedEvents} event diperbarui.`); else toast.error('Sinkronisasi gagal', r.error); }} className="h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4"/>Sync Now</button>
+                    <button onClick={disconnectGoogle} className="h-10 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 text-sm font-medium">Putuskan</button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={connectGoogle}
+                    disabled={connectingGoogle || googleStatus?.configured === false}
+                    className="mt-4 w-full h-10 rounded-lg bg-blue-600 disabled:opacity-40 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    Remove
+                    {connectingGoogle ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
+                    {googleStatus?.configured === false ? "OAuth belum disetel" : "Connect Google"}
                   </button>
                 )}
               </div>
-            </div>
-          </Section>
+            </Section>
 
-          {/* Info Section */}
-          <Section title="Information" isDark={isDark}>
-            <Field label="Full Name" isDark={isDark}>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Your name"
-                className={cn(
-                  "w-full px-3 py-2 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
-                  isDark
-                    ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
-                    : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
+            {/* Password Section */}
+            <Section title="Change Password" isDark={isDark}>
+              <Field label="Current Password" isDark={isDark}>
+                <div className="relative">
+                  <input
+                    type={showCurrentPassword ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Current password"
+                    className={cn(
+                      "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
+                      isDark
+                        ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
+                        : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                    className={cn(
+                      "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
+                      isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
+                    )}
+                  >
+                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </Field>
+              <Field label="New Password" isDark={isDark}>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="New password (min. 6 characters)"
+                    className={cn(
+                      "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
+                      isDark
+                        ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
+                        : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword(!showNewPassword)}
+                    className={cn(
+                      "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
+                      isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
+                    )}
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </Field>
+              <Field label="Confirm New Password" isDark={isDark}>
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm new password"
+                    className={cn(
+                      "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
+                      confirmPassword &&
+                        (newPassword === confirmPassword
+                          ? "border-green-500 focus:ring-green-500"
+                          : "border-red-500 focus:ring-red-500"),
+                      isDark
+                        ? "bg-[#232323] text-white placeholder:text-zinc-500"
+                        : "bg-white text-slate-900 placeholder:text-zinc-400",
+                      !confirmPassword && (isDark ? "border-white/[0.04]" : "border-slate-300")
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className={cn(
+                      "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
+                      isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
+                    )}
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {confirmPassword && (
+                  <p className={cn(
+                    "flex items-center gap-1.5 mt-1.5 text-xs",
+                    newPassword === confirmPassword ? "text-green-500" : "text-red-500"
+                  )}>
+                    {newPassword === confirmPassword ? (
+                      <><Check className="w-3.5 h-3.5" /> Passwords match</>
+                    ) : (
+                      <><X className="w-3.5 h-3.5" /> Passwords do not match</>
+                    )}
+                  </p>
                 )}
-              />
-            </Field>
-            <Field label="Email" isDark={isDark}>
-              <input
-                type="email"
-                value={user.email}
-                disabled
+              </Field>
+              <button
+                onClick={handleChangePassword}
+                disabled={isSaving}
                 className={cn(
-                  "w-full px-3 py-2 text-sm rounded-lg border cursor-not-allowed",
-                  isDark
-                    ? "bg-[#1A1A1A] border-white/[0.04] text-zinc-400"
-                    : "bg-slate-50 border-slate-200 text-zinc-500"
-                )}
-              />
-            </Field>
-            <button
-              onClick={handleSaveProfile}
-              disabled={isSaving}
-              className={cn(
-                "flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors",
-                isSaving
-                  ? "bg-blue-400 cursor-not-allowed"
-                  : "bg-blue-600 hover:bg-blue-700"
-              )}
-            >
-              <Save className="w-4 h-4" />
-              {isSaving ? "Saving..." : "Save Info"}
-            </button>
-          </Section>
-
-          {/* Password Section */}
-          <Section title="Change Password" isDark={isDark}>
-            <Field label="Current Password" isDark={isDark}>
-              <div className="relative">
-                <input
-                  type={showCurrentPassword ? "text" : "password"}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Current password"
-                  className={cn(
-                    "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
-                    isDark
-                      ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
-                      : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
-                  )}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                  className={cn(
-                    "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
-                    isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
-                  )}
-                >
-                  {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </Field>
-            <Field label="New Password" isDark={isDark}>
-              <div className="relative">
-                <input
-                  type={showNewPassword ? "text" : "password"}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="New password (min. 6 characters)"
-                  className={cn(
-                    "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
-                    isDark
-                      ? "bg-[#232323] border-white/[0.04] text-white placeholder:text-zinc-500"
-                      : "bg-white border-slate-300 text-slate-900 placeholder:text-zinc-400"
-                  )}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword(!showNewPassword)}
-                  className={cn(
-                    "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
-                    isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
-                  )}
-                >
-                  {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </Field>
-            <Field label="Confirm New Password" isDark={isDark}>
-              <div className="relative">
-                <input
-                  type={showConfirmPassword ? "text" : "password"}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Confirm new password"
-                  className={cn(
-                    "w-full px-3 py-2 pr-10 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500",
-                    confirmPassword &&
-                      (newPassword === confirmPassword
-                        ? "border-green-500 focus:ring-green-500"
-                        : "border-red-500 focus:ring-red-500"),
-                    isDark
-                      ? "bg-[#232323] text-white placeholder:text-zinc-500"
-                      : "bg-white text-slate-900 placeholder:text-zinc-400",
-                    !confirmPassword && (isDark ? "border-white/[0.04]" : "border-slate-300")
-                  )}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className={cn(
-                    "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors",
-                    isDark ? "text-zinc-400 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-400"
-                  )}
-                >
-                  {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {confirmPassword && (
-                <p className={cn(
-                  "flex items-center gap-1.5 mt-1.5 text-xs",
-                  newPassword === confirmPassword ? "text-green-500" : "text-red-500"
-                )}>
-                  {newPassword === confirmPassword ? (
-                    <><Check className="w-3.5 h-3.5" /> Passwords match</>
-                  ) : (
-                    <><X className="w-3.5 h-3.5" /> Passwords do not match</>
-                  )}
-                </p>
-              )}
-            </Field>
-            <button
-              onClick={handleChangePassword}
-              disabled={isSaving}
-              className={cn(
-                "flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors",
-                isSaving
-                  ? "bg-blue-400 cursor-not-allowed"
-                  : "bg-blue-600 hover:bg-blue-700"
-              )}
-            >
-              <Lock className="w-4 h-4" />
-              Change Password
-            </button>
-          </Section>
-
-          {/* Connected Devices (Android) */}
-          <ConnectedDevicesSection isDark={isDark} />
-
-          {/* Storage Section */}
-          <Section title="Storage" isDark={isDark}>
-            <div className="space-y-3">
-              <div className="flex justify-between text-sm">
-                <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
-                  {formatFileSize(storageUsed)} used
-                </span>
-                <span className={isDark ? "text-zinc-400" : "text-zinc-500"}>
-                  {formatFileSize(storageLimit)} total
-                </span>
-              </div>
-              <div
-                className={cn(
-                  "h-2.5 rounded-full overflow-hidden",
-                  isDark ? "bg-[#232323]" : "bg-slate-200"
+                  "w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors",
+                  isSaving
+                    ? "bg-blue-400 cursor-not-allowed"
+                    : "bg-blue-600 hover:bg-blue-700"
                 )}
               >
-                <div
-                  className={cn(
-                    "h-full transition-all duration-300",
-                    storagePercentage > 90
-                      ? "bg-red-500"
-                      : storagePercentage > 70
-                      ? "bg-yellow-500"
-                      : "bg-blue-500"
-                  )}
-                  style={{ width: `${Math.min(storagePercentage, 100)}%` }}
-                />
-              </div>
-            </div>
-          </Section>
+                <Lock className="w-4 h-4" />
+                Change Password
+              </button>
+            </Section>
+
+            {/* Connected Devices (Android) */}
+            <ConnectedDevicesSection isDark={isDark} />
+          </div>
 
         </div>
       </div>

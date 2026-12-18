@@ -36,6 +36,19 @@ pub struct TokenQuery {
     pub token: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/files/create",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 409, description = "Konflik (nama sudah dipakai)", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -90,13 +103,17 @@ pub async fn create(
                 Some(_) => {}
             }
             // owner = folder.ownerId ?? user.id
-            owner_id = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-                .bind(pid)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?
-                .map(|r| r.get::<String, _>("ownerId"))
-                .unwrap_or_else(|| user.id.clone());
+            owner_id = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+            } else {
+                "SELECT ownerId FROM Folder WHERE id = ?"
+            })
+            .bind(pid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?
+            .map(|r| r.get::<String, _>("ownerId"))
+            .unwrap_or_else(|| user.id.clone());
         } else {
             owner_id = user.id.clone();
         }
@@ -147,11 +164,18 @@ pub async fn create(
 
     // 8. baris File (storageLocation & contentHash tidak diisi — ikut lama)
     let id = crate::util::new_id();
-    sqlx::query(
+    // Waktu: String ISO (`prisma_now`) untuk kedua backend — SQL PG memakai
+    // cast `$n::timestamptz` sehingga bind text diterima.
+    let now = crate::db::prisma_now();
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"File\" (\"id\", \"name\", \"folderId\", \"ownerId\", \"filePath\", \"mimeType\", \"fileSize\", \
+         \"isStarred\", \"isTrashed\", \"contentHash\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, false, false, NULL, $8::timestamptz, $9::timestamptz)"
+    } else {
         "INSERT INTO File (id, name, folderId, ownerId, filePath, mimeType, fileSize, \
          isStarred, isTrashed, contentHash, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)"
+    })
     .bind(&id)
     .bind(&final_name)
     .bind(folder_id.as_deref())
@@ -159,8 +183,8 @@ pub async fn create(
     .bind(&rel_path)
     .bind(&mime)
     .bind(bytes.len() as i64)
-    .bind(crate::db::prisma_now())
-    .bind(crate::db::prisma_now())
+    .bind(now.as_str())
+    .bind(now.as_str())
     .execute(&state.db)
     .await
     .map_err(|e| {

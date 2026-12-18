@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test `PUT /api/files/{fileId}/content` — mirror
 //! `app/api/files/[fileId]/content/route.ts`: simpan teks dengan guard izin,
 //! concurrency `updatedAt`, kuota delta, backup jadi FileVersion (path unik),
@@ -21,18 +22,20 @@ use tower::ServiceExt;
 fn test_config(db_path: PathBuf) -> Config {
     Config {
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+        database_url: format!("file:{}", db_path.display()),
         database_path: db_path,
         upload_dir: std::env::temp_dir().join("ravaa-test-uploads"),
         static_dir: std::env::temp_dir().join("ravaa-test-dist-missing"),
         port: 0,
         is_production: false,
-        app_url: None,
         trash_retention_days: 30,
         max_login_attempts: 5,
         login_lockout_minutes: 15,
         cors_origins: CorsOrigins::Any,
         // Body PUT content bisa > 1 MB (uji 413 di level route, bukan layer).
-        max_body_size: 4 * 1024 * 1024,
+        // Middleware limit > route limit agar route bisa handle 413 dengan JSON proper.
+        max_body_size: 10 * 1024 * 1024,
+        db_max_connections: 4,
     }
 }
 

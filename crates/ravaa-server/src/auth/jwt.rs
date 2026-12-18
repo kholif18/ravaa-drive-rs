@@ -17,6 +17,14 @@ pub struct DriveClaims {
     pub exp: u64,
 }
 
+pub fn encoding_key(secret: &[u8]) -> EncodingKey {
+    EncodingKey::from_secret(secret).expect("valid secret")
+}
+
+pub fn decoding_key(secret: &[u8]) -> DecodingKey {
+    DecodingKey::from_secret(secret).expect("valid secret")
+}
+
 pub fn sign(secret: &[u8], id: &str, email: &str, role: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -32,7 +40,7 @@ pub fn sign(secret: &[u8], id: &str, email: &str, role: &str) -> String {
     encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(secret),
+        &encoding_key(secret),
     )
     .expect("JWT sign tidak bisa gagal (HS256)")
 }
@@ -41,7 +49,7 @@ pub fn verify(secret: &[u8], token: &str) -> Option<DriveClaims> {
     let mut validation = Validation::new(Algorithm::HS256);
     // Token lama (jose) juga punya iat — wajib ada, cegah token tanpa expiry.
     validation.required_spec_claims.insert("exp".to_string());
-    decode::<DriveClaims>(token, &DecodingKey::from_secret(secret), &validation)
+    decode::<DriveClaims>(token, &decoding_key(secret), &validation)
         .ok()
         .map(|d| d.claims)
 }
@@ -84,7 +92,7 @@ mod tests {
         let token = encode(
             &Header::new(Algorithm::HS256),
             &expired,
-            &EncodingKey::from_secret(secret),
+            &crate::auth::jwt::encoding_key(secret),
         )
         .unwrap();
         assert!(verify(secret, &token).is_none());

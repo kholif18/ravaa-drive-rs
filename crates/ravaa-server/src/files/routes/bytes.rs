@@ -57,10 +57,14 @@ async fn check_access(
     q: &BytesQuery,
     for_download: bool,
 ) -> bool {
-    let file = match sqlx::query("SELECT ownerId, folderId, isTrashed FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
+    let file = match sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\", \"folderId\", \"isTrashed\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId, folderId, isTrashed FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
     {
         Ok(Some(r)) => r,
         _ => return false,
@@ -123,11 +127,15 @@ async fn check_access(
 
     // 3. share sesi: file langsung ATAU folder (leluhur) terbagikan
     if let Some(user) = &session {
-        let direct = sqlx::query(
+        let direct = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Share\" \
+             WHERE \"shareableType\" = 'file' AND \"shareableId\" = $1 AND \"sharedWithId\" = $2 \
+               AND \"recipientRemovedAt\" IS NULL LIMIT 1"
+        } else {
             "SELECT id FROM Share \
              WHERE shareableType = 'file' AND shareableId = ? AND sharedWithId = ? \
-               AND recipientRemovedAt IS NULL LIMIT 1",
-        )
+               AND recipientRemovedAt IS NULL LIMIT 1"
+        })
         .bind(file_id)
         .bind(&user.id)
         .fetch_optional(&state.db)
@@ -160,12 +168,16 @@ pub(crate) async fn is_descendant(state: &AppState, folder: &str, ancestor: &str
         if id == ancestor {
             return true;
         }
-        let row = sqlx::query("SELECT parentId FROM Folder WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT parentId FROM Folder WHERE id = ?"
+        })
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
         current = row.and_then(|r| r.get::<Option<String>, _>("parentId"));
         depth += 1;
     }
@@ -183,11 +195,15 @@ fn auth_gate(headers: &HeaderMap, q: &BytesQuery) -> ApiResult<()> {
 }
 
 async fn load_file(state: &AppState, file_id: &str) -> ApiResult<(String, String, i64)> {
-    let row = sqlx::query("SELECT name, mimeType, fileSize FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"name\", \"mimeType\", \"fileSize\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT name, mimeType, fileSize FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let Some(row) = row else {
         return Err(ApiError::not_found("File not found"));
     };
@@ -204,10 +220,14 @@ fn server_error() -> Response {
 
 /// Buka handle byte file (lokasi default bila `storageLocation` null).
 async fn open_bytes(state: &AppState, file_id: &str) -> Result<tokio::fs::File, Response> {
-    let row = match sqlx::query("SELECT filePath, storageLocation FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
+    let row = match sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"filePath\", \"storageLocation\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT filePath, storageLocation FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
     {
         Ok(Some(r)) => r,
         _ => return Err(server_error()),
@@ -255,6 +275,17 @@ pub(crate) async fn stream(file: tokio::fs::File, offset: u64, len: Option<u64>)
 }
 
 /// `GET /api/files/{fileId}/download` — lampiran (tanpa Range/ETag).
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/download",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn download(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -318,6 +349,17 @@ pub(crate) fn encode_uri_component_char(c: char) -> String {
 }
 
 /// `GET /api/files/{fileId}/raw` — tampilan inline (ETag/304/Range).
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/raw",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn raw(
     State(state): State<AppState>,
     headers: HeaderMap,

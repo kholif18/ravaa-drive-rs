@@ -1,0 +1,436 @@
+//! Migration tool: SQLite → PostgreSQL data migration.
+//!
+//! Usage: `ravaa-drive migrate-to-postgres --sqlite-path <path> --postgres-url <url>`
+//!
+//! This tool copies all data from a SQLite database to a PostgreSQL database,
+//! preserving IDs, timestamps, and relationships.
+//!
+//! Only compiled with the `postgres` feature.
+
+#[cfg(feature = "postgres")]
+use anyhow::{Context, Result};
+#[cfg(feature = "postgres")]
+use chrono::TimeZone;
+#[cfg(feature = "postgres")]
+use clap::Parser;
+#[cfg(feature = "postgres")]
+use sqlx::{postgres::PgPool, Row, SqlitePool};
+#[cfg(feature = "postgres")]
+use std::path::Path;
+#[cfg(feature = "postgres")]
+use tracing::{info, warn};
+
+#[cfg(feature = "postgres")]
+#[derive(Debug, Parser)]
+#[command(
+    name = "migrate-to-postgres",
+    about = "Migrate SQLite data to PostgreSQL"
+)]
+struct MigrateArgs {
+    /// Path to SQLite database file
+    #[arg(long, env = "MIGRATE_SQLITE_PATH")]
+    sqlite_path: String,
+
+    /// PostgreSQL connection URL
+    #[arg(long, env = "MIGRATE_POSTGRES_URL")]
+    postgres_url: String,
+
+    /// Skip tables (comma-separated)
+    #[arg(long, default_value = "")]
+    skip_tables: String,
+
+    /// Batch size for inserts
+    #[arg(long, default_value = "100")]
+    batch_size: usize,
+}
+
+#[cfg(feature = "postgres")]
+const MIGRATION_ORDER: &[&str] = &[
+    "User",
+    "Group",
+    "GroupMember",
+    "Folder",
+    "File",
+    "FileContentIndex",
+    "FileVersion",
+    "Share",
+    "Notebook",
+    "Note",
+    "NoteVersion",
+    "Comment",
+    "Tag",
+    "TodoList",
+    "Todo",
+    "FileComment",
+    "FileTag",
+    "UserPlugin",
+    "Activity",
+    "ApiToken",
+    "AppSettings",
+    "StorageLocation",
+];
+
+#[cfg(feature = "postgres")]
+pub async fn run_migrate() -> Result<()> {
+    let all_args: Vec<String> = std::env::args().collect();
+    // Skip binary name and subcommand
+    let args = MigrateArgs::try_parse_from(
+        std::iter::once("migrate-to-postgres".to_string()).chain(all_args.into_iter().skip(2)),
+    )?;
+
+    info!("Starting SQLite → PostgreSQL migration");
+    info!("SQLite: {}", args.sqlite_path);
+    info!("PostgreSQL: {}", mask_password(&args.postgres_url));
+    info!("Batch size: {}", args.batch_size);
+
+    let skip_tables: std::collections::HashSet<String> = args
+        .skip_tables
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Connect to SQLite
+    let sqlite_url = if args.sqlite_path.starts_with("file:") {
+        args.sqlite_path.clone()
+    } else {
+        format!("file:{}", args.sqlite_path)
+    };
+    let sqlite_pool = SqlitePool::connect(&sqlite_url)
+        .await
+        .context("Failed to connect to SQLite")?;
+
+    // Connect to PostgreSQL
+    let pg_pool = PgPool::connect(&args.postgres_url)
+        .await
+        .context("Failed to connect to PostgreSQL")?;
+
+    // Run migrations on PostgreSQL first (create tables)
+    info!("Running PostgreSQL migrations...");
+    // Kandidat path sama dengan `db::postgres` — jalankan dari root workspace
+    // (`./migrations_postgres`) ATAU dari crates/ravaa-server.
+    const MIGRATION_PATHS: &[&str] = &[
+        "./migrations_postgres",
+        "../crates/ravaa-server/migrations_postgres",
+        "crates/ravaa-server/migrations_postgres",
+    ];
+    let mut migrated = false;
+    let mut last_err = None;
+    for path in MIGRATION_PATHS {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        match sqlx::migrate::Migrator::new(Path::new(path)).await {
+            Ok(migrator) => {
+                migrator
+                    .run(&pg_pool)
+                    .await
+                    .context("Failed to run PostgreSQL migrations")?;
+                migrated = true;
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if !migrated {
+        return Err(anyhow::anyhow!(
+            "migrations_postgres tidak ditemukan: {last_err:?}"
+        ));
+    }
+
+    // Migrate each table in order
+    for table in MIGRATION_ORDER {
+        if skip_tables.contains(*table) {
+            info!("Skipping table: {}", table);
+            continue;
+        }
+
+        migrate_table(&sqlite_pool, &pg_pool, table, args.batch_size).await?;
+    }
+
+    info!("Migration completed successfully!");
+    Ok(())
+}
+
+#[cfg(feature = "postgres")]
+async fn migrate_table(
+    sqlite_pool: &SqlitePool,
+    pg_pool: &PgPool,
+    table: &str,
+    batch_size: usize,
+) -> Result<()> {
+    info!("Migrating table: {}", table);
+
+    // Get column names from SQLite
+    let columns = get_columns(sqlite_pool, table).await?;
+    if columns.is_empty() {
+        warn!("Table {} has no columns, skipping", table);
+        return Ok(());
+    }
+
+    // Count rows
+    let count: i64 = sqlx::query(&format!("SELECT COUNT(*) FROM \"{}\"", table))
+        .fetch_one(sqlite_pool)
+        .await?
+        .get(0);
+
+    if count == 0 {
+        info!("  {} rows: 0 (empty)", table);
+        return Ok(());
+    }
+
+    info!("  {} rows: {}", table, count);
+
+    // Build insert query - quote column names to preserve case for PostgreSQL
+    let column_list = columns
+        .iter()
+        .map(|c| format!("\"{}\"", c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let placeholders = columns
+        .iter()
+        .enumerate()
+        .map(|(i, _)| format!("${}", i + 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let insert_sql = format!(
+        r#"INSERT INTO "{}" ({}) VALUES ({}) ON CONFLICT DO NOTHING"#,
+        table, column_list, placeholders
+    );
+
+    // Migrate in batches
+    let mut offset = 0;
+    let mut migrated = 0;
+
+    loop {
+        let rows = sqlx::query(&format!(
+            r#"SELECT {} FROM "{}" LIMIT {} OFFSET {}"#,
+            column_list, table, batch_size, offset
+        ))
+        .fetch_all(sqlite_pool)
+        .await?;
+
+        if rows.is_empty() {
+            break;
+        }
+
+        let mut tx = pg_pool.begin().await?;
+
+        for (row_idx, row) in rows.iter().enumerate() {
+            let mut query = sqlx::query(&insert_sql);
+            for col in columns.iter() {
+                query = bind_value_from_sqlite_row(query, row, col)?;
+            }
+            if let Err(e) = query.execute(&mut *tx).await {
+                eprintln!(
+                    "ERROR: table={} row={} columns={:?}",
+                    table, row_idx, columns
+                );
+                eprintln!("INSERT SQL: {}", insert_sql);
+                return Err(e.into());
+            }
+        }
+
+        tx.commit().await?;
+
+        migrated += rows.len();
+        offset += batch_size;
+
+        if migrated % 1000 == 0 {
+            info!("  {} migrated: {} / {}", table, migrated, count);
+        }
+    }
+
+    info!("  {} completed: {} rows", table, migrated);
+    Ok(())
+}
+
+#[cfg(feature = "postgres")]
+async fn get_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
+    let rows = sqlx::query(&format!("PRAGMA table_info(\"{}\")", table))
+        .fetch_all(pool)
+        .await?;
+
+    let mut columns = Vec::new();
+    for row in rows {
+        let name: String = row.get("name");
+        columns.push(name);
+    }
+    Ok(columns)
+}
+
+#[cfg(feature = "postgres")]
+fn bind_value_from_sqlite_row<'q>(
+    query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    row: &sqlx::sqlite::SqliteRow,
+    column: &str,
+) -> Result<sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>> {
+    // Known boolean columns (SQLite stores as INTEGER 0/1)
+    const BOOL_COLUMNS: &[&str] = &[
+        "isActive",
+        "isStarred",
+        "isTrashed",
+        "isDefault",
+        "enabled",
+        "isCompleted",
+        "allowDownload",
+        "isPinned",
+        "isStarred",
+    ];
+
+    // Known datetime columns (SQLite stores as TEXT)
+    const DATETIME_COLUMNS: &[&str] = &[
+        "createdAt",
+        "updatedAt",
+        "lastUsedAt",
+        "expiresAt",
+        "revokedAt",
+        "dueAt",
+        "recipientRemovedAt",
+        "dueDate",
+    ];
+
+    // Known BIGINT columns (SQLite stores as INTEGER)
+    const BIGINT_COLUMNS: &[&str] = &[
+        "position",
+        "maxViews",
+        "viewCount",
+        "fileSize",
+        "storageLimit",
+        "storageUsed",
+    ];
+
+    // Known ID columns (ends with Id, or is "id") - TEXT in PostgreSQL (CUID)
+    fn is_id_column(col: &str) -> bool {
+        col == "id" || col.ends_with("Id") || col.ends_with("id")
+    }
+
+    // Try boolean first for known boolean columns
+    if BOOL_COLUMNS.contains(&column) {
+        if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
+            let b = v.map(|n| n != 0);
+            return Ok(query.bind(b));
+        }
+        if let Ok(v) = row.try_get::<Option<bool>, _>(column) {
+            return Ok(query.bind(v));
+        }
+        // NULL - bind as NULL bool
+        return Ok(query.bind(Option::<bool>::None));
+    }
+
+    // Try datetime for known datetime columns
+    if DATETIME_COLUMNS.contains(&column) {
+        // Try as String first (ISO 8601 format)
+        if let Ok(v) = row.try_get::<Option<String>, _>(column) {
+            if let Some(s) = v {
+                if !s.is_empty() {
+                    // Parse various datetime formats
+                    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s) {
+                        return Ok(query.bind(dt.with_timezone(&chrono::Utc)));
+                    }
+                    // Try without timezone
+                    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S") {
+                        return Ok(query.bind(dt.and_utc()));
+                    }
+                    if let Ok(dt) =
+                        chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S%.3f")
+                    {
+                        return Ok(query.bind(dt.and_utc()));
+                    }
+                    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S") {
+                        return Ok(query.bind(dt.and_utc()));
+                    }
+                }
+            }
+            // Empty string or NULL - bind as NULL timestamp
+            return Ok(query.bind(Option::<chrono::DateTime<chrono::Utc>>::None));
+        }
+        // Try as i64 (Unix timestamp in milliseconds)
+        if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
+            if let Some(ms) = v {
+                if let Some(dt) = chrono::Utc.timestamp_millis_opt(ms).single() {
+                    return Ok(query.bind(dt));
+                }
+            }
+            // NULL - bind as NULL timestamp
+            return Ok(query.bind(Option::<chrono::DateTime<chrono::Utc>>::None));
+        }
+        // Column not found or other type - bind as NULL timestamp
+        return Ok(query.bind(Option::<chrono::DateTime<chrono::Utc>>::None));
+    }
+
+    // Try BIGINT for known bigint columns
+    if BIGINT_COLUMNS.contains(&column) {
+        if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
+            return Ok(query.bind(v));
+        }
+        // Try as string (in case it's stored as text)
+        if let Ok(v) = row.try_get::<Option<String>, _>(column) {
+            if let Some(s) = v {
+                if let Ok(n) = s.parse::<i64>() {
+                    return Ok(query.bind(Some(n)));
+                }
+            }
+            return Ok(query.bind(Option::<i64>::None));
+        }
+        return Ok(query.bind(Option::<i64>::None));
+    }
+
+    // For ID columns (ends with Id), try String first to preserve CUID format
+    if is_id_column(column) {
+        if let Ok(v) = row.try_get::<Option<String>, _>(column) {
+            return Ok(query.bind(v));
+        }
+        // NULL - bind as NULL TEXT
+        return Ok(query.bind(Option::<String>::None));
+    }
+
+    // Try each type in order of likelihood
+    // Use try_get to avoid panics on type mismatch
+    // Try String first for text columns, then i64 for numeric
+
+    if let Ok(v) = row.try_get::<Option<String>, _>(column) {
+        return Ok(query.bind(v));
+    }
+    if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
+        return Ok(query.bind(v));
+    }
+    if let Ok(v) = row.try_get::<Option<bool>, _>(column) {
+        return Ok(query.bind(v));
+    }
+    if let Ok(v) = row.try_get::<Option<f64>, _>(column) {
+        return Ok(query.bind(v));
+    }
+    if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(column) {
+        return Ok(query.bind(v));
+    }
+
+    // Fallback: try to get as string
+    if let Ok(v) = row.try_get::<String, _>(column) {
+        return Ok(query.bind(v));
+    }
+
+    // Last resort: NULL as TEXT
+    Ok(query.bind(Option::<String>::None))
+}
+
+#[cfg(feature = "postgres")]
+fn mask_password(url: &str) -> String {
+    if let Some(at_pos) = url.find('@') {
+        if let Some(colon_pos) = url[..at_pos].rfind(':') {
+            let mut masked = String::new();
+            masked.push_str(&url[..colon_pos + 1]);
+            masked.push_str("****");
+            masked.push_str(&url[at_pos..]);
+            return masked;
+        }
+    }
+    url.to_string()
+}
+
+/// Stub for when postgres feature is not enabled
+#[cfg(not(feature = "postgres"))]
+pub async fn run_migrate() -> anyhow::Result<()> {
+    anyhow::bail!("Migration tool requires 'postgres' feature. Build with --features postgres");
+}

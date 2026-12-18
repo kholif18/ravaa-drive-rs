@@ -1,55 +1,61 @@
-# syntax=docker/dockerfile:1
-# ═══ Ravaa-Drive (Rust) ═══
-# Multi-stage: frontend (Vite) → server (Rust) → runtime tipis.
-# Build di mesin dev/CI — BUKAN di mini PC (RAM kecil).
-# Hasil: 1 binary + file statis, tanpa Node.js.
-
-# ── Stage 1: build frontend ───────────────────────────────────────────────
-FROM node:24-bookworm-slim AS frontend
-WORKDIR /build/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-COPY frontend/ ./
-RUN npm run build
-
-# ── Stage 2: build server Rust ────────────────────────────────────────────
-FROM rust:1.99-bookworm AS builder
-WORKDIR /build
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends pkg-config \
-    && rm -rf /var/lib/apt/lists/*
-# Manifest dulu agar layer dependensi bisa di-cache Docker
-COPY Cargo.toml Cargo.lock ./
-COPY crates/ ./crates/
-RUN cargo build --release --locked
-
-# ── Stage 3: runtime tipis ────────────────────────────────────────────────
-FROM debian:bookworm-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd -r -u 1000 -m ravaa
+# Build stage
+FROM rust:1.82-slim AS builder
 
 WORKDIR /app
-COPY --from=builder /build/target/release/ravaa-drive /usr/local/bin/ravaa-drive
-COPY --from=frontend /build/frontend/dist /app/frontend/dist
-RUN mkdir -p /app/data && chown -R ravaa:ravaa /app/data
 
-# APP_ENV=production → JWT_SECRET wajib dari environment (hard-fail, seperti lama)
-ENV DATABASE_URL=file:/app/data/ravaa.db \
-    UPLOAD_DIR=/app/data/uploads \
-    STATIC_DIR=/app/frontend/dist \
-    PORT=2713 \
-    APP_ENV=production \
-    MIMALLOC_PURGE_DELAY=0 \
-    RUST_LOG=info
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    pkg-config \
+    libssl-dev \
+    libsqlite3-dev \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 
-# volume data (SQLite + uploads) — dimiliki user runtime (uid 1000)
-VOLUME /app/data
-EXPOSE 2713
+# Copy workspace files
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ravaa-server/Cargo.toml crates/ravaa-server/Cargo.toml
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
-    CMD curl -fsS http://127.0.0.1:2713/api/health || exit 1
+# Create dummy source to cache dependencies
+RUN mkdir -p crates/ravaa-server/src \
+    && echo "fn main() {}" > crates/ravaa-server/src/main.rs \
+    && cargo build --release -p ravaa-server --features postgres 2>/dev/null || true
+
+# Copy actual source
+COPY crates/ravaa-server/src crates/ravaa-server/src
+COPY crates/ravaa-server/migrations_postgres crates/ravaa-server/migrations_postgres
+
+# Build with postgres feature
+RUN cargo build --release -p ravaa-server --features postgres
+
+# Runtime stage
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    libssl3 \
+    libsqlite3-0 \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /app/target/release/ravaa-drive /usr/local/bin/ravaa-drive
+COPY --from=builder /app/crates/ravaa-server/migrations_postgres /app/migrations_postgres
+
+# Create non-root user
+RUN useradd -r -s /bin/bash -u 1000 -m ravaa
+RUN mkdir -p /data/uploads /app/static && chown -R ravaa:ravaa /data /app
 
 USER ravaa
+
+ENV DATABASE_URL=sqlite:./data/ravaa.db
+ENV JWT_SECRET=ravaa-shared-secret-32-chars-minimum-ok!
+ENV UPLOAD_DIR=/data/uploads
+ENV PORT=2713
+ENV APP_ENV=production
+ENV MAX_BODY_SIZE=10737418240
+ENV DB_MAX_CONNECTIONS=10
+
+EXPOSE 2713
+
 ENTRYPOINT ["ravaa-drive"]

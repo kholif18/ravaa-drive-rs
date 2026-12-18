@@ -25,6 +25,8 @@ use crate::error::ApiError;
 use crate::files::lifecycle::prune_old_versions;
 use crate::files::permission::{can_edit_file, can_view_file};
 use crate::files::routes::content::is_file_inside_folder;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::files::storage;
 use crate::state::AppState;
 use crate::util::new_id;
@@ -104,7 +106,7 @@ pub fn create_wopi_token(
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(&secret),
+        &crate::auth::jwt::encoding_key(&secret),
     )
     .map_err(|e| {
         tracing::error!(error = %e, "wopi: sign token");
@@ -122,7 +124,7 @@ pub fn verify_wopi_token(state: &AppState, token: &str) -> Option<WopiClaims> {
     let secret = wopi_secret(state)?;
     let data = jsonwebtoken::decode::<WopiClaims>(
         token,
-        &jsonwebtoken::DecodingKey::from_secret(&secret),
+        &crate::auth::jwt::decoding_key(&secret),
         &jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256),
     )
     .ok()?;
@@ -136,6 +138,19 @@ pub struct WopiPermission {
     pub can_edit: bool,
 }
 
+/// Baca kolom datetime nullable → `Option<String>` ISO-8601.
+/// SQLite menyimpan TEXT; PostgreSQL TIMESTAMPTZ di-decode sebagai `DateTime`.
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+fn dt_opt(r: &sqlx::sqlite::SqliteRow, col: &str) -> Option<String> {
+    r.get::<Option<String>, _>(col)
+}
+
+#[cfg(feature = "postgres")]
+fn dt_opt(r: &sqlx::postgres::PgRow, col: &str) -> Option<String> {
+    r.get::<Option<chrono::DateTime<chrono::Utc>>, _>(col)
+        .map(pg_dt_str)
+}
+
 /// Izin untuk sesi WOPI: pemilik/share per-user (via `userId`) ATAU share
 /// token publik. Mirror `resolveWopiPermission` — memakai helper izin yang
 /// sama dengan route raw/download sehingga hak office = hak sisa aplikasi.
@@ -145,10 +160,14 @@ pub async fn resolve_wopi_permission(
     user_id: Option<&str>,
     share_token: Option<&str>,
 ) -> Result<WopiPermission, sqlx::Error> {
-    let row = sqlx::query("SELECT isTrashed FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"isTrashed\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT isTrashed FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(row) = row else {
         return Ok(WopiPermission::default());
     };
@@ -164,16 +183,18 @@ pub async fn resolve_wopi_permission(
     }
 
     if let Some(tok) = share_token {
-        let share = sqlx::query(
-            "SELECT permission, shareableType, shareableId, expiresAt FROM Share WHERE shareToken = ?",
-        )
+        let share = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"permission\", \"shareableType\", \"shareableId\", \"expiresAt\" FROM \"Share\" WHERE \"shareToken\" = $1"
+        } else {
+            "SELECT permission, shareableType, shareableId, expiresAt FROM Share WHERE shareToken = ?"
+        })
         .bind(tok)
         .fetch_optional(&state.db)
         .await?;
         let Some(s) = share else {
             return Ok(WopiPermission::default());
         };
-        if let Some(exp) = s.get::<Option<String>, _>("expiresAt") {
+        if let Some(exp) = dt_opt(&s, "expiresAt") {
             if let Some(exp_dt) = parse_dt(&exp) {
                 if exp_dt < chrono::Utc::now() {
                     return Ok(WopiPermission::default());
@@ -375,6 +396,18 @@ pub struct WopiQuery {
 /// mengiklankan `SupportsLocks`/`SupportsRename`/`SupportsUserInfo`, dan
 /// PutRelativeFile (Save As) balas 501 — Collabora lalu menyembunyikan
 /// aksi itu.
+#[utoipa::path(
+    get,
+    path = "/api/wopi/files/{fileId}",
+    tag = "system",
+    summary = "WOPI CheckFileInfo (dipanggil Collabora)",
+    params(("fileId" = String, Path, description = "ID file")),
+    responses(
+        (status = 200, description = "Metadata file untuk Collabora", body = Value),
+        (status = 401, description = "access_token tidak valid", body = Value),
+        (status = 404, description = "File tidak ditemukan", body = Value)
+    )
+)]
 pub async fn check_file_info(
     State(state): State<AppState>,
     Path(file_id): Path<String>,
@@ -382,14 +415,18 @@ pub async fn check_file_info(
 ) -> WopiResult<Response> {
     let claims = require_token(&state, &file_id, &q)?;
 
-    let row = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "wopi: file lookup");
-            WopiFail::internal()
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "wopi: file lookup");
+        WopiFail::internal()
+    })?;
     let Some(row) = row else {
         return Err(WopiFail::new(StatusCode::NOT_FOUND, "File not found"));
     };
@@ -423,7 +460,9 @@ pub async fn check_file_info(
         .unwrap_or(&name);
 
     let size: i64 = row.get("fileSize");
-    let version = parse_dt(&row.get::<String, _>("updatedAt"))
+    let version = dt_opt(&row, "updatedAt")
+        .as_deref()
+        .and_then(parse_dt)
         .map(|d| d.timestamp_millis().to_string())
         .unwrap_or_default();
     let user_id = claims.user_id;
@@ -449,6 +488,16 @@ pub async fn check_file_info(
 }
 
 /// `POST /api/wopi/files/{fileId}` — lock/rename/save-as sengaja 501.
+#[utoipa::path(
+    post,
+    path = "/api/wopi/files/{fileId}",
+    tag = "system",
+    summary = "WOPI — metode POST tidak didukung",
+    params(("fileId" = String, Path, description = "ID file")),
+    responses(
+        (status = 400, description = "Metode tidak didukung", body = String)
+    )
+)]
 pub async fn check_file_info_unsupported() -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -459,6 +508,18 @@ pub async fn check_file_info_unsupported() -> Response {
 
 /// `GET /api/wopi/files/{fileId}/contents` — GetFile: stream byte ke
 /// Collabora.
+#[utoipa::path(
+    get,
+    path = "/api/wopi/files/{fileId}/contents",
+    tag = "system",
+    summary = "WOPI GetFile — isi file untuk Collabora",
+    params(("fileId" = String, Path, description = "ID file")),
+    responses(
+        (status = 200, description = "Isi file (biner)", body = String),
+        (status = 401, description = "access_token tidak valid", body = Value),
+        (status = 404, description = "File tidak ditemukan", body = Value)
+    )
+)]
 pub async fn get_contents(
     State(state): State<AppState>,
     Path(file_id): Path<String>,
@@ -481,14 +542,18 @@ pub async fn get_contents(
         return Err(WopiFail::new(StatusCode::UNAUTHORIZED, "Access denied"));
     }
 
-    let row = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "wopi: file lookup");
-            WopiFail::internal()
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "wopi: file lookup");
+        WopiFail::internal()
+    })?;
     let Some(row) = row else {
         return Err(WopiFail::new(StatusCode::NOT_FOUND, "File not found"));
     };
@@ -530,6 +595,19 @@ pub async fn get_contents(
 /// byte lama dijaga jadi FileVersion (path sendiri), file aktif ditulis
 /// in-place atomik, `fileSize`/`contentHash` diperbarui, prune maks 10
 /// versi, rollback filesystem bila transaksi DB gagal.
+#[utoipa::path(
+    put,
+    path = "/api/wopi/files/{fileId}/contents",
+    tag = "system",
+    summary = "WOPI PutFile — simpan hasil edit dari Collabora",
+    params(("fileId" = String, Path, description = "ID file")),
+    request_body(content = String, description = "Isi file baru"),
+    responses(
+        (status = 200, description = "Tersimpan", body = Value),
+        (status = 401, description = "access_token tidak valid", body = Value),
+        (status = 404, description = "File tidak ditemukan", body = Value)
+    )
+)]
 pub async fn put_contents(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -554,14 +632,18 @@ pub async fn put_contents(
         return Err(WopiFail::new(StatusCode::UNAUTHORIZED, "Access denied"));
     }
 
-    let row = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "wopi: file lookup");
-            WopiFail::internal()
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "wopi: file lookup");
+        WopiFail::internal()
+    })?;
     let Some(row) = row else {
         return Err(WopiFail::new(StatusCode::NOT_FOUND, "File not found"));
     };
@@ -580,14 +662,18 @@ pub async fn put_contents(
     let delta = new_size - old_size;
     if delta > 0 {
         if let Some(u) = &session {
-            let owner = sqlx::query("SELECT storageUsed, storageLimit FROM User WHERE id = ?")
-                .bind(&u.id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "wopi: quota lookup");
-                    WopiFail::internal()
-                })?;
+            let owner = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"storageUsed\", \"storageLimit\" FROM \"User\" WHERE \"id\" = $1"
+            } else {
+                "SELECT storageUsed, storageLimit FROM User WHERE id = ?"
+            })
+            .bind(&u.id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "wopi: quota lookup");
+                WopiFail::internal()
+            })?;
             if let Some(o) = owner {
                 let used: i64 = o.get("storageUsed");
                 let limit: i64 = o.get("storageLimit");
@@ -657,10 +743,13 @@ pub async fn put_contents(
         WopiFail::internal()
     })?;
     let tx_result: std::result::Result<(), sqlx::Error> = async {
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "INSERT INTO \"FileVersion\" (\"id\", \"fileId\", \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\", \"createdAt\") \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)"
+        } else {
             "INSERT INTO FileVersion (id, fileId, filePath, storageLocation, fileSize, mimeType, createdAt) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
+        })
         .bind(new_id())
         .bind(&file_id)
         .bind(&version_rel)
@@ -679,7 +768,11 @@ pub async fn put_contents(
             .await
             .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
 
-        sqlx::query("UPDATE File SET fileSize = ?, contentHash = NULL, updatedAt = ? WHERE id = ?")
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"fileSize\" = $1, \"contentHash\" = NULL, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
+        } else {
+            "UPDATE File SET fileSize = ?, contentHash = NULL, updatedAt = ? WHERE id = ?"
+        })
             .bind(new_size)
             .bind(crate::db::prisma_now())
             .bind(&file_id)

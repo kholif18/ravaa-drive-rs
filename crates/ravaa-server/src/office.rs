@@ -29,6 +29,19 @@ pub struct OfficeQuery {
     pub token: Option<String>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/office/{fileId}",
+    tag = "files",
+    summary = "Launch editor office (Collabora)",
+    params(("fileId" = String, Path, description = "ID file")),
+    responses(
+        (status = 200, description = "Data pembukaan editor", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Tidak punya akses", body = Value),
+        (status = 404, description = "File tidak ditemukan", body = Value)
+    )
+)]
 pub async fn launch(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -63,14 +76,18 @@ pub async fn launch(
         }
     }
 
-    let row = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "office: file lookup");
-            ApiError::internal("Kesalahan server")
-        })?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "office: file lookup");
+        ApiError::internal("Kesalahan server")
+    })?;
     let Some(row) = row else {
         return Err(ApiError::coded(
             StatusCode::NOT_FOUND,

@@ -31,42 +31,106 @@ fn start_instant() -> &'static Instant {
 }
 
 /// `GET /api/admin/stats`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/stats",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
 
-    let total_users: i64 = count(&state, "SELECT COUNT(*) FROM User").await?;
-    let active_users: i64 = count(&state, "SELECT COUNT(*) FROM User WHERE isActive = 1").await?;
-    let total_files: i64 = count(&state, "SELECT COUNT(*) FROM File WHERE isTrashed = 0").await?;
-    let total_folders: i64 =
-        count(&state, "SELECT COUNT(*) FROM Folder WHERE isTrashed = 0").await?;
-    let total_shares: i64 =
-        count(&state, "SELECT COUNT(*) FROM Share WHERE revokedAt IS NULL").await?;
+    let total_users: i64 = count(
+        &state,
+        if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) FROM \"User\""
+        } else {
+            "SELECT COUNT(*) FROM User"
+        },
+    )
+    .await?;
+    let active_users: i64 = count(
+        &state,
+        if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) FROM \"User\" WHERE \"isActive\" = true"
+        } else {
+            "SELECT COUNT(*) FROM User WHERE isActive = 1"
+        },
+    )
+    .await?;
+    let total_files: i64 = count(
+        &state,
+        if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) FROM \"File\" WHERE \"isTrashed\" = false"
+        } else {
+            "SELECT COUNT(*) FROM File WHERE isTrashed = 0"
+        },
+    )
+    .await?;
+    let total_folders: i64 = count(
+        &state,
+        if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) FROM \"Folder\" WHERE \"isTrashed\" = false"
+        } else {
+            "SELECT COUNT(*) FROM Folder WHERE isTrashed = 0"
+        },
+    )
+    .await?;
+    let total_shares: i64 = count(
+        &state,
+        if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) FROM \"Share\" WHERE \"revokedAt\" IS NULL"
+        } else {
+            "SELECT COUNT(*) FROM Share WHERE revokedAt IS NULL"
+        },
+    )
+    .await?;
 
     // Σ storageLimit semua user (Number(BigInt) → f64, lalu dijumlah).
-    let limit_rows = sqlx::query("SELECT storageLimit FROM User")
-        .fetch_all(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin stats: limits");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let limit_rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"storageLimit\" FROM \"User\""
+    } else {
+        "SELECT storageLimit FROM User"
+    })
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin stats: limits");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let mut total_system_storage: i64 = 0;
     for r in &limit_rows {
         total_system_storage = total_system_storage.wrapping_add(r.get::<i64, _>("storageLimit"));
     }
 
+    // SUM(BIGINT) di PG → numeric; `::bigint` agar decode i64 (mirror
+    // pola `files/routes/stats.rs`).
     let file_sum: i64 = sum(
         &state,
-        "SELECT COALESCE(SUM(fileSize), 0) FROM File WHERE isTrashed = 0",
+        if cfg!(feature = "postgres") {
+            "SELECT COALESCE(SUM(\"fileSize\"), 0)::bigint FROM \"File\" WHERE \"isTrashed\" = false"
+        } else {
+            "SELECT COALESCE(SUM(fileSize), 0) FROM File WHERE isTrashed = 0"
+        },
     )
     .await?;
     let version_sum: i64 = sum(
         &state,
-        "SELECT COALESCE(SUM(v.fileSize), 0) FROM FileVersion v \
-         INNER JOIN File f ON f.id = v.fileId WHERE f.isTrashed = 0",
+        if cfg!(feature = "postgres") {
+            "SELECT COALESCE(SUM(v.\"fileSize\"), 0)::bigint FROM \"FileVersion\" v \
+             INNER JOIN \"File\" f ON f.\"id\" = v.\"fileId\" WHERE f.\"isTrashed\" = false"
+        } else {
+            "SELECT COALESCE(SUM(v.fileSize), 0) FROM FileVersion v \
+             INNER JOIN File f ON f.id = v.fileId WHERE f.isTrashed = 0"
+        },
     )
     .await?;
     let total_storage_used = file_sum + version_sum;

@@ -158,6 +158,19 @@ impl Stream for RxStream {
 }
 
 /// `POST /api/files/bulk-download`.
+#[utoipa::path(
+    post,
+    path = "/api/files/bulk-download",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn bulk_download(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -172,22 +185,30 @@ pub async fn bulk_download(
     let mut file_ids: Vec<String> = Vec::new();
     let mut folder_ids: Vec<String> = Vec::new();
     for id in &ids {
-        let is_file = sqlx::query("SELECT id FROM File WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?
-            .is_some();
+        let is_file = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id FROM File WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?
+        .is_some();
         if is_file {
             file_ids.push(id.clone());
             continue;
         }
-        let is_folder = sqlx::query("SELECT id FROM Folder WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?
-            .is_some();
+        let is_folder = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id FROM Folder WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?
+        .is_some();
         if is_folder {
             folder_ids.push(id.clone());
         }
@@ -221,10 +242,13 @@ pub async fn bulk_download(
     let mut frontier: Vec<String> = roots.iter().cloned().collect();
     while !frontier.is_empty() {
         let json = serde_json::to_string(&frontier).unwrap_or_else(|_| "[]".into());
-        let children = sqlx::query(
+        let children = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"name\", \"parentId\" FROM \"Folder\" \
+             WHERE \"parentId\" IN (SELECT json_array_elements_text($1::json))"
+        } else {
             "SELECT id, name, parentId FROM Folder \
-             WHERE parentId IN (SELECT value FROM json_each(?))",
-        )
+             WHERE parentId IN (SELECT value FROM json_each(?))"
+        })
         .bind(&json)
         .fetch_all(&state.db)
         .await
@@ -250,10 +274,13 @@ pub async fn bulk_download(
     if !roots.is_empty() {
         let json = serde_json::to_string(&roots.iter().cloned().collect::<Vec<_>>())
             .unwrap_or_else(|_| "[]".into());
-        let all = sqlx::query(
+        let all = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"name\", \"parentId\" FROM \"Folder\" \
+             WHERE \"id\" IN (SELECT json_array_elements_text($1::json))"
+        } else {
             "SELECT id, name, parentId FROM Folder \
-             WHERE id IN (SELECT value FROM json_each(?))",
-        )
+             WHERE id IN (SELECT value FROM json_each(?))"
+        })
         .bind(&json)
         .fetch_all(&state.db)
         .await
@@ -277,10 +304,13 @@ pub async fn bulk_download(
     // 4a. File terpilih langsung — kecuali sudah dalam pohon terpilih.
     if !accessible.is_empty() {
         let json = serde_json::to_string(&accessible).unwrap_or_else(|_| "[]".into());
-        let rows = sqlx::query(
+        let rows = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"name\", \"filePath\", \"storageLocation\", \"folderId\" FROM \"File\" \
+             WHERE \"id\" IN (SELECT json_array_elements_text($1::json)) AND \"isTrashed\" = false"
+        } else {
             "SELECT id, name, filePath, storageLocation, folderId FROM File \
-             WHERE id IN (SELECT value FROM json_each(?)) AND isTrashed = 0",
-        )
+             WHERE id IN (SELECT value FROM json_each(?)) AND isTrashed = 0"
+        })
         .bind(&json)
         .fetch_all(&state.db)
         .await
@@ -312,10 +342,13 @@ pub async fn bulk_download(
     if !roots.is_empty() {
         let root_vec: Vec<String> = roots.iter().cloned().collect();
         let json = serde_json::to_string(&root_vec).unwrap_or_else(|_| "[]".into());
-        let rows = sqlx::query(
+        let rows = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"name\", \"filePath\", \"storageLocation\", \"folderId\" FROM \"File\" \
+             WHERE \"folderId\" IN (SELECT json_array_elements_text($1::json)) AND \"isTrashed\" = false"
+        } else {
             "SELECT name, filePath, storageLocation, folderId FROM File \
-             WHERE folderId IN (SELECT value FROM json_each(?)) AND isTrashed = 0",
-        )
+             WHERE folderId IN (SELECT value FROM json_each(?)) AND isTrashed = 0"
+        })
         .bind(&json)
         .fetch_all(&state.db)
         .await

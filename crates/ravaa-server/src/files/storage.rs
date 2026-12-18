@@ -48,10 +48,14 @@ pub struct StorageLocation {
 /// `getStorageLocationsConfig()` — parse `AppSettings.storage_locations`;
 /// rusak/kosong → `[]` (identik: JSON.parse gagal → []).
 pub async fn storage_locations_config(state: &AppState) -> Result<Vec<StorageLocation>, String> {
-    let row = sqlx::query("SELECT value FROM AppSettings WHERE \"key\" = 'storage_locations'")
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| format!("settings read: {e}"))?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"value\" FROM \"AppSettings\" WHERE \"key\" = 'storage_locations'"
+    } else {
+        "SELECT value FROM AppSettings WHERE \"key\" = 'storage_locations'"
+    })
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| format!("settings read: {e}"))?;
     let Some(row) = row else {
         return Ok(Vec::new());
     };
@@ -79,9 +83,13 @@ pub async fn storage_locations_config(state: &AppState) -> Result<Vec<StorageLoc
 
 /// `isDefaultStorageEnabled()` — hanya nilai eksplisit `"0"` yang mematikan.
 pub async fn default_storage_enabled(state: &AppState) -> bool {
-    match sqlx::query("SELECT value FROM AppSettings WHERE \"key\" = 'default_storage_enabled'")
-        .fetch_optional(&state.db)
-        .await
+    match sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"value\" FROM \"AppSettings\" WHERE \"key\" = 'default_storage_enabled'"
+    } else {
+        "SELECT value FROM AppSettings WHERE \"key\" = 'default_storage_enabled'"
+    })
+    .fetch_optional(&state.db)
+    .await
     {
         Ok(Some(r)) => r.get::<Option<String>, _>("value").as_deref() != Some("0"),
         _ => true,
@@ -128,11 +136,15 @@ pub async fn get_folder_dir(
     let Some(folder_id) = folder_id else {
         return get_user_dir(state, owner, location_id).await;
     };
-    let row = sqlx::query("SELECT parentId, ownerId FROM Folder WHERE id = ?")
-        .bind(folder_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| format!("folder lookup: {e}"))?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"parentId\", \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT parentId, ownerId FROM Folder WHERE id = ?"
+    })
+    .bind(folder_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| format!("folder lookup: {e}"))?;
     let Some(row) = row else {
         return Err("Folder not found or access denied".into());
     };
@@ -332,13 +344,19 @@ pub async fn get_best_storage_location(state: &AppState) -> (Option<String>, Pat
 /// `calculateUserStorage(userId)` — Σ fileSize file non-trashed
 /// + Σ fileSize versi dari file non-trashed (BigInt → i64).
 pub async fn calculate_user_storage(state: &AppState, user_id: &str) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \
+           COALESCE((SELECT SUM(\"fileSize\") FROM \"File\" WHERE \"ownerId\" = $1 AND \"isTrashed\" = false), 0) + \
+           COALESCE((SELECT SUM(v.\"fileSize\") FROM \"FileVersion\" v \
+             INNER JOIN \"File\" f ON f.\"id\" = v.\"fileId\" \
+             WHERE f.\"ownerId\" = $2 AND f.\"isTrashed\" = false), 0) AS total"
+    } else {
         "SELECT \
            COALESCE((SELECT SUM(fileSize) FROM File WHERE ownerId = ? AND isTrashed = 0), 0) + \
            COALESCE((SELECT SUM(v.fileSize) FROM FileVersion v \
              INNER JOIN File f ON f.id = v.fileId \
-             WHERE f.ownerId = ? AND f.isTrashed = 0), 0) AS total",
-    )
+             WHERE f.ownerId = ? AND f.isTrashed = 0), 0) AS total"
+    })
     .bind(user_id)
     .bind(user_id)
     .fetch_one(&state.db)

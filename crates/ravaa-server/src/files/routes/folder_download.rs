@@ -66,15 +66,22 @@ async fn collect_files(
     base_path: &str,
     entries: &mut Vec<ZipEntry>,
 ) -> ApiResult<()> {
-    let folders = sqlx::query("SELECT id, name FROM Folder WHERE parentId = ?")
-        .bind(folder_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
-    let files = sqlx::query(
+    let folders = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\" FROM \"Folder\" WHERE \"parentId\" = $1"
+    } else {
+        "SELECT id, name FROM Folder WHERE parentId = ?"
+    })
+    .bind(folder_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    let files = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"filePath\", \"storageLocation\", \"name\" FROM \"File\" \
+         WHERE \"folderId\" = $1 AND \"isTrashed\" = false"
+    } else {
         "SELECT filePath, storageLocation, name FROM File \
-         WHERE folderId = ? AND isTrashed = 0",
-    )
+         WHERE folderId = ? AND isTrashed = 0"
+    })
     .bind(folder_id)
     .fetch_all(&state.db)
     .await
@@ -143,16 +150,31 @@ fn ascii_zip_name(name: &str) -> String {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/folders/{folderId}/download",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(folder_id): Path<String>,
 ) -> ApiResult<Response> {
-    let folder = sqlx::query("SELECT id, name, isTrashed FROM Folder WHERE id = ?")
-        .bind(&folder_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let folder = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\", \"isTrashed\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT id, name, isTrashed FROM Folder WHERE id = ?"
+    })
+    .bind(&folder_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let Some(folder) = folder else {
         return Err(ApiError::not_found("Folder not found"));
     };

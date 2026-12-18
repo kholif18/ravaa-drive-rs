@@ -10,6 +10,8 @@
 
 use sqlx::Row;
 
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::state::AppState;
 
 const MAX_DEPTH: i32 = 100;
@@ -51,6 +53,19 @@ fn err(status: axum::http::StatusCode, msg: &str) -> LinkError {
     (status, msg.to_string())
 }
 
+/// Baca kolom datetime nullable → `Option<String>` ISO-8601 (format Prisma).
+/// SQLite menyimpan TEXT; PostgreSQL TIMESTAMPTZ di-decode sebagai `DateTime`.
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+fn get_dt_opt(r: &sqlx::sqlite::SqliteRow, col: &str) -> Option<String> {
+    r.get::<Option<String>, _>(col)
+}
+
+#[cfg(feature = "postgres")]
+fn get_dt_opt(r: &sqlx::postgres::PgRow, col: &str) -> Option<String> {
+    r.get::<Option<chrono::DateTime<chrono::Utc>>, _>(col)
+        .map(pg_dt_str)
+}
+
 /// `validateLinkAccess(token, password?, increment = true)`.
 ///
 /// Urutan cek identik kode lama — lihat tabel di spesifikasi.
@@ -66,11 +81,15 @@ pub async fn validate_link_access(
         return Err(err(StatusCode::BAD_REQUEST, "Invalid share link"));
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"shareableType\", \"shareableId\", \"visibility\", \"sharedWithId\", \"permission\", \
+                \"passwordHash\", \"maxViews\", \"viewCount\", \"allowDownload\", \"revokedAt\", \"expiresAt\" \
+         FROM \"Share\" WHERE \"shareToken\" = $1"
+    } else {
         "SELECT id, shareableType, shareableId, visibility, sharedWithId, permission, \
                 passwordHash, maxViews, viewCount, allowDownload, revokedAt, expiresAt \
-         FROM Share WHERE shareToken = ?",
-    )
+         FROM Share WHERE shareToken = ?"
+    })
     .bind(token)
     .fetch_optional(&state.db)
     .await
@@ -112,10 +131,14 @@ pub async fn validate_link_access(
     let shareable_type: String = r.get("shareableType");
     let shareable_id: String = r.get("shareableId");
     let target_trashed = match shareable_type.as_str() {
-        "file" => match sqlx::query("SELECT isTrashed FROM File WHERE id = ?")
-            .bind(&shareable_id)
-            .fetch_optional(&state.db)
-            .await
+        "file" => match sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"isTrashed\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT isTrashed FROM File WHERE id = ?"
+        })
+        .bind(&shareable_id)
+        .fetch_optional(&state.db)
+        .await
         {
             Ok(Some(fr)) => fr.get::<bool, _>("isTrashed"),
             Ok(None) => true,
@@ -157,10 +180,14 @@ pub async fn validate_link_access(
 
     if increment {
         // Error ditelan — kode lama pakai try/catch.
-        let _ = sqlx::query("UPDATE Share SET viewCount = viewCount + 1 WHERE id = ?")
-            .bind(r.get::<String, _>("id"))
-            .execute(&state.db)
-            .await;
+        let _ = sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"Share\" SET \"viewCount\" = \"viewCount\" + 1 WHERE \"id\" = $1"
+        } else {
+            "UPDATE Share SET viewCount = viewCount + 1 WHERE id = ?"
+        })
+        .bind(r.get::<String, _>("id"))
+        .execute(&state.db)
+        .await;
     }
 
     Ok(LinkAccess {
@@ -199,11 +226,15 @@ pub async fn resolve_folder_token(
         return Err(err(StatusCode::BAD_REQUEST, "Invalid share link"));
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"permission\", \"shareableType\", \"shareableId\", \"expiresAt\", \"revokedAt\", \
+                \"maxViews\", \"viewCount\", \"passwordHash\" \
+         FROM \"Share\" WHERE \"shareToken\" = $1"
+    } else {
         "SELECT permission, shareableType, shareableId, expiresAt, revokedAt, \
                 maxViews, viewCount, passwordHash \
-         FROM Share WHERE shareToken = ?",
-    )
+         FROM Share WHERE shareToken = ?"
+    })
     .bind(token)
     .fetch_optional(&state.db)
     .await
@@ -215,10 +246,10 @@ pub async fn resolve_folder_token(
     let Some(r) = row else {
         return Err(err(StatusCode::NOT_FOUND, "Share link not found"));
     };
-    if r.get::<Option<String>, _>("revokedAt").is_some() {
+    if get_dt_opt(&r, "revokedAt").is_some() {
         return Err(err(StatusCode::GONE, "Share link revoked"));
     }
-    if let Some(exp) = r.get::<Option<String>, _>("expiresAt") {
+    if let Some(exp) = get_dt_opt(&r, "expiresAt") {
         if let Some(exp_dt) = crate::db::parse_dt(&exp) {
             if exp_dt < chrono::Utc::now() {
                 return Err(err(StatusCode::GONE, "Share link expired"));
@@ -262,15 +293,19 @@ pub async fn resolve_folder_token(
         return Err(err(StatusCode::NOT_FOUND, "Folder not found"));
     }
 
-    let owner: Option<String> = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-        .bind(folder_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!("folder lookup: {e}");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
-        })?
-        .map(|f| f.get::<String, _>("ownerId"));
+    let owner: Option<String> = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId FROM Folder WHERE id = ?"
+    })
+    .bind(folder_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("folder lookup: {e}");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+    })?
+    .map(|f| f.get::<String, _>("ownerId"));
     let Some(owner_user_id) = owner else {
         return Err(err(StatusCode::NOT_FOUND, "Folder not found"));
     };
@@ -297,10 +332,14 @@ async fn is_folder_descendant(
         if id == ancestor_id {
             return Ok(true);
         }
-        let row = sqlx::query("SELECT parentId FROM Folder WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT parentId FROM Folder WHERE id = ?"
+        })
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
         current = row.and_then(|r| r.get::<Option<String>, _>("parentId"));
         depth += 1;
     }
@@ -325,10 +364,14 @@ pub async fn is_file_accessible_via_link(
     if share.shareable_type != "folder" {
         return false;
     }
-    let folder: Option<String> = match sqlx::query("SELECT folderId FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
+    let folder: Option<String> = match sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"folderId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT folderId FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
     {
         Ok(Some(r)) => r.get::<Option<String>, _>("folderId"),
         _ => return false,

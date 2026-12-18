@@ -13,34 +13,70 @@ use axum::extract::{Extension, State};
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::admin::{get_all_settings, js_string, require_unauthorized, set_setting};
+use crate::admin::{get_all_settings, require_unauthorized, set_setting};
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::js::js_string;
 use crate::state::AppState;
 
-const ALLOWED: [&str; 6] = [
+const ALLOWED: [&str; 10] = [
     "maintenance_mode",
     "maintenance_block_shares",
     "default_storage_limit",
     "sync_mode",
     "sync_poll_interval",
     "file_version_retention",
+    "google_oauth_client_id",
+    "google_oauth_client_secret",
+    "google_oauth_redirect_uri",
+    "google_oauth_enabled",
 ];
 
 /// `GET /api/admin/settings`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/settings",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_unauthorized(&user)?;
-    let settings = get_all_settings(&state).await.map_err(|e| {
+    let mut settings = get_all_settings(&state).await.map_err(|e| {
         tracing::error!(error = %e, "admin settings get");
         ApiError::internal_leaky("Internal server error")
     })?;
+    if let Some(obj) = settings.as_object_mut() {
+        if let Some(secret) = obj.get("google_oauth_client_secret") {
+            let configured = secret.as_str().map(|v| !v.is_empty()).unwrap_or(false);
+            obj.insert("google_oauth_client_secret".to_string(), json!(""));
+            obj.insert("google_oauth_configured".to_string(), json!(configured));
+        }
+    }
     Ok(Json(json!({ "success": true, "data": settings })))
 }
 
 /// `PATCH /api/admin/settings`.
+#[utoipa::path(
+    patch,
+    path = "/api/admin/settings",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -75,15 +111,25 @@ pub async fn patch(
     }
 
     for (k, v) in &entries {
+        if k == "google_oauth_client_secret" && v.trim().is_empty() {
+            continue;
+        }
         set_setting(&state, k, v).await.map_err(|e| {
             tracing::error!(error = %e, "admin settings patch: set");
             ApiError::internal_leaky("Internal server error")
         })?;
     }
 
-    let settings = get_all_settings(&state).await.map_err(|e| {
+    let mut settings = get_all_settings(&state).await.map_err(|e| {
         tracing::error!(error = %e, "admin settings patch: get");
         ApiError::internal_leaky("Internal server error")
     })?;
+    if let Some(obj) = settings.as_object_mut() {
+        if let Some(secret) = obj.get("google_oauth_client_secret") {
+            let configured = secret.as_str().map(|v| !v.is_empty()).unwrap_or(false);
+            obj.insert("google_oauth_client_secret".to_string(), json!(""));
+            obj.insert("google_oauth_configured".to_string(), json!(configured));
+        }
+    }
     Ok(Json(json!({ "success": true, "data": settings })))
 }

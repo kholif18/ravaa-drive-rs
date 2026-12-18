@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::files::serialize::{file_json, folder_json};
+use crate::js::slice_utf16_range;
 use crate::state::AppState;
 
 /// Konteks karakter yang disimpan di tiap sisi kecocokan konten (JS:
@@ -47,33 +48,6 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// Iris `s` pada rentang unit UTF-16 `[start, end)` — mirror
-/// `String.prototype.slice`. Batas yang memotong pasangan surrogate
-/// digeser masuk (Rust `String` tak bisa menyimpan lone surrogate).
-fn slice_utf16(s: &str, start: usize, end: usize) -> String {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    let mut start = start.min(units.len());
-    let mut end = end.min(units.len());
-    if start >= end {
-        return String::new();
-    }
-    loop {
-        let res = String::from_utf16(&units[start..end]);
-        match res {
-            Ok(v) => return v,
-            Err(_) => {
-                if end > start {
-                    end -= 1;
-                } else if start < units.len() {
-                    start += 1;
-                } else {
-                    return s.to_string();
-                }
-            }
-        }
-    }
-}
-
 /// `buildSnippet(content, term)` → `(snippet, matchStart)` atau `None`
 /// bila `term` tak ada di konten (dihitung case-insensitive ala
 /// `content.toLowerCase().indexOf(term.toLowerCase())`).
@@ -89,7 +63,7 @@ fn build_snippet(content: &str, term: &str) -> Option<(String, usize)> {
     let start = index.saturating_sub(SNIPPET_PAD);
     let end = (index + term_len + SNIPPET_PAD).min(len);
 
-    let body = slice_utf16(content, start, end);
+    let body = slice_utf16_range(content, start, end);
     let mut snippet = String::new();
     if start > 0 {
         snippet.push('\u{2026}'); // "…"
@@ -119,6 +93,16 @@ struct Entry {
     name: String,
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/search",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn search(
     State(state): State<AppState>,
     Extension(_user): Extension<AuthUser>,
@@ -136,12 +120,17 @@ pub async fn search(
     let fail = || ApiError::internal_leaky("Internal server error");
 
     // 1. Cocok nama — hasil utama (Promise.all lama → urutan tak berpengaruh).
-    let name_rows = sqlx::query(
+    let name_rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" \
+         WHERE \"ownerId\" = $1 AND \"isTrashed\" = false AND \"name\" ILIKE $2 \
+         ORDER BY \"name\" ASC \
+         LIMIT 20"
+    } else {
         "SELECT * FROM File \
          WHERE ownerId = ? AND isTrashed = 0 AND name LIKE ? \
          ORDER BY name ASC \
-         LIMIT 20",
-    )
+         LIMIT 20"
+    })
     .bind(&_user.id)
     .bind(&pattern)
     .fetch_all(&state.db)
@@ -152,14 +141,21 @@ pub async fn search(
     })?;
 
     // 2. Cocok konten via indeks (tak pernah scan isi berkas).
-    let content_rows = sqlx::query(
+    let content_rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"File\".*, \"FileContentIndex\".\"content\" AS \"idxContent\" \
+         FROM \"FileContentIndex\" \
+         JOIN \"File\" ON \"File\".\"id\" = \"FileContentIndex\".\"fileId\" \
+         WHERE \"File\".\"ownerId\" = $1 AND \"File\".\"isTrashed\" = false \
+           AND \"FileContentIndex\".\"content\" ILIKE $2 \
+         LIMIT 20"
+    } else {
         "SELECT File.*, FileContentIndex.content AS idxContent \
          FROM FileContentIndex \
          JOIN File ON File.id = FileContentIndex.fileId \
          WHERE File.ownerId = ? AND File.isTrashed = 0 \
            AND FileContentIndex.content LIKE ? \
-         LIMIT 20",
-    )
+         LIMIT 20"
+    })
     .bind(&_user.id)
     .bind(&pattern)
     .fetch_all(&state.db)
@@ -170,12 +166,17 @@ pub async fn search(
     })?;
 
     // 3. Folder — quirk lama: tanpa filter isTrashed.
-    let folder_rows = sqlx::query(
+    let folder_rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Folder\" \
+         WHERE \"ownerId\" = $1 AND \"name\" ILIKE $2 \
+         ORDER BY \"name\" ASC \
+         LIMIT 20"
+    } else {
         "SELECT * FROM Folder \
          WHERE ownerId = ? AND name LIKE ? \
          ORDER BY name ASC \
-         LIMIT 20",
-    )
+         LIMIT 20"
+    })
     .bind(&_user.id)
     .bind(&pattern)
     .fetch_all(&state.db)
@@ -210,8 +211,8 @@ pub async fn search(
         }
         let name: String = row.get("name");
         let content: String = row.get::<String, _>("idxContent");
-        let (snippet, match_start) =
-            build_snippet(&content, term).unwrap_or_else(|| (slice_utf16(&content, 0, 120), 0));
+        let (snippet, match_start) = build_snippet(&content, term)
+            .unwrap_or_else(|| (slice_utf16_range(&content, 0, 120), 0));
         let mut v = file_json(row);
         if let Some(o) = v.as_object_mut() {
             o.insert("matchType".into(), json!("content"));
@@ -247,14 +248,18 @@ pub async fn search(
         .map(String::from)
         .collect();
     if !needed.is_empty() {
-        let all = sqlx::query("SELECT id, name, parentId FROM Folder WHERE ownerId = ?")
-            .bind(&_user.id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "search: folder paths");
-                fail()
-            })?;
+        let all = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"name\", \"parentId\" FROM \"Folder\" WHERE \"ownerId\" = $1"
+        } else {
+            "SELECT id, name, parentId FROM Folder WHERE ownerId = ?"
+        })
+        .bind(&_user.id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "search: folder paths");
+            fail()
+        })?;
         let mut by_id: HashMap<String, (String, Option<String>)> = HashMap::new();
         for r in &all {
             by_id.insert(

@@ -27,6 +27,19 @@ pub struct TokenQuery {
 }
 
 /// `POST /api/folders` — sesi **atau** `?token=` (link share edit).
+#[utoipa::path(
+    post,
+    path = "/api/folders",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 409, description = "Konflik (nama sudah dipakai)", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -81,9 +94,11 @@ pub async fn create(
 
     // Duplikat: nama trim + parent + owner (folder tak harus trashed — Prisma
     // findFirst tanpa filter isTrashed di rute ini).
-    let dup = sqlx::query(
-        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1",
-    )
+    let dup = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 LIMIT 1"
+    } else {
+        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1"
+    })
     .bind(&name)
     .bind(parent_id.as_deref())
     .bind(&actor.owner_id)
@@ -97,24 +112,30 @@ pub async fn create(
     }
 
     let id = crate::util::new_id();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Folder\" (\"id\", \"name\", \"parentId\", \"ownerId\", \"isTrashed\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, false, $5::timestamptz, $6::timestamptz)"
+    } else {
         "INSERT INTO Folder (id, name, parentId, ownerId, isTrashed, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, 0, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, 0, ?, ?)"
+    })
     .bind(&id)
     .bind(&name)
     .bind(parent_id.as_deref())
     .bind(&actor.owner_id)
-    .bind(crate::db::prisma_now())
-    .bind(crate::db::prisma_now())
+    .bind(chrono::Utc::now())
+    .bind(chrono::Utc::now())
     .execute(&state.db)
     .await
     .map_err(ApiError::Sqlx)?;
 
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\", \"parentId\", \"ownerId\", \"isTrashed\", \"createdAt\", \"updatedAt\" \
+         FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
         "SELECT id, name, parentId, ownerId, isTrashed, createdAt, updatedAt \
-         FROM Folder WHERE id = ?",
-    )
+         FROM Folder WHERE id = ?"
+    })
     .bind(&id)
     .fetch_one(&state.db)
     .await
@@ -127,15 +148,29 @@ pub async fn create(
 }
 
 /// `GET /api/folders/{folderId}` — + `parent: {id,name}|null` + `permission`.
+#[utoipa::path(
+    get,
+    path = "/api/folders/{folderId}",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(folder_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\", \"parentId\", \"ownerId\", \"isTrashed\", \"createdAt\", \"updatedAt\" \
+         FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
         "SELECT id, name, parentId, ownerId, isTrashed, createdAt, updatedAt \
-         FROM Folder WHERE id = ?",
-    )
+         FROM Folder WHERE id = ?"
+    })
     .bind(&folder_id)
     .fetch_optional(&state.db)
     .await
@@ -154,11 +189,15 @@ pub async fn get(
     // parent {id, name} (nested, hanya dua field).
     let parent: Option<Value> = match row.get::<Option<String>, _>("parentId") {
         Some(pid) => {
-            let p = sqlx::query("SELECT id, name FROM Folder WHERE id = ?")
-                .bind(&pid)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?;
+            let p = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"id\", \"name\" FROM \"Folder\" WHERE \"id\" = $1"
+            } else {
+                "SELECT id, name FROM Folder WHERE id = ?"
+            })
+            .bind(&pid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
             p.map(|r| json!({ "id": r.get::<String, _>("id"), "name": r.get::<String, _>("name") }))
         }
         None => None,
@@ -181,17 +220,34 @@ pub struct PatchBody {
 }
 
 /// `PATCH /api/folders/{folderId}` — **hanya pemilik** (rename).
+#[utoipa::path(
+    patch,
+    path = "/api/folders/{folderId}",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(folder_id): Path<String>,
     Json(body): Json<PatchBody>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-        .bind(&folder_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId FROM Folder WHERE id = ?"
+    })
+    .bind(&folder_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let Some(row) = row else {
         return Err(ApiError::not_found("Folder not found"));
     };
@@ -200,19 +256,26 @@ pub async fn patch(
     }
 
     if let Some(name) = body.name {
-        sqlx::query("UPDATE Folder SET name = ?, updatedAt = ? WHERE id = ?")
-            .bind(&name)
-            .bind(crate::db::prisma_now())
-            .bind(&folder_id)
-            .execute(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"Folder\" SET \"name\" = $1, \"updatedAt\" = $2 WHERE \"id\" = $3"
+        } else {
+            "UPDATE Folder SET name = ?, updatedAt = ? WHERE id = ?"
+        })
+        .bind(&name)
+        .bind(chrono::Utc::now())
+        .bind(&folder_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
     }
 
-    let updated = sqlx::query(
+    let updated = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\", \"parentId\", \"ownerId\", \"isTrashed\", \"createdAt\", \"updatedAt\" \
+         FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
         "SELECT id, name, parentId, ownerId, isTrashed, createdAt, updatedAt \
-         FROM Folder WHERE id = ?",
-    )
+         FROM Folder WHERE id = ?"
+    })
     .bind(&folder_id)
     .fetch_one(&state.db)
     .await
@@ -227,16 +290,31 @@ pub async fn patch(
 /// `DELETE /api/folders/{folderId}` — **hanya pemilik**; soft delete
 /// (anak-anak disembunyikan oleh flag bendera masing-masing, ikut lama).
 /// Respons: `{ "success": true }` tanpa data/message.
+#[utoipa::path(
+    delete,
+    path = "/api/folders/{folderId}",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(folder_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-        .bind(&folder_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId FROM Folder WHERE id = ?"
+    })
+    .bind(&folder_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let Some(row) = row else {
         return Err(ApiError::not_found("Folder not found"));
     };
@@ -244,12 +322,16 @@ pub async fn delete(
         return Err(ApiError::forbidden("Access denied"));
     }
 
-    sqlx::query("UPDATE Folder SET isTrashed = 1, updatedAt = ? WHERE id = ?")
-        .bind(crate::db::prisma_now())
-        .bind(&folder_id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"Folder\" SET \"isTrashed\" = true, \"updatedAt\" = $1 WHERE \"id\" = $2"
+    } else {
+        "UPDATE Folder SET isTrashed = 1, updatedAt = ? WHERE id = ?"
+    })
+    .bind(chrono::Utc::now())
+    .bind(&folder_id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
 
     Ok(Json(json!({ "success": true })))
 }

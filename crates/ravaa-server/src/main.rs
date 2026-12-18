@@ -20,6 +20,15 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // Subcommand `migrate-to-postgres` — migrate SQLite data to PostgreSQL
+    if std::env::args().nth(1).as_deref() == Some("migrate-to-postgres") {
+        if let Err(err) = ravaa_server::migrate::run_migrate().await {
+            eprintln!("Migrasi gagal: {err:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -28,7 +37,19 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Arc::new(Config::from_env()?);
-    let pool = db::connect(&config.database_path).await?;
+
+    // Prefer postgres when both features are enabled (explicit user choice)
+    #[cfg(all(feature = "postgres", feature = "sqlite"))]
+    let pool = db::postgres::connect(&config.database_url, config.db_max_connections).await?;
+
+    #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+    let pool = db::sqlite::connect(&config.database_path).await?;
+
+    #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+    let pool = db::postgres::connect(&config.database_url, config.db_max_connections).await?;
+
+    // Migrations are now run inside the connect functions
+
     let state = AppState::new(config.clone(), pool);
 
     let app = build_app(state);
@@ -37,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(
         %addr,
-        db = %config.database_path.display(),
+        db_url = %config.database_url,
         uploads = %config.upload_dir.display(),
         "ravaa-drive siap menerima koneksi"
     );

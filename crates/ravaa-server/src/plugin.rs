@@ -17,9 +17,11 @@ pub async fn has_plugin(
     if user.role == "admin" {
         return Ok(true);
     }
-    let row = sqlx::query(
-        "SELECT id FROM UserPlugin WHERE userId = ? AND pluginId = ? AND enabled = 1 LIMIT 1",
-    )
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\" FROM \"UserPlugin\" WHERE \"userId\" = $1 AND \"pluginId\" = $2 AND \"enabled\" = true LIMIT 1"
+    } else {
+        "SELECT id FROM UserPlugin WHERE userId = ? AND pluginId = ? AND enabled = 1 LIMIT 1"
+    })
     .bind(&user.id)
     .bind(plugin_id)
     .fetch_optional(&state.db)

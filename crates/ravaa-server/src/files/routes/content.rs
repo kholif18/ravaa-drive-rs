@@ -17,11 +17,13 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::auth;
-use crate::db::{parse_dt, prisma_now};
+use crate::db::parse_dt;
 use crate::error::{ApiError, ApiResult};
 use crate::files::lifecycle::prune_old_versions;
 use crate::files::permission::can_edit_file;
 use crate::files::serialize::file_json;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::files::storage;
 use crate::state::AppState;
 use crate::util::new_id;
@@ -34,6 +36,20 @@ pub struct ContentQuery {
     pub token: Option<String>,
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/files/{fileId}/content",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn put(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -61,14 +77,18 @@ pub async fn put(
     }
 
     // File harus ada (urutan lama: validasi body dulu, baru lookup file).
-    let file_row = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "content: file lookup");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let file_row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "content: file lookup");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let Some(file_row) = file_row else {
         return Err(ApiError::not_found("File not found"));
     };
@@ -99,9 +119,17 @@ pub async fn put(
     // tolak bila file berubah sejak saat itu.
     if let Some(client_raw) = body.get("updatedAt").and_then(|v| v.as_str()) {
         if !client_raw.is_empty() {
+            // updatedAt: TEXT di SQLite, TIMESTAMPTZ di PostgreSQL.
+            #[cfg(not(feature = "postgres"))]
+            let db_updated: String = file_row.get("updatedAt");
+            #[cfg(feature = "postgres")]
+            let db_updated: String = {
+                let dt: chrono::DateTime<chrono::Utc> = file_row.get("updatedAt");
+                pg_dt_str(dt)
+            };
             if let (Some(client_ms), Some(db_ms)) = (
                 parse_dt(client_raw).map(|d| d.timestamp_millis()),
-                parse_dt(&file_row.get::<String, _>("updatedAt")).map(|d| d.timestamp_millis()),
+                parse_dt(&db_updated).map(|d| d.timestamp_millis()),
             ) {
                 if client_ms != db_ms {
                     return Err(ApiError::conflict(
@@ -119,14 +147,18 @@ pub async fn put(
     let delta = byte_length as i64 - old_size;
     if delta > 0 {
         if let Some(u) = &session {
-            let owner = sqlx::query("SELECT storageUsed, storageLimit FROM User WHERE id = ?")
-                .bind(&u.id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "content: quota lookup");
-                    ApiError::internal_leaky("Internal server error")
-                })?;
+            let owner = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"storageUsed\", \"storageLimit\" FROM \"User\" WHERE \"id\" = $1"
+            } else {
+                "SELECT storageUsed, storageLimit FROM User WHERE id = ?"
+            })
+            .bind(&u.id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "content: quota lookup");
+                ApiError::internal_leaky("Internal server error")
+            })?;
             if let Some(o) = owner {
                 let used: i64 = o.get("storageUsed");
                 let limit: i64 = o.get("storageLimit");
@@ -182,19 +214,25 @@ pub async fn put(
 
     // Transaksi: insert versi → tulis bytes baru in-place → update baris
     // (fileSize/contentHash, @updatedAt bump) → prune maks 10 versi.
+    // Waktu: String ISO (`prisma_now`) untuk kedua backend — SQL PG memakai
+    // cast `$n::timestamptz` sehingga bind text diterima.
+    let now = crate::db::prisma_now();
     let mut tx = state.db.begin().await.map_err(ApiError::Sqlx)?;
     let tx_result: Result<(), sqlx::Error> = async {
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "INSERT INTO \"FileVersion\" (\"id\", \"fileId\", \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\", \"createdAt\") \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)"
+        } else {
             "INSERT INTO FileVersion (id, fileId, filePath, storageLocation, fileSize, mimeType, createdAt) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
+        })
         .bind(new_id())
         .bind(&file_id)
         .bind(&version_rel)
         .bind(&storage_location)
         .bind(old_size)
         .bind(file_row.get::<String, _>("mimeType"))
-        .bind(prisma_now())
+        .bind(now.as_str())
         .execute(&mut *tx)
         .await?;
 
@@ -209,11 +247,13 @@ pub async fn put(
             .await
             .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
 
-        sqlx::query(
-            "UPDATE File SET fileSize = ?, contentHash = NULL, updatedAt = ? WHERE id = ?",
-        )
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"fileSize\" = $1, \"contentHash\" = NULL, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
+        } else {
+            "UPDATE File SET fileSize = ?, contentHash = NULL, updatedAt = ? WHERE id = ?"
+        })
         .bind(byte_length as i64)
-        .bind(prisma_now())
+        .bind(now)
         .bind(&file_id)
         .execute(&mut *tx)
         .await?;
@@ -241,14 +281,18 @@ pub async fn put(
     // memang tidak pernah dihitung ulang di sini).
 
     // Balas dengan baris file terbaru (sanitizeBigInt → file_json).
-    let updated = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "content: refetch");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let updated = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "content: refetch");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     Ok(Json(
         json!({ "success": true, "data": { "file": file_json(&updated) } }),
     ))
@@ -262,9 +306,11 @@ async fn can_edit_with_token(
     token: &str,
     file_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT permission, shareableType, shareableId, expiresAt FROM Share WHERE shareToken = ?",
-    )
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"permission\", \"shareableType\", \"shareableId\", \"expiresAt\" FROM \"Share\" WHERE \"shareToken\" = $1"
+    } else {
+        "SELECT permission, shareableType, shareableId, expiresAt FROM Share WHERE shareToken = ?"
+    })
     .bind(token)
     .fetch_optional(&state.db)
     .await?;
@@ -274,7 +320,14 @@ async fn can_edit_with_token(
     if r.get::<String, _>("permission") != "edit" {
         return Ok(false);
     }
-    if let Some(exp) = r.get::<Option<String>, _>("expiresAt") {
+    // expiresAt: TEXT di SQLite, TIMESTAMPTZ di PostgreSQL.
+    #[cfg(not(feature = "postgres"))]
+    let exp: Option<String> = r.get("expiresAt");
+    #[cfg(feature = "postgres")]
+    let exp: Option<String> = r
+        .get::<Option<chrono::DateTime<chrono::Utc>>, _>("expiresAt")
+        .map(pg_dt_str);
+    if let Some(exp) = exp {
         if let Some(exp_dt) = parse_dt(&exp) {
             if exp_dt < chrono::Utc::now() {
                 return Ok(false);
@@ -299,10 +352,14 @@ pub(crate) async fn is_file_inside_folder(
     file_id: &str,
     folder_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let file = sqlx::query("SELECT folderId FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let file = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"folderId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT folderId FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(file) = file else {
         return Ok(false);
     };
@@ -314,10 +371,14 @@ pub(crate) async fn is_file_inside_folder(
         if cur == folder_id {
             return Ok(true);
         }
-        let parent = sqlx::query("SELECT parentId FROM Folder WHERE id = ?")
-            .bind(&cur)
-            .fetch_optional(&state.db)
-            .await?;
+        let parent = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT parentId FROM Folder WHERE id = ?"
+        })
+        .bind(&cur)
+        .fetch_optional(&state.db)
+        .await?;
         current = parent.and_then(|p| p.get::<Option<String>, _>("parentId"));
     }
     Ok(false)

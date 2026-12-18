@@ -30,7 +30,11 @@ use sqlx::Row;
 use crate::auth::AuthUser;
 use crate::db;
 use crate::error::{ApiError, ApiResult};
-use crate::files::serialize::{dt_to_iso, file_json};
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+use crate::files::serialize::dt_to_iso;
+use crate::files::serialize::file_json;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::state::AppState;
 use crate::util;
 
@@ -53,11 +57,15 @@ async fn attach_users(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
 
     let mut users: Vec<(String, String, Option<String>)> = Vec::new();
     for id in &ids {
-        let row = sqlx::query("SELECT id, fullName, email FROM User WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"fullName\", \"email\" FROM \"User\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, fullName, email FROM User WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         if let Some(r) = row {
             users.push((
                 r.get::<String, _>("id"),
@@ -106,86 +114,148 @@ async fn attach_users(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
 
 /// Baris Share → JSON dengan urutan kolom schema.prisma (+ `sharedBy`/
 /// `sharedWith` di akhir — hasil spread `{...s, sharedBy, sharedWith}`).
+/// Share columns: 0=id, 1=shareableType, 2=shareableId, 3=sharedById, 4=sharedWithId,
+/// 5=sharedWithGroupId, 6=shareToken, 7=visibility, 8=permission, 9=passwordHash,
+/// 10=maxViews, 11=viewCount, 12=allowDownload, 13=revokedAt, 14=expiresAt,
+/// 15=recipientRemovedAt, 16=createdAt, 17=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 pub(crate) fn share_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let mut o = Map::new();
-    o.insert("id".into(), json!(row.get::<String, _>("id")));
-    o.insert(
-        "shareableType".into(),
-        json!(row.get::<String, _>("shareableType")),
-    );
-    o.insert(
-        "shareableId".into(),
-        json!(row.get::<String, _>("shareableId")),
-    );
-    o.insert(
-        "sharedById".into(),
-        json!(row.get::<String, _>("sharedById")),
-    );
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("shareableType".into(), json!(row.get::<String, _>(1)));
+    o.insert("shareableId".into(), json!(row.get::<String, _>(2)));
+    o.insert("sharedById".into(), json!(row.get::<String, _>(3)));
     o.insert(
         "sharedWithId".into(),
-        row.get::<Option<String>, _>("sharedWithId")
+        row.get::<Option<String>, _>(4)
             .map_or(Value::Null, |v| json!(v)),
     );
     o.insert(
         "sharedWithGroupId".into(),
-        row.get::<Option<String>, _>("sharedWithGroupId")
+        row.get::<Option<String>, _>(5)
             .map_or(Value::Null, |v| json!(v)),
     );
     o.insert(
         "shareToken".into(),
-        row.get::<Option<String>, _>("shareToken")
+        row.get::<Option<String>, _>(6)
             .map_or(Value::Null, |v| json!(v)),
     );
-    o.insert(
-        "visibility".into(),
-        json!(row.get::<String, _>("visibility")),
-    );
-    o.insert(
-        "permission".into(),
-        json!(row.get::<String, _>("permission")),
-    );
+    o.insert("visibility".into(), json!(row.get::<String, _>(7)));
+    o.insert("permission".into(), json!(row.get::<String, _>(8)));
     o.insert(
         "passwordHash".into(),
-        row.get::<Option<String>, _>("passwordHash")
+        row.get::<Option<String>, _>(9)
             .map_or(Value::Null, |v| json!(v)),
     );
     o.insert(
         "maxViews".into(),
-        row.get::<Option<i64>, _>("maxViews")
+        row.get::<Option<i64>, _>(10)
             .map_or(Value::Null, |v| json!(v)),
     );
-    o.insert("viewCount".into(), json!(row.get::<i64, _>("viewCount")));
-    o.insert(
-        "allowDownload".into(),
-        json!(row.get::<bool, _>("allowDownload")),
-    );
+    o.insert("viewCount".into(), json!(row.get::<i64, _>(11)));
+    o.insert("allowDownload".into(), json!(row.get::<bool, _>(12)));
     o.insert(
         "revokedAt".into(),
-        row.get::<Option<String>, _>("revokedAt")
+        row.get::<Option<String>, _>(13)
             .map_or(Value::Null, |v| json!(dt_to_iso(&v))),
     );
     o.insert(
         "expiresAt".into(),
-        row.get::<Option<String>, _>("expiresAt")
+        row.get::<Option<String>, _>(14)
             .map_or(Value::Null, |v| json!(dt_to_iso(&v))),
     );
     o.insert(
         "recipientRemovedAt".into(),
-        row.get::<Option<String>, _>("recipientRemovedAt")
+        row.get::<Option<String>, _>(15)
             .map_or(Value::Null, |v| json!(dt_to_iso(&v))),
     );
     o.insert(
         "createdAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("createdAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(16))),
     );
     o.insert(
         "updatedAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("updatedAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(17))),
     );
     Value::Object(o)
 }
 
+#[cfg(feature = "postgres")]
+pub(crate) fn share_json(row: &sqlx::postgres::PgRow) -> Value {
+    // Kolom TIMESTAMPTZ di-decode sebagai DateTime (bukan String).
+    fn dt(r: &sqlx::postgres::PgRow, i: usize) -> Value {
+        match r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
+            Ok(Some(v)) => json!(pg_dt_str(v)),
+            _ => Value::Null,
+        }
+    }
+    let mut o = Map::new();
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("shareableType".into(), json!(row.get::<String, _>(1)));
+    o.insert("shareableId".into(), json!(row.get::<String, _>(2)));
+    o.insert("sharedById".into(), json!(row.get::<String, _>(3)));
+    o.insert(
+        "sharedWithId".into(),
+        row.get::<Option<String>, _>(4)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert(
+        "sharedWithGroupId".into(),
+        row.get::<Option<String>, _>(5)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert(
+        "shareToken".into(),
+        row.get::<Option<String>, _>(6)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert("visibility".into(), json!(row.get::<String, _>(7)));
+    o.insert("permission".into(), json!(row.get::<String, _>(8)));
+    o.insert(
+        "passwordHash".into(),
+        row.get::<Option<String>, _>(9)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert(
+        "maxViews".into(),
+        row.get::<Option<i64>, _>(10)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert("viewCount".into(), json!(row.get::<i64, _>(11)));
+    o.insert("allowDownload".into(), json!(row.get::<bool, _>(12)));
+    o.insert("revokedAt".into(), dt(row, 13));
+    o.insert("expiresAt".into(), dt(row, 14));
+    o.insert("recipientRemovedAt".into(), dt(row, 15));
+    o.insert("createdAt".into(), dt(row, 16));
+    o.insert("updatedAt".into(), dt(row, 17));
+    Value::Object(o)
+}
+
+/// `createdAt` baris → JSON: SQLite menyimpan TEXT, PostgreSQL TIMESTAMPTZ.
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+fn created_at_json(row: &sqlx::sqlite::SqliteRow) -> Value {
+    json!(dt_to_iso(&row.get::<String, _>("createdAt")))
+}
+
+#[cfg(feature = "postgres")]
+fn created_at_json(row: &sqlx::postgres::PgRow) -> Value {
+    match row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("createdAt") {
+        Ok(Some(dt)) => json!(pg_dt_str(dt)),
+        _ => Value::Null,
+    }
+}
+
 /// `GET /api/share?fileId=&folderId=&noteId=`
+#[utoipa::path(
+    get,
+    path = "/api/share",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -198,19 +268,38 @@ pub async fn list(
     }
 
     // WHERE (sharedById = user) OR (sharedWithId = user AND recipientRemovedAt IS NULL)
-    let mut sql = String::from(
+    let pg = cfg!(feature = "postgres");
+    let mut sql = String::from(if pg {
+        "SELECT * FROM \"Share\" WHERE \
+         (\"sharedById\" = $1 OR (\"sharedWithId\" = $2 AND \"recipientRemovedAt\" IS NULL))"
+    } else {
         "SELECT * FROM Share WHERE \
-         (sharedById = ? OR (sharedWithId = ? AND recipientRemovedAt IS NULL))",
-    );
+         (sharedById = ? OR (sharedWithId = ? AND recipientRemovedAt IS NULL))"
+    });
     let mut binds: Vec<String> = vec![user.id.clone(), user.id.clone()];
+    let mut n = 2usize;
     if let Some(fid) = q.file_id.filter(|s| !s.is_empty()) {
-        sql.push_str(" AND shareableType = 'file' AND shareableId = ?");
+        n += 1;
+        sql.push_str(&if pg {
+            format!(" AND \"shareableType\" = 'file' AND \"shareableId\" = ${n}")
+        } else {
+            " AND shareableType = 'file' AND shareableId = ?".to_string()
+        });
         binds.push(fid);
     } else if let Some(fid) = q.folder_id.filter(|s| !s.is_empty()) {
-        sql.push_str(" AND shareableType = 'folder' AND shareableId = ?");
+        n += 1;
+        sql.push_str(&if pg {
+            format!(" AND \"shareableType\" = 'folder' AND \"shareableId\" = ${n}")
+        } else {
+            " AND shareableType = 'folder' AND shareableId = ?".to_string()
+        });
         binds.push(fid);
     }
-    sql.push_str(" ORDER BY createdAt DESC");
+    sql.push_str(if pg {
+        " ORDER BY \"createdAt\" DESC"
+    } else {
+        " ORDER BY createdAt DESC"
+    });
 
     let mut query = sqlx::query(&sql);
     for b in &binds {
@@ -256,6 +345,19 @@ fn default_permission() -> String {
 }
 
 /// `POST /api/share`
+#[utoipa::path(
+    post,
+    path = "/api/share",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -282,21 +384,29 @@ pub async fn create(
     }
 
     let (shareable_type, shareable_id) = if let Some(fid) = file_id {
-        let row = sqlx::query("SELECT ownerId FROM File WHERE id = ?")
-            .bind(&fid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"ownerId\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT ownerId FROM File WHERE id = ?"
+        })
+        .bind(&fid)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         match row {
             Some(r) if r.get::<String, _>("ownerId") == user.id => ("file", fid),
             _ => return Err(ApiError::forbidden("Access denied")),
         }
     } else if let Some(fid) = folder_id {
-        let row = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-            .bind(&fid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT ownerId FROM Folder WHERE id = ?"
+        })
+        .bind(&fid)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         match row {
             Some(r) if r.get::<String, _>("ownerId") == user.id => ("folder", fid),
             _ => return Err(ApiError::forbidden("Access denied")),
@@ -307,11 +417,15 @@ pub async fn create(
 
     // Share with user by email
     if let Some(ref email) = email {
-        let row = sqlx::query("SELECT id FROM User WHERE email = ?")
-            .bind(email)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"User\" WHERE \"email\" = $1"
+        } else {
+            "SELECT id FROM User WHERE email = ?"
+        })
+        .bind(email)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         let Some(target) = row else {
             return Err(ApiError::not_found("User not found"));
         };
@@ -320,10 +434,13 @@ pub async fn create(
             return Err(ApiError::bad_request("Cannot share with yourself"));
         }
 
-        let existing = sqlx::query(
+        let existing = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Share\" WHERE \"shareableType\" = $1 AND \"shareableId\" = $2 \
+             AND \"sharedWithId\" = $3 LIMIT 1"
+        } else {
             "SELECT id FROM Share WHERE shareableType = ? AND shareableId = ? \
-             AND sharedWithId = ? LIMIT 1",
-        )
+             AND sharedWithId = ? LIMIT 1"
+        })
         .bind(shareable_type)
         .bind(&shareable_id)
         .bind(&target_id)
@@ -333,10 +450,13 @@ pub async fn create(
 
         let share_id = if let Some(ex) = existing {
             let id = ex.get::<String, _>("id");
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "UPDATE \"Share\" SET \"permission\" = $1, \"recipientRemovedAt\" = NULL, \"updatedAt\" = $2::timestamptz \
+                 WHERE \"id\" = $3"
+            } else {
                 "UPDATE Share SET permission = ?, recipientRemovedAt = NULL, updatedAt = ? \
-                 WHERE id = ?",
-            )
+                 WHERE id = ?"
+            })
             .bind(&permission)
             .bind(db::prisma_now())
             .bind(&id)
@@ -347,10 +467,13 @@ pub async fn create(
         } else {
             let id = util::new_id();
             let now = db::prisma_now();
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "INSERT INTO \"Share\" (\"id\", \"shareableType\", \"shareableId\", \"sharedById\", \"sharedWithId\", \
+                 \"permission\", \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz)"
+            } else {
                 "INSERT INTO Share (id, shareableType, shareableId, sharedById, sharedWithId, \
-                 permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            )
+                 permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            })
             .bind(&id)
             .bind(shareable_type)
             .bind(&shareable_id)
@@ -370,27 +493,38 @@ pub async fn create(
     // Share with group
     if group_id.is_some() || group_name.is_some() {
         let group = if let Some(ref gid) = group_id {
-            sqlx::query("SELECT id FROM \"Group\" WHERE id = ?")
-                .bind(gid)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?
+            sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"id\" FROM \"Group\" WHERE \"id\" = $1"
+            } else {
+                "SELECT id FROM \"Group\" WHERE id = ?"
+            })
+            .bind(gid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?
         } else {
-            sqlx::query("SELECT id FROM \"Group\" WHERE name = ?")
-                .bind(group_name.as_deref().unwrap_or(""))
-                .fetch_optional(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?
+            sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"id\" FROM \"Group\" WHERE \"name\" = $1"
+            } else {
+                "SELECT id FROM \"Group\" WHERE name = ?"
+            })
+            .bind(group_name.as_deref().unwrap_or(""))
+            .fetch_optional(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?
         };
         let Some(group) = group else {
             return Err(ApiError::not_found("Group not found"));
         };
         let gid = group.get::<String, _>("id");
 
-        let existing = sqlx::query(
+        let existing = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Share\" WHERE \"shareableType\" = $1 AND \"shareableId\" = $2 \
+             AND \"sharedWithGroupId\" = $3 LIMIT 1"
+        } else {
             "SELECT id FROM Share WHERE shareableType = ? AND shareableId = ? \
-             AND sharedWithGroupId = ? LIMIT 1",
-        )
+             AND sharedWithGroupId = ? LIMIT 1"
+        })
         .bind(shareable_type)
         .bind(&shareable_id)
         .bind(&gid)
@@ -400,21 +534,28 @@ pub async fn create(
 
         let share_id = if let Some(ex) = existing {
             let id = ex.get::<String, _>("id");
-            sqlx::query("UPDATE Share SET permission = ?, updatedAt = ? WHERE id = ?")
-                .bind(&permission)
-                .bind(db::prisma_now())
-                .bind(&id)
-                .execute(&state.db)
-                .await
-                .map_err(ApiError::Sqlx)?;
+            sqlx::query(if cfg!(feature = "postgres") {
+                "UPDATE \"Share\" SET \"permission\" = $1, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
+            } else {
+                "UPDATE Share SET permission = ?, updatedAt = ? WHERE id = ?"
+            })
+            .bind(&permission)
+            .bind(db::prisma_now())
+            .bind(&id)
+            .execute(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
             id
         } else {
             let id = util::new_id();
             let now = db::prisma_now();
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "INSERT INTO \"Share\" (\"id\", \"shareableType\", \"shareableId\", \"sharedById\", \
+                 \"sharedWithGroupId\", \"permission\", \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz)"
+            } else {
                 "INSERT INTO Share (id, shareableType, shareableId, sharedById, \
-                 sharedWithGroupId, permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            )
+                 sharedWithGroupId, permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            })
             .bind(&id)
             .bind(shareable_type)
             .bind(&shareable_id)
@@ -438,10 +579,13 @@ pub async fn create(
 
     let id = util::new_id();
     let now = db::prisma_now();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Share\" (\"id\", \"shareableType\", \"shareableId\", \"sharedById\", \"shareToken\", \
+         \"permission\", \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz)"
+    } else {
         "INSERT INTO Share (id, shareableType, shareableId, sharedById, shareToken, \
-         permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+         permission, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    })
     .bind(&id)
     .bind(shareable_type)
     .bind(&shareable_id)
@@ -459,11 +603,15 @@ pub async fn create(
 
 /// SELECT baris share + attachUsers + balas `{success:true,data:{share}}`.
 async fn finish_create(state: &AppState, share_id: &str) -> ApiResult<Json<Value>> {
-    let row = sqlx::query("SELECT * FROM Share WHERE id = ?")
-        .bind(share_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Share\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Share WHERE id = ?"
+    })
+    .bind(share_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let share = share_json(&row);
     let shares = attach_users(state, vec![share]).await?;
     Ok(Json(
@@ -472,14 +620,27 @@ async fn finish_create(state: &AppState, share_id: &str) -> ApiResult<Json<Value
 }
 
 /// `DELETE /api/share/{shareId}`
+#[utoipa::path(
+    delete,
+    path = "/api/share/{shareId}",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn remove(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(share_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query(
-        "SELECT sharedById, visibility, shareToken, sharedWithId FROM Share WHERE id = ?",
-    )
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"sharedById\", \"visibility\", \"shareToken\", \"sharedWithId\" FROM \"Share\" WHERE \"id\" = $1"
+    } else {
+        "SELECT sharedById, visibility, shareToken, sharedWithId FROM Share WHERE id = ?"
+    })
     .bind(&share_id)
     .fetch_optional(&state.db)
     .await
@@ -497,7 +658,11 @@ pub async fn remove(
 
     // Home 3-Level: LINK → soft revoke (set revokedAt), lainnya → delete.
     if visibility == "LINK" || (share_token.is_some() && shared_with_id.is_none()) {
-        sqlx::query("UPDATE Share SET revokedAt = ?, updatedAt = ? WHERE id = ?")
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"Share\" SET \"revokedAt\" = $1::timestamptz, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
+        } else {
+            "UPDATE Share SET revokedAt = ?, updatedAt = ? WHERE id = ?"
+        })
             .bind(db::prisma_now())
             .bind(db::prisma_now())
             .bind(&share_id)
@@ -505,11 +670,15 @@ pub async fn remove(
             .await
             .map_err(ApiError::Sqlx)?;
     } else {
-        sqlx::query("DELETE FROM Share WHERE id = ?")
-            .bind(&share_id)
-            .execute(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        sqlx::query(if cfg!(feature = "postgres") {
+            "DELETE FROM \"Share\" WHERE \"id\" = $1"
+        } else {
+            "DELETE FROM Share WHERE id = ?"
+        })
+        .bind(&share_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
     }
 
     // Quirk: response tanpa `data`/`message`.
@@ -517,6 +686,18 @@ pub async fn remove(
 }
 
 /// `POST /api/share/bulk-remove`
+#[utoipa::path(
+    post,
+    path = "/api/share/bulk-remove",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn bulk_remove(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -529,34 +710,71 @@ pub async fn bulk_remove(
         return Err(ApiError::bad_request("No items provided"));
     }
 
+    let pg = cfg!(feature = "postgres");
     let mut clauses: Vec<String> = Vec::new();
     let mut binds: Vec<String> = Vec::new();
+    // Penomoran placeholder lintas-klausa (PG $n berurutan penuh).
+    let mut n = 3usize; // $1,$2 = recipientRemovedAt & updatedAt, $3 = sharedWithId
     if !file_ids.is_empty() {
-        let ph = (0..file_ids.len())
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ph = if pg {
+            (0..file_ids.len())
+                .map(|_| {
+                    n += 1;
+                    format!("${n}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            (0..file_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         clauses.push(format!(
-            "(shareableType = 'file' AND shareableId IN ({ph}))"
+            "(\"shareableType\" = 'file' AND \"shareableId\" IN ({ph}))"
         ));
         binds.extend(file_ids);
     }
     if !folder_ids.is_empty() {
-        let ph = (0..folder_ids.len())
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ph = if pg {
+            (0..folder_ids.len())
+                .map(|_| {
+                    n += 1;
+                    format!("${n}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            (0..folder_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         clauses.push(format!(
-            "(shareableType = 'folder' AND shareableId IN ({ph}))"
+            "(\"shareableType\" = 'folder' AND \"shareableId\" IN ({ph}))"
         ));
         binds.extend(folder_ids);
     }
+    // Klausa WHERE non-PG memakai identifier telanjang.
+    if !pg {
+        for c in clauses.iter_mut() {
+            *c = c.replace("\"", "");
+        }
+    }
 
-    let sql = format!(
-        "UPDATE Share SET recipientRemovedAt = ?, updatedAt = ? \
-         WHERE sharedWithId = ? AND recipientRemovedAt IS NULL AND ({})",
-        clauses.join(" OR ")
-    );
+    let sql = if pg {
+        format!(
+            "UPDATE \"Share\" SET \"recipientRemovedAt\" = $1::timestamptz, \"updatedAt\" = $2::timestamptz \
+             WHERE \"sharedWithId\" = $3 AND \"recipientRemovedAt\" IS NULL AND ({})",
+            clauses.join(" OR ")
+        )
+    } else {
+        format!(
+            "UPDATE Share SET recipientRemovedAt = ?, updatedAt = ? \
+             WHERE sharedWithId = ? AND recipientRemovedAt IS NULL AND ({})",
+            clauses.join(" OR ")
+        )
+    };
     let mut query = sqlx::query(&sql)
         .bind(db::prisma_now())
         .bind(db::prisma_now())
@@ -583,14 +801,28 @@ pub struct BulkRemoveBody {
 }
 
 /// `GET /api/files/shared`
+#[utoipa::path(
+    get,
+    path = "/api/files/shared",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn shared_list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
-    let shares = sqlx::query(
+    let pg = cfg!(feature = "postgres");
+    let shares = sqlx::query(if pg {
+        "SELECT \"shareableType\", \"shareableId\" FROM \"Share\" \
+         WHERE \"sharedWithId\" = $1 AND \"recipientRemovedAt\" IS NULL"
+    } else {
         "SELECT shareableType, shareableId FROM Share \
-         WHERE sharedWithId = ? AND recipientRemovedAt IS NULL",
-    )
+         WHERE sharedWithId = ? AND recipientRemovedAt IS NULL"
+    })
     .bind(&user.id)
     .fetch_all(&state.db)
     .await
@@ -609,11 +841,26 @@ pub async fn shared_list(
     // Files shared directly (id IN (...) AND isTrashed = false)
     let mut shared_files_raw: Vec<Value> = Vec::new();
     if !file_share_ids.is_empty() {
-        let ph = (0..file_share_ids.len())
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM File WHERE id IN ({ph}) AND isTrashed = false");
+        let mut n = 0usize;
+        let ph = if pg {
+            (0..file_share_ids.len())
+                .map(|_| {
+                    n += 1;
+                    format!("${n}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            (0..file_share_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let sql = if pg {
+            format!("SELECT * FROM \"File\" WHERE \"id\" IN ({ph}) AND \"isTrashed\" = false")
+        } else {
+            format!("SELECT * FROM File WHERE id IN ({ph}) AND isTrashed = false")
+        };
         let mut query = sqlx::query(&sql);
         for id in &file_share_ids {
             query = query.bind(id);
@@ -627,11 +874,26 @@ pub async fn shared_list(
     let mut shared_folders: Vec<Value> = Vec::new();
     let mut shared_folder_ids: Vec<String> = Vec::new();
     if !folder_share_ids.is_empty() {
-        let ph = (0..folder_share_ids.len())
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM Folder WHERE id IN ({ph}) AND isTrashed = false");
+        let mut n = 0usize;
+        let ph = if pg {
+            (0..folder_share_ids.len())
+                .map(|_| {
+                    n += 1;
+                    format!("${n}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            (0..folder_share_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let sql = if pg {
+            format!("SELECT * FROM \"Folder\" WHERE \"id\" IN ({ph}) AND \"isTrashed\" = false")
+        } else {
+            format!("SELECT * FROM Folder WHERE id IN ({ph}) AND isTrashed = false")
+        };
         let mut query = sqlx::query(&sql);
         for id in &folder_share_ids {
             query = query.bind(id);
@@ -639,9 +901,11 @@ pub async fn shared_list(
         let rows = query.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
         for row in &rows {
             let folder_id = row.get::<String, _>("id");
-            let count_row = sqlx::query(
-                "SELECT COUNT(*) AS n FROM File WHERE folderId = ? AND isTrashed = false",
-            )
+            let count_row = sqlx::query(if pg {
+                "SELECT COUNT(*) AS n FROM \"File\" WHERE \"folderId\" = $1 AND \"isTrashed\" = false"
+            } else {
+                "SELECT COUNT(*) AS n FROM File WHERE folderId = ? AND isTrashed = false"
+            })
             .bind(&folder_id)
             .fetch_one(&state.db)
             .await
@@ -650,10 +914,7 @@ pub async fn shared_list(
             let mut o = Map::new();
             o.insert("id".into(), json!(folder_id));
             o.insert("name".into(), json!(row.get::<String, _>("name")));
-            o.insert(
-                "createdAt".into(),
-                json!(dt_to_iso(&row.get::<String, _>("createdAt"))),
-            );
+            o.insert("createdAt".into(), created_at_json(row));
             o.insert("_count".into(), json!({ "files": n, "children": 0 }));
             shared_folders.push(Value::Object(o));
             shared_folder_ids.push(row.get::<String, _>("id"));

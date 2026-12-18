@@ -34,6 +34,8 @@ model User {
   groupMembers GroupMember[]
   enabledPlugins UserPlugin[]
   apiTokens    ApiToken[]
+  calendars            Calendar[]
+  calendarConnections  CalendarConnection[]
 
   @@index([role])
 }
@@ -375,5 +377,76 @@ model AppSettings {
   key       String   @unique
   value     String
   updatedAt DateTime @updatedAt
+}
+
+model Calendar {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  color       String   @default("#3b82f6")
+  timezone    String   @default("Asia/Jakarta")
+  isDefault   Boolean  @default(false)
+  isVisible   Boolean  @default(true)
+  ownerId     String
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  provider    String   @default("local")
+  remoteId    String?
+  remoteUrl   String?
+  syncToken   String?
+  ctag        String?
+  lastSyncAt  String?
+  syncError   String?
+
+  events      CalendarEvent[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([ownerId])
+}
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  calendarId  String
+  calendar    Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  uid         String
+  etag        String?
+  remoteHref  String?
+  ics         String?
+
+  title       String
+  description String?
+  location    String?
+  startAt     String
+  endAt       String?
+  allDay      Boolean  @default(false)
+  rrule       String?
+  alarms      String   @default("[]")
+  attendees   String   @default("[]")
+  status      String   @default("CONFIRMED")
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([calendarId, uid])
+  @@index([calendarId, startAt])
+  @@index([uid])
+}
+
+model CalendarConnection {
+  id           String   @id @default(cuid())
+  ownerId      String
+  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  provider     String   @default("google")
+  accountEmail String?
+  accessToken  String?
+  refreshToken String?
+  expiresAt    String?
+  scope        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([ownerId, provider])
+  @@index([ownerId])
 }
 

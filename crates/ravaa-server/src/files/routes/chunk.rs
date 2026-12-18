@@ -77,6 +77,16 @@ fn parse_int10(s: &str) -> Option<i64> {
 }
 
 /// `GET /api/files/chunk?fileId=` — offset resume `.part`.
+#[utoipa::path(
+    get,
+    path = "/api/files/chunk",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -116,6 +126,18 @@ pub struct ChunkPostQuery {
 
 /// `POST /api/files/chunk` — terima satu potongan; potongan terakhir →
 /// rakit jadi file final + insert baris File.
+#[utoipa::path(
+    post,
+    path = "/api/files/chunk",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn post(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -316,11 +338,15 @@ async fn post_inner(
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| "application/octet-stream".to_string());
     let now = crate::db::prisma_now();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"File\" (\"id\", \"name\", \"folderId\", \"ownerId\", \"filePath\", \"storageLocation\", \"mimeType\", \
+         \"fileSize\", \"isStarred\", \"isTrashed\", \"contentHash\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, false, false, NULL, $8::timestamptz, $9::timestamptz)"
+    } else {
         "INSERT INTO File (id, name, folderId, ownerId, filePath, storageLocation, mimeType, \
          fileSize, isStarred, isTrashed, contentHash, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, NULL, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, NULL, ?, ?)"
+    })
     .bind(&id)
     .bind(&leaf)
     .bind(folder_id.as_deref())

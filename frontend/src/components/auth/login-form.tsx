@@ -243,11 +243,16 @@ export function LoginForm() {
               className={cn(
                 "absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-2 transition-colors touch-manipulation",
                 isDark
-                  ? "text-zinc-400 hover:text-slate-900 hover:bg-[#1A1A1A]"
-                  : "text-zinc-400 hover:text-zinc-300 hover:bg-slate-100",
+                  ? "bg-[#202020] text-white hover:bg-[#303030] hover:text-white focus-visible:bg-[#303030] focus-visible:text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-950 focus-visible:bg-slate-200 focus-visible:text-slate-950",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50",
               )}
             >
-              {showPassword ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+              {showPassword ? (
+                <EyeOff className={cn("h-5 w-5 stroke-[2.25]", isDark ? "text-white" : "text-slate-700")} />
+              ) : (
+                <Eye className={cn("h-5 w-5 stroke-[2.25]", isDark ? "text-white" : "text-slate-700")} />
+              )}
             </button>
           </div>
           {fieldError?.field === "password" && (

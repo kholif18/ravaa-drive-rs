@@ -32,9 +32,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::auth::AuthUser;
+use crate::auth::{queries, AuthUser};
 use crate::error::{ApiError, ApiResult};
+// Hanya dipakai blok `created_at` cabang SQLite (cabang PG memakai
+// `chrono::DateTime<Utc>` langsung) — di-gate agar tak unused saat
+// feature `postgres` aktif.
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::state::AppState;
 
 /// `path.join(process.cwd(), "data", "avatars")` — relatif cwd proses.
@@ -44,71 +50,111 @@ fn avatar_dir() -> PathBuf {
 
 /// Select respons PATCH (6 kolom — tanpa `isActive`/`createdAt`).
 async fn patch_user_json(state: &AppState, id: &str) -> ApiResult<Json<Value>> {
-    let row = sqlx::query(
-        "SELECT id, email, fullName, avatarPath, role, storageLimit, storageUsed \
-         FROM User WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "profile patch");
-        ApiError::internal_leaky("Internal server error")
-    })?
-    .ok_or_else(|| ApiError::not_found("Not found"))?;
+    let row = sqlx::query(queries::SELECT_USER_PATCH)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "profile patch");
+            ApiError::internal_leaky("Internal server error")
+        })?
+        .ok_or_else(|| ApiError::not_found("Not found"))?;
     Ok(Json(json!({ "success": true, "data": user_json6(&row) })))
 }
 
+/// PATCH columns: 0=id, 1=email, 2=fullName, 3=avatarPath, 4=role, 5=storageLimit, 6=storageUsed
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn user_json6(row: &sqlx::sqlite::SqliteRow) -> Value {
     json!({
-        "id": row.get::<String, _>("id"),
-        "email": row.get::<String, _>("email"),
-        "fullName": row.get::<Option<String>, _>("fullName"),
-        "avatarPath": row.get::<Option<String>, _>("avatarPath"),
-        "role": row.get::<String, _>("role"),
-        "storageLimit": row.get::<i64, _>("storageLimit").to_string(),
-        "storageUsed": row.get::<i64, _>("storageUsed").to_string(),
+        "id": row.get::<String, _>(0),
+        "email": row.get::<String, _>(1),
+        "fullName": row.get::<Option<String>, _>(2),
+        "avatarPath": row.get::<Option<String>, _>(3),
+        "role": row.get::<String, _>(4),
+        "storageLimit": row.get::<i64, _>(5).to_string(),
+        "storageUsed": row.get::<i64, _>(6).to_string(),
+    })
+}
+
+#[cfg(feature = "postgres")]
+fn user_json6(row: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "id": row.get::<String, _>(0),
+        "email": row.get::<String, _>(1),
+        "fullName": row.get::<Option<String>, _>(2),
+        "avatarPath": row.get::<Option<String>, _>(3),
+        "role": row.get::<String, _>(4),
+        "storageLimit": row.get::<i64, _>(5).to_string(),
+        "storageUsed": row.get::<i64, _>(6).to_string(),
     })
 }
 
 /// `GET /api/profile`.
+#[utoipa::path(
+    get,
+    path = "/api/profile",
+    tag = "profile",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Profil pengguna", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query(
-        "SELECT id, email, fullName, avatarPath, role, storageLimit, storageUsed, \
-                isActive, createdAt \
-         FROM User WHERE id = ?",
-    )
-    .bind(&user.id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "get profile");
-        ApiError::internal_leaky("Internal server error")
-    })?;
+    let row = sqlx::query(queries::SELECT_USER_PROFILE)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "get profile");
+            ApiError::internal_leaky("Internal server error")
+        })?;
     let Some(row) = row else {
         return Err(ApiError::not_found("Not found"));
     };
+
+    #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+    let created_at = dt_to_iso(&row.get::<String, _>(8));
+
+    #[cfg(feature = "postgres")]
+    let created_at = {
+        let dt: chrono::DateTime<chrono::Utc> = row.get(8);
+        pg_dt_str(dt)
+    };
+
     Ok(Json(json!({
         "success": true,
         "data": {
-            "id": row.get::<String, _>("id"),
-            "email": row.get::<String, _>("email"),
-            "fullName": row.get::<Option<String>, _>("fullName"),
-            "avatarPath": row.get::<Option<String>, _>("avatarPath"),
-            "role": row.get::<String, _>("role"),
+            "id": row.get::<String, _>(0),
+            "email": row.get::<String, _>(1),
+            "fullName": row.get::<Option<String>, _>(2),
+            "avatarPath": row.get::<Option<String>, _>(3),
+            "role": row.get::<String, _>(4),
             // BigInt → string (mirror sanitizeBigInt)
-            "storageLimit": row.get::<i64, _>("storageLimit").to_string(),
-            "storageUsed": row.get::<i64, _>("storageUsed").to_string(),
-            "isActive": row.get::<bool, _>("isActive"),
-            "createdAt": dt_to_iso(&row.get::<String, _>("createdAt")),
+            "storageLimit": row.get::<i64, _>(5).to_string(),
+            "storageUsed": row.get::<i64, _>(6).to_string(),
+            "isActive": row.get::<bool, _>(7),
+            "createdAt": created_at,
         }
     })))
 }
 
 /// `PATCH /api/profile` — ganti password lalu fullName (urutan identik).
+#[utoipa::path(
+    patch,
+    path = "/api/profile",
+    tag = "profile",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Profil diperbarui", body = Value),
+        (status = 400, description = "Payload tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -130,7 +176,7 @@ pub async fn patch(
                 "Password must be at least 6 characters",
             ));
         }
-        let row = sqlx::query("SELECT password FROM User WHERE id = ?")
+        let row = sqlx::query(queries::SELECT_USER_PASSWORD)
             .bind(&user.id)
             .fetch_optional(&state.db)
             .await
@@ -149,7 +195,7 @@ pub async fn patch(
             tracing::error!(error = %e, "bcrypt hash");
             ApiError::internal_leaky("Internal server error")
         })?;
-        let res = sqlx::query("UPDATE User SET password = ? WHERE id = ?")
+        let res = sqlx::query(queries::UPDATE_USER_PASSWORD)
             .bind(&new_hash)
             .bind(&user.id)
             .execute(&state.db)
@@ -179,7 +225,7 @@ pub async fn patch(
             }
             _ => return Err(ApiError::internal_leaky("Internal server error")),
         };
-        let res = sqlx::query("UPDATE User SET fullName = ? WHERE id = ?")
+        let res = sqlx::query(queries::UPDATE_USER_FULLNAME)
             .bind(&full)
             .bind(&user.id)
             .execute(&state.db)
@@ -200,6 +246,18 @@ pub async fn patch(
 // ── Avatar ──────────────────────────────────────────────────────────────
 
 /// `POST /api/profile/avatar` — multipart field `file`.
+#[utoipa::path(
+    post,
+    path = "/api/profile/avatar",
+    tag = "profile",
+    security(("ravaa_session" = [])),
+    request_body(content = String, description = "Gambar avatar (multipart/form-data atau biner)"),
+    responses(
+        (status = 200, description = "Avatar tersimpan", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 413, description = "File terlalu besar", body = Value)
+    )
+)]
 pub async fn avatar_post(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -252,7 +310,7 @@ pub async fn avatar_post(
         ApiError::internal_leaky("Internal server error")
     })?;
     let avatar_path = format!("/api/profile/avatar?u={}", user.id);
-    let res = sqlx::query("UPDATE User SET avatarPath = ? WHERE id = ?")
+    let res = sqlx::query(queries::UPDATE_USER_AVATAR)
         .bind(&avatar_path)
         .bind(&user.id)
         .execute(&state.db)
@@ -275,6 +333,17 @@ pub struct AvatarQuery {
 }
 
 /// `GET /api/profile/avatar?u=` — stream bytes avatar.
+#[utoipa::path(
+    get,
+    path = "/api/profile/avatar",
+    tag = "profile",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Gambar avatar (biner)", body = String),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Belum ada avatar", body = Value)
+    )
+)]
 pub async fn avatar_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -285,7 +354,7 @@ pub async fn avatar_get(
         Some(s) if !s.is_empty() => s,
         _ => user.id.clone(),
     };
-    let avatar_path: Option<String> = sqlx::query("SELECT avatarPath FROM User WHERE id = ?")
+    let avatar_path: Option<String> = sqlx::query(queries::SELECT_USER_AVATAR)
         .bind(&uid)
         .fetch_optional(&state.db)
         .await
@@ -341,6 +410,16 @@ pub async fn avatar_get(
 }
 
 /// `DELETE /api/profile/avatar` — hapus file (error ditelan) + null-kan kolom.
+#[utoipa::path(
+    delete,
+    path = "/api/profile/avatar",
+    tag = "profile",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Avatar dihapus", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value)
+    )
+)]
 pub async fn avatar_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -355,7 +434,7 @@ pub async fn avatar_delete(
             }
         }
     }
-    let res = sqlx::query("UPDATE User SET avatarPath = NULL WHERE id = ?")
+    let res = sqlx::query(queries::UPDATE_USER_AVATAR_NULL)
         .bind(&user.id)
         .execute(&state.db)
         .await

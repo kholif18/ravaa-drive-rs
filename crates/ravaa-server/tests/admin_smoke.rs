@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test batch 11: `app/api/admin/*` — users, settings, stats,
 //! tokens. Mirror byte-match termasuk gate403 vs 401, status 201 create,
 //! koersi Math.round/String, dan pesan error Indonesia/Inggris route lama.
@@ -21,17 +22,18 @@ use tower::ServiceExt;
 fn test_config(db_path: PathBuf, upload_dir: PathBuf) -> Config {
     Config {
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+        database_url: format!("file:{}", db_path.display()),
         database_path: db_path,
         upload_dir,
         static_dir: std::env::temp_dir().join("ravaa-test-dist-missing"),
         port: 0,
         is_production: false,
-        app_url: None,
         trash_retention_days: 30,
         max_login_attempts: 5,
         login_lockout_minutes: 15,
         cors_origins: CorsOrigins::Any,
-        max_body_size: 1024 * 1024 * 1024,
+        max_body_size: 1024 * 1024,
+        db_max_connections: 4,
     }
 }
 

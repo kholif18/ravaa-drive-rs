@@ -32,11 +32,26 @@ use crate::files::content_index::{self, FileIndexInput};
 use crate::files::lifecycle;
 use crate::files::permission::can_edit_file;
 use crate::files::routes::bytes::{encode_uri_component_char, mime_value, stream};
-use crate::files::serialize::{dt_to_iso, file_json, version_json};
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::files::serialize::{file_json, version_json};
 use crate::files::storage;
 use crate::state::AppState;
 
 /// `GET /api/files/{fileId}/versions`.
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/versions",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -50,30 +65,39 @@ pub async fn list(
     }
 
     // Promise.all lama — dua query independen.
-    let file = sqlx::query(
-        "SELECT id, name, fileSize, mimeType, updatedAt, ownerId FROM File WHERE id = ?",
-    )
+    let file = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"name\", \"fileSize\", \"mimeType\", \"updatedAt\", \"ownerId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT id, name, fileSize, mimeType, updatedAt, ownerId FROM File WHERE id = ?"
+    })
     .bind(&file_id)
     .fetch_optional(&state.db)
     .await
     .map_err(ApiError::Sqlx)?;
-    let versions =
-        sqlx::query("SELECT * FROM FileVersion WHERE fileId = ? ORDER BY createdAt DESC")
-            .bind(&file_id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+    let versions = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"FileVersion\" WHERE \"fileId\" = $1 ORDER BY \"createdAt\" DESC"
+    } else {
+        "SELECT * FROM FileVersion WHERE fileId = ? ORDER BY createdAt DESC"
+    })
+    .bind(&file_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
 
     let Some(file) = file else {
         return Err(ApiError::not_found("File not found"));
     };
 
+    #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+    let updated_iso = dt_to_iso(&file.get::<String, _>("updatedAt"));
+    #[cfg(feature = "postgres")]
+    let updated_iso = pg_dt_str(file.get::<chrono::DateTime<chrono::Utc>, _>("updatedAt"));
     let current = json!({
         "id": file.get::<String, _>("id"),
         "name": file.get::<String, _>("name"),
         "fileSize": file.get::<i64, _>("fileSize").to_string(),
         "mimeType": file.get::<String, _>("mimeType"),
-        "updatedAt": dt_to_iso(&file.get::<String, _>("updatedAt")),
+        "updatedAt": updated_iso,
         "ownerId": file.get::<String, _>("ownerId"),
     });
     let can_delete = file.get::<String, _>("ownerId") == user.id;
@@ -90,6 +114,17 @@ pub async fn list(
 }
 
 /// Restore — dipetakan ke dua path (lihat doc comment modul).
+#[utoipa::path(
+    post,
+    path = "/api/files/{fileId}/versions/{versionId}/restore",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn restore(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -103,16 +138,24 @@ pub async fn restore(
     }
 
     // Promise.all lama.
-    let file = sqlx::query("SELECT * FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
-    let version = sqlx::query("SELECT * FROM FileVersion WHERE id = ?")
-        .bind(&version_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let file = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    let version = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"FileVersion\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM FileVersion WHERE id = ?"
+    })
+    .bind(&version_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
 
     let (Some(file), Some(version)) = (file, version) else {
         return Err(ApiError::not_found("Version not found"));
@@ -161,10 +204,13 @@ pub async fn restore(
     let now = crate::db::prisma_now();
     let updated = {
         let mut tx = state.db.begin().await.map_err(ApiError::Sqlx)?;
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "INSERT INTO \"FileVersion\" (\"id\", \"fileId\", \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\", \"createdAt\") \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)"
+        } else {
             "INSERT INTO FileVersion (id, fileId, filePath, storageLocation, fileSize, mimeType, createdAt) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
+        })
         .bind(crate::util::new_id())
         .bind(&file_id)
         .bind(&cur_path)
@@ -179,16 +225,23 @@ pub async fn restore(
             ApiError::internal_leaky("Internal server error")
         })?;
 
-        sqlx::query("DELETE FROM FileVersion WHERE id = ?")
-            .bind(&version_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        sqlx::query(if cfg!(feature = "postgres") {
+            "DELETE FROM \"FileVersion\" WHERE \"id\" = $1"
+        } else {
+            "DELETE FROM FileVersion WHERE id = ?"
+        })
+        .bind(&version_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::Sqlx)?;
 
-        sqlx::query(
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"filePath\" = $1, \"storageLocation\" = $2, \"fileSize\" = $3, \"mimeType\" = $4, \
+             \"contentHash\" = NULL, \"updatedAt\" = $5::timestamptz WHERE \"id\" = $6"
+        } else {
             "UPDATE File SET filePath = ?, storageLocation = ?, fileSize = ?, mimeType = ?, \
-             contentHash = NULL, updatedAt = ? WHERE id = ?",
-        )
+             contentHash = NULL, updatedAt = ? WHERE id = ?"
+        })
         .bind(&new_path)
         .bind(&v_loc)
         .bind(v_size)
@@ -203,11 +256,15 @@ pub async fn restore(
             .await
             .map_err(ApiError::Sqlx)?;
 
-        let rec = sqlx::query("SELECT * FROM File WHERE id = ?")
-            .bind(&file_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let rec = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT * FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT * FROM File WHERE id = ?"
+        })
+        .bind(&file_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::Sqlx)?;
         tx.commit().await.map_err(ApiError::Sqlx)?;
         rec
     };
@@ -231,16 +288,31 @@ pub async fn restore(
 }
 
 /// Hapus permanen satu versi — pemilik saja.
+#[utoipa::path(
+    delete,
+    path = "/api/files/{fileId}/versions/{versionId}",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn delete_version(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path((file_id, version_id)): Path<(String, String)>,
 ) -> ApiResult<Json> {
-    let file = sqlx::query("SELECT ownerId FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let file = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let Some(file) = file else {
         return Err(ApiError::not_found("File not found"));
     };
@@ -248,9 +320,11 @@ pub async fn delete_version(
         return Err(ApiError::forbidden("Access denied"));
     }
 
-    let version = sqlx::query(
-        "SELECT filePath, storageLocation FROM FileVersion WHERE id = ? AND fileId = ?",
-    )
+    let version = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"filePath\", \"storageLocation\" FROM \"FileVersion\" WHERE \"id\" = $1 AND \"fileId\" = $2"
+    } else {
+        "SELECT filePath, storageLocation FROM FileVersion WHERE id = ? AND fileId = ?"
+    })
     .bind(&version_id)
     .bind(&file_id)
     .fetch_optional(&state.db)
@@ -260,11 +334,15 @@ pub async fn delete_version(
         return Err(ApiError::not_found("Version not found"));
     };
 
-    sqlx::query("DELETE FROM FileVersion WHERE id = ?")
-        .bind(&version_id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"FileVersion\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM FileVersion WHERE id = ?"
+    })
+    .bind(&version_id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     let rel: String = version.get("filePath");
     let loc: Option<String> = version.get("storageLocation");
     storage::delete_file_bytes(&state, &rel, loc.as_deref()).await;
@@ -275,6 +353,17 @@ pub async fn delete_version(
 }
 
 /// `GET .../versions/{versionId}/download`.
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/versions/{versionId}/download",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn download(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -287,15 +376,22 @@ pub async fn download(
         return Err(ApiError::forbidden("Access denied"));
     }
 
-    let file = sqlx::query("SELECT name FROM File WHERE id = ?")
-        .bind(&file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
-    let version = sqlx::query(
+    let file = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"name\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT name FROM File WHERE id = ?"
+    })
+    .bind(&file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    let version = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"filePath\", \"storageLocation\", \"mimeType\", \"createdAt\" FROM \"FileVersion\" \
+         WHERE \"id\" = $1 AND \"fileId\" = $2"
+    } else {
         "SELECT filePath, storageLocation, mimeType, createdAt FROM FileVersion \
-         WHERE id = ? AND fileId = ?",
-    )
+         WHERE id = ? AND fileId = ?"
+    })
     .bind(&version_id)
     .bind(&file_id)
     .fetch_optional(&state.db)
@@ -309,7 +405,13 @@ pub async fn download(
     let rel: String = version.get("filePath");
     let loc: Option<String> = version.get("storageLocation");
     let mime: String = version.get("mimeType");
+    #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
     let created: String = version.get("createdAt");
+    #[cfg(feature = "postgres")]
+    let created: String = {
+        let dt: chrono::DateTime<chrono::Utc> = version.get("createdAt");
+        pg_dt_str(dt)
+    };
 
     let full = storage::resolve_full_path(&state, loc.as_deref(), &rel)
         .await

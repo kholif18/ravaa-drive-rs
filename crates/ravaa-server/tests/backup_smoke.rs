@@ -1,3 +1,4 @@
+#![cfg(not(feature = "postgres"))]
 //! Integration test Fase 3: subcommand `backup` — snapshot SQLite konsisten
 //! (`VACUUM INTO`, setara online backup API script lama), salin uploads,
 //! retensi N terbaru, jalur "uploads tak ada" dan "DB tak ada".

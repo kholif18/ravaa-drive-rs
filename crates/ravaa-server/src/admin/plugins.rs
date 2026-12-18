@@ -18,12 +18,24 @@ use axum::Json;
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::admin::{js_truthy, require_unauthorized};
+use crate::admin::require_unauthorized;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::js::js_truthy;
 use crate::state::AppState;
 
 /// `GET /api/admin/plugins`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/plugins",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -64,6 +76,19 @@ pub async fn list(
 }
 
 /// `PATCH /api/admin/plugins`.
+#[utoipa::path(
+    patch,
+    path = "/api/admin/plugins",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -97,13 +122,20 @@ pub async fn patch(
 
     let stored = serde_json::to_string(&Value::Array(list.clone()))
         .map_err(|_| ApiError::internal_leaky("Failed to update plugin"))?;
-    sqlx::query(
+    // `updatedAt`: String ISO (`prisma_now`) untuk kedua backend — SQL PG
+    // memakai cast `$3::timestamptz`.
+    let updated_at = crate::db::prisma_now();
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"AppSettings\" (\"id\", \"key\", \"value\", \"updatedAt\") \
+         VALUES ($1, 'enabledPlugins', $2, $3::timestamptz) \
+         ON CONFLICT(\"key\") DO UPDATE SET \"value\" = excluded.\"value\", \"updatedAt\" = excluded.\"updatedAt\""
+    } else {
         "INSERT INTO AppSettings (id, key, value, updatedAt) VALUES (?, 'enabledPlugins', ?, ?) \
-         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-    )
+         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt"
+    })
     .bind(crate::util::new_id())
     .bind(&stored)
-    .bind(crate::db::prisma_now())
+    .bind(updated_at)
     .execute(&state.db)
     .await
     .map_err(|e| {
@@ -118,10 +150,14 @@ pub async fn patch(
 
 /// `JSON.parse(AppSettings.enabledPlugins)` — wajib array.
 async fn read_enabled(state: &AppState) -> Result<Vec<Value>, String> {
-    let row = sqlx::query("SELECT value FROM AppSettings WHERE \"key\" = 'enabledPlugins'")
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"value\" FROM \"AppSettings\" WHERE \"key\" = 'enabledPlugins'"
+    } else {
+        "SELECT value FROM AppSettings WHERE \"key\" = 'enabledPlugins'"
+    })
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(row) = row else {
         return Ok(Vec::new());
     };

@@ -1,6 +1,6 @@
 //! Rute auth — bentuk response identik dengan `app/api/auth/*` lama.
 
-use super::{jwt, AuthUser};
+use super::{jwt, queries, AuthUser};
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -17,6 +17,15 @@ use std::time::Duration;
 const SESSION_MAX_AGE: i64 = 7 * 24 * 60 * 60;
 
 /// `GET /api/health` — liveness publik (Docker HEALTHCHECK + Android).
+#[utoipa::path(
+    get,
+    path = "/api/health",
+    tag = "system",
+    responses(
+        (status = 200, description = "Server hidup", body = Value,
+            example = json!({"success": true, "data": {"status": "ok"}}))
+    )
+)]
 pub async fn health() -> Json<serde_json::Value> {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     Json(json!({
@@ -25,7 +34,7 @@ pub async fn health() -> Json<serde_json::Value> {
     }))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct LoginBody {
     pub email: Option<String>,
     pub password: Option<String>,
@@ -40,6 +49,19 @@ fn cookie_secure(state: &AppState, headers: &HeaderMap) -> bool {
 }
 
 /// `POST /api/auth/login` — bcrypt cost 12, cookie `token` httpOnly 7 hari.
+#[utoipa::path(
+    post,
+    path = "/api/auth/login",
+    tag = "auth",
+    request_body = LoginBody,
+    responses(
+        (status = 200, description = "Login sukses, set cookie sesi", body = Value),
+        (status = 400, description = "Email/password kosong", body = Value),
+        (status = 401, description = "Kredensial salah", body = Value),
+        (status = 403, description = "Akun dinonaktifkan", body = Value),
+        (status = 429, description = "Terlalu banyak percobaan login", body = Value)
+    )
+)]
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -70,12 +92,10 @@ pub async fn login(
             .into_response());
     }
 
-    let row = sqlx::query(
-        "SELECT id, email, password, fullName, avatarPath, role, isActive FROM User WHERE email = ?",
-    )
-    .bind(&email)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = sqlx::query(queries::SELECT_USER_BY_EMAIL)
+        .bind(&email)
+        .fetch_optional(&state.db)
+        .await?;
 
     let row = match row {
         Some(r) => r,
@@ -91,7 +111,11 @@ pub async fn login(
     };
 
     use sqlx::Row;
-    if !row.get::<bool, _>("isActive") {
+    #[cfg(feature = "postgres")]
+    let is_active_col = "isActive";
+    #[cfg(not(feature = "postgres"))]
+    let is_active_col = "isActive";
+    if !row.get::<bool, _>(is_active_col) {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": "Akun dinonaktifkan, hubungi admin", "field": "email" })),
@@ -145,6 +169,14 @@ pub async fn login(
 }
 
 /// `POST /api/auth/logout` — hapus cookie.
+#[utoipa::path(
+    post,
+    path = "/api/auth/logout",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Sesi dihapus (cookie di-clear)", body = Value)
+    )
+)]
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     let secure = cookie_secure(&state, &headers);
     let cookie = format!(
@@ -161,6 +193,16 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 }
 
 /// `GET /api/auth/me` — user sesi; BigInt → string (mirror sanitizeBigInt).
+#[utoipa::path(
+    get,
+    path = "/api/auth/me",
+    tag = "auth",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Data user sesi aktif", body = Value),
+        (status = 401, description = "Tidak ada sesi valid", body = Value)
+    )
+)]
 pub async fn me(Extension(user): Extension<AuthUser>) -> Json<serde_json::Value> {
     Json(json!({
         "success": true,
@@ -180,12 +222,23 @@ pub async fn me(Extension(user): Extension<AuthUser>) -> Json<serde_json::Value>
 
 // ── Token API Android ─────────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ValidateTokenBody {
     pub token: Option<String>,
 }
 
 /// `POST /api/auth/token` — validasi token `ravaa_…` (public).
+#[utoipa::path(
+    post,
+    path = "/api/auth/token",
+    tag = "auth",
+    request_body = ValidateTokenBody,
+    responses(
+        (status = 200, description = "Token valid, user dikembalikan", body = Value),
+        (status = 400, description = "Token kosong", body = Value),
+        (status = 401, description = "Token tidak dikenal/kedaluwarsa", body = Value)
+    )
+)]
 pub async fn validate_token(
     State(state): State<AppState>,
     Json(body): Json<ValidateTokenBody>,
@@ -219,14 +272,10 @@ pub async fn validate_token(
         hex::encode(Sha256::digest(token.as_bytes()))
     };
 
-    let row = sqlx::query(
-        "SELECT t.id AS tokenId, t.scopes, t.prefix, t.expiresAt, t.revokedAt, \
-                u.id, u.email, u.fullName, u.role \
-         FROM ApiToken t JOIN User u ON u.id = t.userId WHERE t.tokenHash = ?",
-    )
-    .bind(&hash)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = sqlx::query(queries::SELECT_API_TOKEN_BY_ID)
+        .bind(&hash)
+        .fetch_optional(&state.db)
+        .await?;
 
     let row = match row {
         Some(r) => r,
@@ -250,7 +299,7 @@ pub async fn validate_token(
     }
 
     let token_id: String = row.get("tokenId");
-    let _ = sqlx::query("UPDATE ApiToken SET lastUsedAt = ? WHERE id = ?")
+    let _ = sqlx::query(queries::UPDATE_API_TOKEN_LAST_USED_BY_ID)
         .bind(crate::db::prisma_now())
         .bind(&token_id)
         .execute(&state.db)
@@ -273,7 +322,7 @@ pub async fn validate_token(
     .into_response())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct MobileLoginBody {
     pub email: Option<String>,
     pub password: Option<String>,
@@ -282,6 +331,18 @@ pub struct MobileLoginBody {
 }
 
 /// `POST /api/auth/mobile-login` — email+password → token `ravaa_` baru (public).
+#[utoipa::path(
+    post,
+    path = "/api/auth/mobile-login",
+    tag = "auth",
+    request_body = MobileLoginBody,
+    responses(
+        (status = 200, description = "Token API baru dibuat", body = Value),
+        (status = 400, description = "Email/password kosong", body = Value),
+        (status = 401, description = "Kredensial salah", body = Value),
+        (status = 429, description = "Terlalu banyak percobaan login", body = Value)
+    )
+)]
 pub async fn mobile_login(
     State(state): State<AppState>,
     Json(body): Json<MobileLoginBody>,
@@ -328,12 +389,10 @@ pub async fn mobile_login(
             .into_response()
     };
 
-    let row = sqlx::query(
-        "SELECT id, email, password, fullName, role, isActive FROM User WHERE email = ?",
-    )
-    .bind(&email)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = sqlx::query(queries::SELECT_USER_BY_EMAIL_FULL)
+        .bind(&email)
+        .fetch_optional(&state.db)
+        .await?;
 
     let row = match row {
         Some(r) if r.get::<bool, _>("isActive") => r,
@@ -364,19 +423,16 @@ pub async fn mobile_login(
     let scopes = "drive,notes,tasks,photos";
 
     let id = crate::util::new_id();
-    sqlx::query(
-        "INSERT INTO ApiToken (id, userId, name, tokenHash, prefix, scopes, createdAt) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(row.get::<String, _>("id"))
-    .bind(&device_name)
-    .bind(&token_hash)
-    .bind(&prefix)
-    .bind(scopes)
-    .bind(db::prisma_now())
-    .execute(&state.db)
-    .await?;
+    sqlx::query(queries::INSERT_API_TOKEN)
+        .bind(&id)
+        .bind(row.get::<String, _>("id"))
+        .bind(&device_name)
+        .bind(&token_hash)
+        .bind(&prefix)
+        .bind(scopes)
+        .bind(db::prisma_now())
+        .execute(&state.db)
+        .await?;
 
     Ok(Json(json!({
         "success": true,

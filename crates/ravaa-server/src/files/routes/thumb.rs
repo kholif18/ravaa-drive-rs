@@ -37,6 +37,17 @@ pub struct ThumbQuery {
     password: Option<String>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/files/{fileId}/thumb",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -73,6 +84,7 @@ fn text(status: StatusCode, msg: &'static str) -> Response {
     (status, msg).into_response()
 }
 
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQuery) -> Response {
     // JS truthiness: `?token=` (string kosong) dianggap TANPA token.
     let token = q.token.as_deref().filter(|t| !t.is_empty());
@@ -184,9 +196,122 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
     }
 }
 
+#[cfg(feature = "postgres")]
+async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQuery) -> Response {
+    // JS truthiness: `?token=` (string kosong) dianggap TANPA token.
+    let token = q.token.as_deref().filter(|t| !t.is_empty());
+    let password = q
+        .password
+        .clone()
+        .or_else(|| token.and_then(|t| cookie_password(headers, t)));
+
+    // `getServerAuth()` dalam try/catch — sesi opsional, kegagalan = anonim.
+    let user = auth::user_from_headers(state, headers).await;
+
+    let row = match sqlx::query(
+        "SELECT \"ownerId\", \"folderId\", \"mimeType\", \"name\", \"filePath\", \"storageLocation\", \"isTrashed\" FROM \"File\" WHERE \"id\" = $1",
+    )
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => return text(StatusCode::NOT_FOUND, "Not found"),
+        Err(e) => {
+            tracing::error!(error = %e, "thumb: baca baris File");
+            return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
+        }
+    };
+
+    // Kontrol akses (anti-enumeration): tanpa sesi & tanpa token → 404;
+    // ada sesi/token tapi tanpa akses → 403.
+    if !has_thumb_access(
+        state,
+        &row,
+        file_id,
+        user.as_ref(),
+        token,
+        password.as_deref(),
+    )
+    .await
+    {
+        if user.is_none() && token.is_none() {
+            return text(StatusCode::NOT_FOUND, "Not found");
+        }
+        return text(StatusCode::FORBIDDEN, "Access denied");
+    }
+
+    let mime: String = row.get("mimeType");
+    let name: String = row.get("name");
+    // Ekstensi video ikut dilayani: upload tanpa `Content-Type` (mis. dari
+    // HP) tersimpan `application/octet-stream` meski isinya video — kalau
+    // hanya mime, 3 video begitu tak pernah dapat poster.
+    if !mime.starts_with("image/") && !mime.starts_with("video/") && !has_video_ext(&name) {
+        return text(StatusCode::BAD_REQUEST, "Not an image");
+    }
+
+    let rel: String = row.get("filePath");
+    let loc: Option<String> = row.get("storageLocation");
+    let full = match storage::resolve_full_path(state, loc.as_deref(), &rel).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!(error = %e, "thumb: resolve path sumber");
+            return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
+        }
+    };
+    let meta = match tokio::fs::metadata(&full).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::error!(error = %e, "thumb: stat sumber");
+            return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
+        }
+    };
+    let size = meta.len();
+    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let etag = format!("\"{file_id}-{size}-{}\"", mtime_ms(&mtime));
+
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        == Some(etag.as_str())
+    {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+
+    // SVG = vektor kecil — sajikan "as-is" (lebih baik daripada rasterisasi).
+    if mime == "image/svg+xml" {
+        return match tokio::fs::File::open(&full).await {
+            Ok(f) => file_response(f, &mime, size, &etag).await,
+            Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+        };
+    }
+
+    let thumb_path = thumb_dir(state).join(format!("{file_id}.webp"));
+    let gen = ensure_thumb(&full, &mime, &thumb_path, mtime).await;
+
+    if let Err(GenerateError::Video) = gen {
+        // Video gagal diekstrak (ffmpeg absen/timeout/codec tak didukung) →
+        // kembali ke kontrak route lama: non-image → 400 "Not an image".
+        return text(StatusCode::BAD_REQUEST, "Not an image");
+    }
+    if gen.is_ok() {
+        if let Ok(bytes) = tokio::fs::read(&thumb_path).await {
+            return webp_response(bytes, &etag);
+        }
+    }
+
+    // Gambar gagal generate (sumber korup/format tak didukung) → streaming
+    // berkas ASLI supaya grid tetap jalan (fallback route lama).
+    match tokio::fs::File::open(&full).await {
+        Ok(f) => file_response(f, &mime, size, &etag).await,
+        Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+    }
+}
+
 /// `checkThumbAccess` — urutan identik kode lama: pemilik → token link
 /// (file cocok / folder mengandung) → sesi: folder leluhur dibagikan ATAU
 /// share file langsung (hanya bila file punya `folderId` — quirk lama).
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn has_thumb_access(
     state: &AppState,
     row: &sqlx::sqlite::SqliteRow,
@@ -246,6 +371,79 @@ async fn has_thumb_access(
         let direct = sqlx::query(
             "SELECT id FROM Share WHERE shareableType = 'file' AND shareableId = ? \
              AND sharedWithId = ? AND recipientRemovedAt IS NULL AND revokedAt IS NULL \
+             LIMIT 1",
+        )
+        .bind(file_id)
+        .bind(&u.id)
+        .fetch_optional(&state.db)
+        .await;
+        if let Ok(Some(_)) = direct {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(feature = "postgres")]
+async fn has_thumb_access(
+    state: &AppState,
+    row: &sqlx::postgres::PgRow,
+    file_id: &str,
+    user: Option<&AuthUser>,
+    token: Option<&str>,
+    password: Option<&str>,
+) -> bool {
+    let owner: String = row.get("ownerId");
+    let folder_id: Option<String> = row.get("folderId");
+
+    if let Some(u) = user {
+        if u.id == owner {
+            return true;
+        }
+    }
+
+    // DIPERBAIKI (bug versi lama): file/folder yang di-trash tersembunyi
+    // dari semua jalur share di bawah ini (lihat `check_access` bytes.rs).
+    if row.get::<bool, _>("isTrashed") {
+        return false;
+    }
+    if let Some(fid) = &folder_id {
+        if permission::folder_hidden_by_trash(state, fid).await {
+            return false;
+        }
+    }
+
+    if let Some(t) = token {
+        // `validateLinkAccess(token, password, increment = false)`.
+        if let Ok(access) = share_link::validate_link_access(state, Some(t), password, false).await
+        {
+            let share = &access.share;
+            if share.shareable_type == "file" && share.shareable_id == file_id {
+                return true;
+            }
+            if share.shareable_type == "folder" {
+                if let Some(fid) = &folder_id {
+                    if fid == &share.shareable_id {
+                        return true;
+                    }
+                    if is_descendant(state, fid, &share.shareable_id).await {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    if let (Some(u), Some(fid)) = (user, &folder_id) {
+        if permission::folder_or_ancestor_shared(state, fid, &u.id)
+            .await
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let direct = sqlx::query(
+            "SELECT \"id\" FROM \"Share\" WHERE \"shareableType\" = 'file' AND \"shareableId\" = $1 \
+             AND \"sharedWithId\" = $2 AND \"recipientRemovedAt\" IS NULL AND \"revokedAt\" IS NULL \
              LIMIT 1",
         )
         .bind(file_id)

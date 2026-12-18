@@ -27,7 +27,7 @@ pub struct RecentQuery {
 /// `Number(s)` JS untuk kasus string param query → `Some(n)` / `None` (NaN).
 /// Cakupan: string yang dihasilkan `searchParams.get` (sudah di-trim URL
 /// decoder, tapi `Number` tetap mengabaikan whitespace di ujung).
-fn js_number(s: &str) -> Option<f64> {
+fn parse_js_number(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
         return Some(0.0); // Number("") === 0
@@ -88,6 +88,16 @@ fn js_number(s: &str) -> Option<f64> {
     rest.parse::<f64>().ok().map(|v| sign * v)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/files/recent",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn recent(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -96,7 +106,7 @@ pub async fn recent(
     // `Math.min(Math.max(Number(p) || 50, 1), 200)`.
     let limit = match q.limit {
         None => 50.0,
-        Some(raw) => match js_number(&raw) {
+        Some(raw) => match parse_js_number(&raw) {
             None => 50.0,      // NaN → falsy → 50
             Some(0.0) => 50.0, // 0 (dan -0) → falsy → 50
             Some(n) => n.clamp(1.0, 200.0),
@@ -105,12 +115,17 @@ pub async fn recent(
     // Asumsi engine: float di-truncate ke integer saat LIMIT.
     let limit = limit as i64;
 
-    let rows = sqlx::query(
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"File\" \
+             WHERE \"ownerId\" = $1 AND \"isTrashed\" = false \
+             ORDER BY \"updatedAt\" DESC \
+             LIMIT $2"
+    } else {
         "SELECT * FROM File \
-         WHERE ownerId = ? AND isTrashed = 0 \
-         ORDER BY updatedAt DESC \
-         LIMIT ?",
-    )
+             WHERE ownerId = ? AND isTrashed = 0 \
+             ORDER BY updatedAt DESC \
+             LIMIT ?"
+    })
     .bind(&user.id)
     .bind(limit)
     .fetch_all(&state.db)

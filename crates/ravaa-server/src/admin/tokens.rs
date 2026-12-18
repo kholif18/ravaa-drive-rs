@@ -21,27 +21,47 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 
-use crate::admin::{js_string, js_truthy, require_forbidden, slice_utf16};
+use crate::admin::require_forbidden;
 use crate::auth::AuthUser;
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::js::{js_string, js_truthy, slice_utf16};
 use crate::state::AppState;
 use crate::util::new_id;
 
 /// `GET /api/admin/tokens`.
+#[utoipa::path(
+    get,
+    path = "/api/admin/tokens",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT t.\"id\", t.\"userId\", t.\"name\", t.\"prefix\", t.\"scopes\", t.\"lastUsedAt\", \
+                t.\"expiresAt\", t.\"createdAt\", t.\"revokedAt\", u.\"email\" AS u_email, \
+                u.\"fullName\" AS \"u_fullName\" \
+         FROM \"ApiToken\" t JOIN \"User\" u ON u.\"id\" = t.\"userId\" \
+         ORDER BY t.\"createdAt\" DESC"
+    } else {
         "SELECT t.id, t.userId, t.name, t.prefix, t.scopes, t.lastUsedAt, \
                 t.expiresAt, t.createdAt, t.revokedAt, u.email AS u_email, \
                 u.fullName AS u_fullName \
          FROM ApiToken t JOIN User u ON u.id = t.userId \
-         ORDER BY t.createdAt DESC",
-    )
+         ORDER BY t.createdAt DESC"
+    })
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -56,6 +76,19 @@ pub async fn list(
 }
 
 /// `POST /api/admin/tokens`.
+#[utoipa::path(
+    post,
+    path = "/api/admin/tokens",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -78,14 +111,18 @@ pub async fn create(
         .ok_or_else(|| ApiError::internal_leaky("Internal server error"))?
         .to_string();
 
-    let target = sqlx::query("SELECT id FROM User WHERE id = ?")
-        .bind(&user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin create token: user");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let target = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\" FROM \"User\" WHERE \"id\" = $1"
+    } else {
+        "SELECT id FROM User WHERE id = ?"
+    })
+    .bind(&user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin create token: user");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if target.is_none() {
         return Err(ApiError::not_found("User not found"));
     }
@@ -111,10 +148,13 @@ pub async fn create(
 
     let id = new_id();
     let now = db::prisma_now();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"ApiToken\" (\"id\", \"userId\", \"name\", \"tokenHash\", \"prefix\", \"scopes\", \"lastUsedAt\", \"expiresAt\", \"createdAt\", \"revokedAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6, NULL, $7::timestamptz, $8::timestamptz, NULL)"
+    } else {
         "INSERT INTO ApiToken (id, userId, name, tokenHash, prefix, scopes, lastUsedAt, expiresAt, createdAt, revokedAt) \
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL)"
+    })
     .bind(&id)
     .bind(&user_id)
     .bind(&name_str)
@@ -148,21 +188,37 @@ pub async fn create(
 }
 
 /// `DELETE /api/admin/tokens/{id}`.
+#[utoipa::path(
+    delete,
+    path = "/api/admin/tokens/{id}",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn revoke(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
-    let res = sqlx::query("UPDATE ApiToken SET revokedAt = ? WHERE id = ?")
-        .bind(db::prisma_now())
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin revoke token");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"ApiToken\" SET \"revokedAt\" = $1::timestamptz WHERE \"id\" = $2"
+    } else {
+        "UPDATE ApiToken SET revokedAt = ? WHERE id = ?"
+    })
+    .bind(db::prisma_now())
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin revoke token");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     if res.rows_affected() == 0 {
         return Err(ApiError::not_found("Not found"));
     }
@@ -171,6 +227,8 @@ pub async fn revoke(
 
 // ── helper ──────────────────────────────────────────────────────────────
 
+/// Token columns: 0=id, 1=userId, 2=name, 3=prefix, 4=scopes, 5=lastUsedAt, 6=expiresAt, 7=createdAt, 8=revokedAt, 9=email, 10=fullName
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn token_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     let last: Option<String> = r.get("lastUsedAt");
     let expires: Option<String> = r.get("expiresAt");
@@ -186,6 +244,30 @@ fn token_json(r: &sqlx::sqlite::SqliteRow) -> Value {
         "expiresAt": expires.as_deref().map_or(Value::Null, |v| json!(dt_to_iso(v))),
         "createdAt": dt_to_iso(&created),
         "revokedAt": revoked.as_deref().map_or(Value::Null, |v| json!(dt_to_iso(v))),
+        "user": {
+            "email": r.get::<String, _>("u_email"),
+            "fullName": r.get::<Option<String>, _>("u_fullName"),
+        },
+    })
+}
+
+#[cfg(feature = "postgres")]
+fn token_json(r: &sqlx::postgres::PgRow) -> Value {
+    // Kolom `*At` = TIMESTAMPTZ → decode `DateTime<Utc>`, bukan String.
+    let last: Option<chrono::DateTime<chrono::Utc>> = r.get("lastUsedAt");
+    let expires: Option<chrono::DateTime<chrono::Utc>> = r.get("expiresAt");
+    let created: chrono::DateTime<chrono::Utc> = r.get("createdAt");
+    let revoked: Option<chrono::DateTime<chrono::Utc>> = r.get("revokedAt");
+    json!({
+        "id": r.get::<String, _>("id"),
+        "userId": r.get::<String, _>("userId"),
+        "name": r.get::<String, _>("name"),
+        "prefix": r.get::<String, _>("prefix"),
+        "scopes": r.get::<String, _>("scopes"),
+        "lastUsedAt": last.map_or(Value::Null, |d| json!(pg_dt_str(d))),
+        "expiresAt": expires.map_or(Value::Null, |d| json!(pg_dt_str(d))),
+        "createdAt": pg_dt_str(created),
+        "revokedAt": revoked.map_or(Value::Null, |d| json!(pg_dt_str(d))),
         "user": {
             "email": r.get::<String, _>("u_email"),
             "fullName": r.get::<Option<String>, _>("u_fullName"),

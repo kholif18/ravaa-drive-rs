@@ -23,9 +23,14 @@ use tokio::io::AsyncReadExt;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
 use crate::files::storage;
 use crate::state::AppState;
+#[cfg(feature = "postgres")]
+use chrono::{DateTime, Utc};
 
 /// `HASH_BATCH_SIZE` — maks file di-hash per permintaan (lazy).
 const HASH_BATCH_SIZE: usize = 200;
@@ -66,13 +71,28 @@ async fn hash_stored_file(
 }
 
 /// `GET /api/files/duplicates`.
+#[utoipa::path(
+    get,
+    path = "/api/files/duplicates",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn duplicates(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<axum::Json<Value>> {
     let rows = sqlx::query(
-        "SELECT id, name, filePath, storageLocation, mimeType, fileSize, contentHash, updatedAt \
-         FROM File WHERE ownerId = ? AND isTrashed = 0 ORDER BY updatedAt DESC",
+        if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"name\", \"filePath\", \"storageLocation\", \"mimeType\", \"fileSize\", \"contentHash\", \"updatedAt\" \
+             FROM \"File\" WHERE \"ownerId\" = $1 AND \"isTrashed\" = false ORDER BY \"updatedAt\" DESC"
+        } else {
+            "SELECT id, name, filePath, storageLocation, mimeType, fileSize, contentHash, updatedAt \
+             FROM File WHERE ownerId = ? AND isTrashed = 0 ORDER BY updatedAt DESC"
+        }
     )
     .bind(&user.id)
     .fetch_all(&state.db)
@@ -82,17 +102,48 @@ pub async fn duplicates(
         ApiError::internal_leaky("Failed to scan duplicates")
     })?;
 
+    // PostgreSQL returns table column names as-is (mixed case) in result
+    let (
+        id_col,
+        name_col,
+        file_path_col,
+        storage_loc_col,
+        mime_col,
+        size_col,
+        hash_col,
+        updated_col,
+    ) = (
+        "id",
+        "name",
+        "filePath",
+        "storageLocation",
+        "mimeType",
+        "fileSize",
+        "contentHash",
+        "updatedAt",
+    );
+
     let mut files: Vec<DupFile> = rows
         .iter()
         .map(|r| DupFile {
-            id: r.get("id"),
-            name: r.get("name"),
-            file_path: r.get("filePath"),
-            storage_location: r.get("storageLocation"),
-            mime_type: r.get("mimeType"),
-            file_size: r.get("fileSize"),
-            content_hash: r.get::<Option<String>, _>("contentHash"),
-            updated_at: dt_to_iso(&r.get::<String, _>("updatedAt")),
+            id: r.get(id_col),
+            name: r.get(name_col),
+            file_path: r.get(file_path_col),
+            storage_location: r.get(storage_loc_col),
+            mime_type: r.get(mime_col),
+            file_size: r.get(size_col),
+            content_hash: r.get::<Option<String>, _>(hash_col),
+            updated_at: {
+                #[cfg(feature = "postgres")]
+                {
+                    let dt: DateTime<Utc> = r.get(updated_col);
+                    pg_dt_str(dt)
+                }
+                #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+                {
+                    dt_to_iso(&r.get::<String, _>(updated_col))
+                }
+            },
         })
         .collect();
 
@@ -109,11 +160,15 @@ pub async fn duplicates(
         let f = &mut files[idx];
         match hash_stored_file(&state, &f.file_path, f.storage_location.as_deref()).await {
             Ok(hash) => {
-                let res = sqlx::query("UPDATE File SET contentHash = ? WHERE id = ?")
-                    .bind(&hash)
-                    .bind(&f.id)
-                    .execute(&state.db)
-                    .await;
+                let res = sqlx::query(if cfg!(feature = "postgres") {
+                    "UPDATE \"File\" SET \"contentHash\" = $1 WHERE \"id\" = $2"
+                } else {
+                    "UPDATE File SET contentHash = ? WHERE id = ?"
+                })
+                .bind(&hash)
+                .bind(&f.id)
+                .execute(&state.db)
+                .await;
                 match res {
                     Ok(_) => {
                         f.content_hash = Some(hash);

@@ -6,11 +6,18 @@ pub mod activity;
 pub mod admin;
 pub mod auth;
 pub mod backup;
+pub mod calendar;
+#[cfg(feature = "postgres")]
+pub mod calendar_postgres;
 pub mod config;
 pub mod db;
+pub mod docs;
 pub mod error;
 pub mod files;
+pub mod google_calendar;
 pub mod groups;
+pub mod js;
+pub mod migrate;
 pub mod notes;
 pub mod office;
 pub mod plugin;
@@ -20,15 +27,61 @@ pub mod todos;
 pub mod user;
 pub mod util;
 pub mod web;
+pub mod webdav;
 pub mod wopi;
 
+use auth::AuthUser;
 use axum::{
+    extract::State,
+    http::HeaderMap,
     middleware,
     routing::{any, delete, get, patch, post},
-    Router,
+    Extension, Json, Router,
 };
 use config::CorsOrigins;
+use error::ApiResult;
+use serde_json::Value;
 use state::AppState;
+
+/// Handler untuk `/api/cron/trash` — versi GET.
+#[utoipa::path(
+    get,
+    path = "/api/cron/trash",
+    tag = "system",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Purge sampah dijalankan", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Secret cron salah", body = Value)
+    )
+)]
+async fn cron_trash_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    user: Option<Extension<AuthUser>>,
+) -> ApiResult<Json<Value>> {
+    files::routes::cron::handle(State(state), headers, user).await
+}
+
+/// Handler untuk `/api/cron/trash` — versi POST.
+#[utoipa::path(
+    post,
+    path = "/api/cron/trash",
+    tag = "system",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Purge sampah dijalankan", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Secret cron salah", body = Value)
+    )
+)]
+async fn cron_trash_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    user: Option<Extension<AuthUser>>,
+) -> ApiResult<Json<Value>> {
+    files::routes::cron::handle(State(state), headers, user).await
+}
 
 /// Rakitan router lengkap:
 /// - `/api/*` publik (health, login, logout) — mirror `publicPaths` middleware.ts
@@ -47,6 +100,16 @@ pub fn build_app(state: AppState) -> Router {
         // Launcher office (sesi ATAU `?token=` share — guard di handler,
         // mirror halaman `/office` yang ada di publicPaths middleware).
         .route("/api/office/{fileId}", get(office::launch))
+        // Cron trash purge — publik dengan guard `x-cron-secret` atau admin
+        // (mirror `app/api/cron/trash/route.ts` lama).
+        .route("/api/cron/trash", get(cron_trash_get).post(cron_trash_post))
+        // Dokumentasi API — publik (tidak butuh sesi).
+        .route("/api/docs", get(docs::docs_page))
+        .route("/api/docs/openapi.json", get(docs::openapi_json))
+        .route(
+            "/api/calendar/google/callback",
+            get(google_calendar::google_callback),
+        )
         // WOPI host — dipanggil Collabora server-to-server dengan
         // `?access_token=`; mirror publicPaths `/api/wopi`.
         .route(
@@ -66,6 +129,22 @@ pub fn build_app(state: AppState) -> Router {
             get(user::tokens_list).delete(user::tokens_revoke),
         )
         .route("/api/profile", get(profile::get).patch(profile::patch))
+        .route(
+            "/api/calendar/google/status",
+            get(google_calendar::google_status),
+        )
+        .route(
+            "/api/calendar/google/connect",
+            get(google_calendar::google_connect),
+        )
+        .route(
+            "/api/calendar/google",
+            delete(google_calendar::google_disconnect),
+        )
+        .route(
+            "/api/calendar/google/sync",
+            post(google_calendar::google_sync),
+        )
         .route(
             "/api/profile/avatar",
             get(profile::avatar_get)
@@ -111,11 +190,45 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/api/todos/{id}",
             patch(todos::todo_patch).delete(todos::todo_delete),
+        );
+
+    #[cfg(not(feature = "postgres"))]
+    let api_protected = api_protected
+        .route(
+            "/api/calendars",
+            get(calendar::calendars_get).post(calendar::calendars_post),
         )
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_auth,
-        ));
+        .route(
+            "/api/calendars/{id}",
+            patch(calendar::calendars_patch).delete(calendar::calendars_delete),
+        )
+        .route(
+            "/api/calendar-events",
+            get(calendar::events_get).post(calendar::events_post),
+        )
+        .route(
+            "/api/calendar-events/{id}",
+            patch(calendar::events_patch).delete(calendar::events_delete),
+        );
+
+    #[cfg(feature = "postgres")]
+    let api_protected = api_protected
+        .route(
+            "/api/calendars",
+            get(calendar_postgres::calendars_get).post(calendar_postgres::calendars_post),
+        )
+        .route(
+            "/api/calendars/{id}",
+            patch(calendar_postgres::calendars_patch).delete(calendar_postgres::calendars_delete),
+        )
+        .route(
+            "/api/calendar-events",
+            get(calendar_postgres::events_get).post(calendar_postgres::events_post),
+        )
+        .route(
+            "/api/calendar-events/{id}",
+            patch(calendar_postgres::events_patch).delete(calendar_postgres::events_delete),
+        );
 
     // /api/files & /api/folders yang butuh sesi (guard) — mirror rute lama
     // yang memakai getServerAuth() atau diblokir middleware.
@@ -293,20 +406,47 @@ pub fn build_app(state: AppState) -> Router {
             auth::require_auth,
         ));
 
+    // WebDAV — endpoint standar untuk integrasi OS file manager
+    // (Finder, Explorer, rclone, Cyberduck, dll). Tidak butuh middleware
+    // sesi — auth dilakukan di dalam handler via Basic/Bearer.
+    // `.options()` wajib di-chain setelah `any()` agar override
+    // built-in OPTIONS handler Axum (yang tidak mengirim header DAV).
+    let webdav = Router::new()
+        .route(
+            "/webdav",
+            any(webdav::routes::dispatch_root).options(webdav::routes::handle_options),
+        )
+        .route(
+            "/webdav/{*path}",
+            any(webdav::routes::dispatch).options(webdav::routes::handle_options),
+        );
+
     let max_body_size = state.config.max_body_size;
     let static_dir = state.config.static_dir.clone();
     let cors = cors_layer(&state.config.cors_origins);
 
-    api_public
-        .merge(api_protected)
+    // Combine all protected routes and apply auth middleware once
+    let protected_routes = api_protected
         .merge(files_guarded)
-        .merge(files_conditional)
         .merge(admin_guarded)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    // CORS hanya untuk route non-WebDAV — WebDAV butuh header DAV
+    // di response OPTIONS yang tidak boleh ditimpa CORS layer.
+    let non_webdav = api_public
+        .merge(protected_routes)
+        .merge(files_conditional)
         // /api sisa yang tidak dikenal → 404 JSON (bukan index.html).
         .route("/api/{*rest}", any(web::api_not_found))
+        .layer(cors);
+
+    non_webdav
+        .merge(webdav)
         // Selain itu → SPA React (fallback index.html).
         .fallback_service(web::spa_service(static_dir))
-        .layer(cors)
         .layer(tower_http::limit::RequestBodyLimitLayer::new(max_body_size))
         // Axum membatasi body extractor (Multipart/Bytes/Json) ke 2 MB via
         // `with_limited_body` — terpisah dari RequestBodyLimitLayer di atas.

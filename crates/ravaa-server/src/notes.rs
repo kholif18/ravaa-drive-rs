@@ -28,47 +28,14 @@ use crate::auth::AuthUser;
 use crate::db::prisma_now;
 use crate::error::{ApiError, ApiResult};
 use crate::files::routes::list::js_parse_int;
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::js::{js_string, js_string_or, js_string_strict, truthy};
 use crate::plugin::require_plugin;
 use crate::state::AppState;
 use crate::util::new_id;
-
-// ────────────────────────────── util JS ──────────────────────────────
-
-/// Truthiness JS (untuk `body.x || fallback` / `Boolean(body.x)`).
-fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(false),
-        Some(_) => true, // array / object
-    }
-}
-
-/// `String(v)` JS.
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i.to_string(),
-            None => n.to_string(),
-        },
-        Value::Null => "null".to_string(),
-        Value::Array(_) => "[object Array]".to_string(),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-/// `String(v || fallback)` — fallback dipakai bila `v` falsy.
-fn js_string_or(v: Option<&Value>, fallback: &str) -> String {
-    if truthy(v) {
-        js_string(v.unwrap())
-    } else {
-        fallback.to_string()
-    }
-}
 
 /// `req.json()` lama: body bukan JSON valid → unhandled → 500 leaky.
 fn parse_body(bytes: &Bytes) -> ApiResult<Value> {
@@ -78,17 +45,11 @@ fn parse_body(bytes: &Bytes) -> ApiResult<Value> {
     })
 }
 
-/// `String(v)` pada field yang wajib string (Prisma validation → 500 lama).
-fn js_string_strict(v: Option<&Value>) -> ApiResult<String> {
-    match v {
-        Some(Value::String(s)) => Ok(s.clone()),
-        _ => Err(ApiError::internal_leaky("Internal Server Error")),
-    }
-}
-
 // ─────────────────────────── serialisasi ───────────────────────────
 
 /// Urutan key = urutan model Prisma `Notebook` (+ `children` bila include).
+/// Notebook columns: 0=id, 1=name, 2=color, 3=ownerId, 4=parentId, 5=position, 6=createdAt, 7=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn notebook_json(r: &sqlx::sqlite::SqliteRow, children: Option<Vec<Value>>) -> Value {
     let mut m = Map::new();
     m.insert("id".into(), json!(r.get::<String, _>("id")));
@@ -114,7 +75,32 @@ fn notebook_json(r: &sqlx::sqlite::SqliteRow, children: Option<Vec<Value>>) -> V
     Value::Object(m)
 }
 
+#[cfg(feature = "postgres")]
+fn notebook_json(r: &sqlx::postgres::PgRow, children: Option<Vec<Value>>) -> Value {
+    let mut m = Map::new();
+    m.insert("id".into(), json!(r.get::<String, _>("id")));
+    m.insert("name".into(), json!(r.get::<String, _>("name")));
+    m.insert("color".into(), json!(r.get::<String, _>("color")));
+    m.insert("ownerId".into(), json!(r.get::<String, _>("ownerId")));
+    m.insert(
+        "parentId".into(),
+        json!(r.get::<Option<String>, _>("parentId")),
+    );
+    m.insert("position".into(), json!(r.get::<i64, _>("position")));
+    // TIMESTAMPTZ → DateTime<Utc>, diformat identik `dt_to_iso`.
+    let created: chrono::DateTime<chrono::Utc> = r.get("createdAt");
+    let updated: chrono::DateTime<chrono::Utc> = r.get("updatedAt");
+    m.insert("createdAt".into(), json!(pg_dt_str(created)));
+    m.insert("updatedAt".into(), json!(pg_dt_str(updated)));
+    if let Some(ch) = children {
+        m.insert("children".into(), json!(ch));
+    }
+    Value::Object(m)
+}
+
 /// Urutan key = urutan model Prisma `Note`.
+/// Note columns: 0=id, 1=title, 2=content, 3=notebookId, 4=ownerId, 5=isPinned, 6=isTrashed, 7=isStarred, 8=tags, 9=createdAt, 10=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn note_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     json!({
         "id": r.get::<String, _>("id"),
@@ -131,6 +117,27 @@ fn note_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     })
 }
 
+#[cfg(feature = "postgres")]
+fn note_json(r: &sqlx::postgres::PgRow) -> Value {
+    // TIMESTAMPTZ → DateTime<Utc>, diformat identik `dt_to_iso`.
+    let created: chrono::DateTime<chrono::Utc> = r.get("createdAt");
+    let updated: chrono::DateTime<chrono::Utc> = r.get("updatedAt");
+    json!({
+        "id": r.get::<String, _>("id"),
+        "title": r.get::<String, _>("title"),
+        "content": r.get::<String, _>("content"),
+        "notebookId": r.get::<Option<String>, _>("notebookId"),
+        "ownerId": r.get::<String, _>("ownerId"),
+        "isPinned": r.get::<bool, _>("isPinned"),
+        "isTrashed": r.get::<bool, _>("isTrashed"),
+        "isStarred": r.get::<bool, _>("isStarred"),
+        "tags": r.get::<Option<String>, _>("tags"),
+        "createdAt": pg_dt_str(created),
+        "updatedAt": pg_dt_str(updated),
+    })
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn fetch_notebook(
     state: &AppState,
     id: &str,
@@ -141,28 +148,57 @@ async fn fetch_notebook(
         .await
 }
 
+#[cfg(feature = "postgres")]
+async fn fetch_notebook(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    sqlx::query("SELECT * FROM \"Notebook\" WHERE \"id\" = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+}
+
 // ─────────────────────────── notebooks ───────────────────────────
 
 /// `GET /api/notebooks` — daftar notebook (orderBy position) + `children`.
+#[utoipa::path(
+    get,
+    path = "/api/notebooks",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn notebooks_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_plugin(&state, &user, "notes").await?;
-    let rows = sqlx::query("SELECT * FROM Notebook WHERE ownerId = ? ORDER BY position ASC")
-        .bind(&user.id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Notebook\" WHERE \"ownerId\" = $1 ORDER BY \"position\" ASC"
+    } else {
+        "SELECT * FROM Notebook WHERE ownerId = ? ORDER BY position ASC"
+    })
+    .bind(&user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
 
     let mut lists = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: String = r.get("id");
-        let child_rows = sqlx::query("SELECT * FROM Notebook WHERE parentId = ?")
-            .bind(&id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let child_rows = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT * FROM \"Notebook\" WHERE \"parentId\" = $1"
+        } else {
+            "SELECT * FROM Notebook WHERE parentId = ?"
+        })
+        .bind(&id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         let children: Vec<Value> = child_rows.iter().map(|c| notebook_json(c, None)).collect();
         lists.push(notebook_json(r, Some(children)));
     }
@@ -170,6 +206,18 @@ pub async fn notebooks_get(
 }
 
 /// `POST /api/notebooks` — `if (!body.name)` → 400, validasi kedalaman 2 level.
+#[utoipa::path(
+    post,
+    path = "/api/notebooks",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 400, description = "Nama notebook kosong", body = Value),
+    )
+)]
 pub async fn notebooks_post(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -215,20 +263,26 @@ pub async fn notebooks_post(
 
     let now = prisma_now();
     let id = new_id();
-    sqlx::query(
+    let mut q = sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Notebook\" (\"id\", \"name\", \"color\", \"ownerId\", \"parentId\", \"position\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, 0, $6::timestamptz, $7::timestamptz)"
+    } else {
         "INSERT INTO Notebook (id, name, color, ownerId, parentId, position, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&name)
-    .bind(&color)
-    .bind(&user.id)
-    .bind(&parent_id)
-    .bind(&now)
-    .bind(&now)
-    .execute(&state.db)
-    .await
-    .map_err(ApiError::Sqlx)?;
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)"
+    });
+    q = q
+        .bind(&id)
+        .bind(&name)
+        .bind(&color)
+        .bind(&user.id)
+        .bind(&parent_id);
+    if cfg!(feature = "postgres") {
+        let now_dt = chrono::Utc::now();
+        q = q.bind(now_dt).bind(now_dt);
+    } else {
+        q = q.bind(&now).bind(&now);
+    }
+    q.execute(&state.db).await.map_err(ApiError::Sqlx)?;
 
     let row = fetch_notebook(&state, &id)
         .await
@@ -242,6 +296,17 @@ pub async fn notebooks_post(
 
 /// `PATCH /api/notebooks` (collection) — self-check dulu, lalu parent, ada
 /// `slice(0,100)`/`slice(0,20)` pada name/color.
+#[utoipa::path(
+    patch,
+    path = "/api/notebooks",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn notebooks_patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -312,11 +377,28 @@ async fn apply_notebook_patch(
     parent: Option<String>,
     slice: bool,
 ) -> ApiResult<()> {
+    let pg = cfg!(feature = "postgres");
+    let col = |c: &str| {
+        if pg {
+            format!("\"{c}\"")
+        } else {
+            c.to_string()
+        }
+    };
+    let mut idx = 0usize;
+    let mut ph = || {
+        idx += 1;
+        if pg {
+            format!("${idx}")
+        } else {
+            "?".to_string()
+        }
+    };
     let mut sets: Vec<String> = Vec::new();
     let mut name: Option<String> = None;
     let mut color: Option<String> = None;
     if let Some(v) = body.get("name") {
-        sets.push("name = ?".into());
+        sets.push(format!("{} = {}", col("name"), ph()));
         let n = js_string(v);
         name = Some(if slice {
             n.chars().take(100).collect()
@@ -325,7 +407,7 @@ async fn apply_notebook_patch(
         });
     }
     if let Some(v) = body.get("color") {
-        sets.push("color = ?".into());
+        sets.push(format!("{} = {}", col("color"), ph()));
         let c = js_string(v);
         color = Some(if slice {
             c.chars().take(20).collect()
@@ -334,11 +416,17 @@ async fn apply_notebook_patch(
         });
     }
     if set_parent {
-        sets.push("parentId = ?".into());
+        sets.push(format!("{} = {}", col("parentId"), ph()));
     }
-    sets.push("updatedAt = ?".into());
+    sets.push(format!("{} = {}", col("updatedAt"), ph()));
 
-    let sql = format!("UPDATE Notebook SET {} WHERE id = ?", sets.join(", "));
+    let sql = format!(
+        "UPDATE {} SET {} WHERE {} = {}",
+        col("Notebook"),
+        sets.join(", "),
+        col("id"),
+        ph()
+    );
     let mut q = sqlx::query(&sql);
     if let Some(n) = &name {
         q = q.bind(n);
@@ -349,13 +437,30 @@ async fn apply_notebook_patch(
     if set_parent {
         q = q.bind(parent);
     }
-    q = q.bind(prisma_now()).bind(id);
+    if cfg!(feature = "postgres") {
+        q = q.bind(chrono::Utc::now());
+    } else {
+        q = q.bind(prisma_now());
+    }
+    q = q.bind(id);
     q.execute(&state.db).await.map_err(ApiError::Sqlx)?;
     Ok(())
 }
 
 /// `PATCH /api/notebooks/{id}` — tanpa slice name/color; urutan validasi
 /// parent → self (kebalikan collection route).
+#[utoipa::path(
+    patch,
+    path = "/api/notebooks/{id}",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn notebook_patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -410,6 +515,17 @@ pub async fn notebook_patch(
 }
 
 /// `DELETE /api/notebooks/{id}` — note → All Notes, anak → pindah ke parent.
+#[utoipa::path(
+    delete,
+    path = "/api/notebooks/{id}",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn notebook_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -422,22 +538,34 @@ pub async fn notebook_delete(
         _ => return Err(ApiError::not_found("Not found")),
     };
 
-    sqlx::query("UPDATE Note SET notebookId = NULL WHERE notebookId = ?")
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
-    sqlx::query("UPDATE Notebook SET parentId = ? WHERE parentId = ?")
-        .bind(nb.get::<Option<String>, _>("parentId"))
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
-    sqlx::query("DELETE FROM Notebook WHERE id = ?")
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"Note\" SET \"notebookId\" = NULL WHERE \"notebookId\" = $1"
+    } else {
+        "UPDATE Note SET notebookId = NULL WHERE notebookId = ?"
+    })
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"Notebook\" SET \"parentId\" = $1 WHERE \"parentId\" = $2"
+    } else {
+        "UPDATE Notebook SET parentId = ? WHERE parentId = ?"
+    })
+    .bind(nb.get::<Option<String>, _>("parentId"))
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"Notebook\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM Notebook WHERE id = ?"
+    })
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     Ok(Json(json!({ "success": true })))
 }
 
@@ -456,6 +584,16 @@ pub struct NotesQuery {
 }
 
 /// `GET /api/notes` — filter + cursor pagination + quirk limit/nextCursor.
+#[utoipa::path(
+    get,
+    path = "/api/notes",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn notes_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -467,39 +605,74 @@ pub async fn notes_get(
     enum Arg {
         S(String),
         I(i64),
+        B(bool),
     }
-    let mut conds: Vec<String> = vec!["ownerId = ?".into(), "isTrashed = ?".into()];
-    let mut args: Vec<Arg> = vec![
-        Arg::S(user.id.clone()),
-        Arg::I(if q.trash.as_deref() == Some("true") {
-            1
+    let pg = cfg!(feature = "postgres");
+    let col = |c: &str| {
+        if pg {
+            format!("\"{c}\"")
         } else {
-            0
-        }),
-    ];
+            c.to_string()
+        }
+    };
+    let mut idx = 0usize;
+    let mut ph = || {
+        idx += 1;
+        if pg {
+            format!("${idx}")
+        } else {
+            "?".to_string()
+        }
+    };
+    let mut conds: Vec<String> = Vec::new();
+    let mut args: Vec<Arg> = Vec::new();
+
+    conds.push(format!("{} = {}", col("ownerId"), ph()));
+    args.push(Arg::S(user.id.clone()));
+    let trash = q.trash.as_deref() == Some("true");
+    conds.push(format!("{} = {}", col("isTrashed"), ph()));
+    args.push(if pg {
+        Arg::B(trash)
+    } else {
+        Arg::I(if trash { 1 } else { 0 })
+    });
 
     if let Some(nb) = q.notebook_id.as_deref().filter(|s| !s.is_empty()) {
         if nb == "none" {
-            conds.push("notebookId IS NULL".into());
+            conds.push(format!("{} IS NULL", col("notebookId")));
         } else {
-            conds.push("notebookId = ?".into());
+            conds.push(format!("{} = {}", col("notebookId"), ph()));
             args.push(Arg::S(nb.to_string()));
         }
     }
     if q.pinned.as_deref() == Some("true") {
-        conds.push("isPinned = 1".into());
+        conds.push(format!(
+            "{} = {}",
+            col("isPinned"),
+            if pg { "true" } else { "1" }
+        ));
     }
     let tag = q.tag.as_deref().unwrap_or("");
     let tag: String = tag.chars().take(50).collect();
     if !tag.is_empty() {
-        conds.push("tags LIKE ?".into());
+        let op = if pg { "ILIKE" } else { "LIKE" };
+        conds.push(format!("{} {} {}", col("tags"), op, ph()));
         args.push(Arg::S(format!("%{tag}%")));
     }
     // `q`: trim dulu, lalu slice(0,100).
     let search = q.q.as_deref().unwrap_or("").trim();
     let search: String = search.chars().take(100).collect();
     if !search.is_empty() {
-        conds.push("(title LIKE ? OR content LIKE ?)".into());
+        let op = if pg { "ILIKE" } else { "LIKE" };
+        let p1 = ph();
+        let p2 = ph();
+        conds.push(format!(
+            "({} {} {p1} OR {} {} {p2})",
+            col("title"),
+            op,
+            col("content"),
+            op
+        ));
         let pat = format!("%{search}%");
         args.push(Arg::S(pat.clone()));
         args.push(Arg::S(pat));
@@ -517,18 +690,32 @@ pub async fn notes_get(
     };
 
     let where_sql = conds.join(" AND ");
+    let (c_cur, c_def, c_lim) = if pg {
+        (
+            format!("${}", idx + 1),
+            format!("${}", idx + 2),
+            format!("${}", idx + 3),
+        )
+    } else {
+        ("?".to_string(), "?".to_string(), "?".to_string())
+    };
     let sql = format!(
-        "WITH filt AS (SELECT * FROM Note WHERE {where_sql}), \
-         ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY isPinned DESC, updatedAt DESC) AS rn FROM filt) \
+        "WITH filt AS (SELECT * FROM {note} WHERE {where_sql}), \
+         ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {pinned} DESC, {upd} DESC) AS rn FROM filt) \
          SELECT * FROM ord \
-         WHERE rn > COALESCE((SELECT rn FROM ord WHERE id = ?), ?) \
-         ORDER BY rn ASC LIMIT ?"
+         WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id} = {c_cur}), {c_def}) \
+         ORDER BY rn ASC LIMIT {c_lim}",
+        note = col("Note"),
+        pinned = col("isPinned"),
+        upd = col("updatedAt"),
+        id = col("id"),
     );
     let mut query = sqlx::query(&sql);
     for a in args {
         query = match a {
             Arg::S(s) => query.bind(s),
             Arg::I(i) => query.bind(i),
+            Arg::B(b) => query.bind(b),
         };
     }
     let query = query
@@ -566,6 +753,18 @@ pub async fn notes_get(
 }
 
 /// `POST /api/notes` — `title || "Untitled"` slice 200, content slice 100000.
+#[utoipa::path(
+    post,
+    path = "/api/notes",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 400, description = "Judul/isi tidak valid", body = Value),
+    )
+)]
 pub async fn notes_post(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -600,47 +799,72 @@ pub async fn notes_post(
 
     let now = prisma_now();
     let id = new_id();
-    sqlx::query(
+    let mut q = sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Note\" (\"id\", \"title\", \"content\", \"notebookId\", \"ownerId\", \"isPinned\", \"isTrashed\", \"isStarred\", \"tags\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, $5, $6, false, false, $7, $8::timestamptz, $9::timestamptz)"
+    } else {
         "INSERT INTO Note (id, title, content, notebookId, ownerId, isPinned, isTrashed, isStarred, tags, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)"
+    });
+    q = q
+        .bind(&id)
+        .bind(&title)
+        .bind(&content)
+        .bind(&notebook_id)
+        .bind(&user.id)
+        .bind(is_pinned)
+        .bind(&tags);
+    if cfg!(feature = "postgres") {
+        let now_dt = chrono::Utc::now();
+        q = q.bind(now_dt).bind(now_dt);
+    } else {
+        q = q.bind(&now).bind(&now);
+    }
+    q.execute(&state.db).await.map_err(ApiError::Sqlx)?;
+
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
     .bind(&id)
-    .bind(&title)
-    .bind(&content)
-    .bind(&notebook_id)
-    .bind(&user.id)
-    .bind(is_pinned)
-    .bind(&tags)
-    .bind(&now)
-    .bind(&now)
-    .execute(&state.db)
+    .fetch_one(&state.db)
     .await
     .map_err(ApiError::Sqlx)?;
-
-    let row = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
     Ok(Json(
         json!({ "success": true, "data": { "note": note_json(&row) } }),
     ))
 }
 
 /// `GET /api/notes/{id}` — include `notebook {id,name,color}` (tanpa plugin).
+#[utoipa::path(
+    get,
+    path = "/api/notes/{id}",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn note_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let note = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "GET note");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let note = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "GET note");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let note = match note {
         Some(n) if n.get::<String, _>("ownerId") == user.id => n,
         _ => return Err(ApiError::not_found("Not found")),
@@ -651,14 +875,18 @@ pub async fn note_get(
     // note tidak punya notebook).
     let notebook = match note.get::<Option<String>, _>("notebookId") {
         Some(nb) => {
-            let row = sqlx::query("SELECT id, name, color FROM Notebook WHERE id = ?")
-                .bind(nb)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "GET note notebook");
-                    ApiError::internal_leaky("Internal server error")
-                })?;
+            let row = sqlx::query(if cfg!(feature = "postgres") {
+                "SELECT \"id\", \"name\", \"color\" FROM \"Notebook\" WHERE \"id\" = $1"
+            } else {
+                "SELECT id, name, color FROM Notebook WHERE id = ?"
+            })
+            .bind(nb)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "GET note notebook");
+                ApiError::internal_leaky("Internal server error")
+            })?;
             row.map(|r| {
                 json!({
                     "id": r.get::<String, _>("id"),
@@ -677,17 +905,33 @@ pub async fn note_get(
 
 /// `PATCH /api/notes/{id}` — lookup dulu (404 sebelum baca body), `trim` pada
 /// title, validasi notebook, tanpa include relasi pada balasan.
+#[utoipa::path(
+    patch,
+    path = "/api/notes/{id}",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn note_patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     body_bytes: Bytes,
 ) -> ApiResult<Json<Value>> {
-    let existing = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     match existing {
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
@@ -698,7 +942,26 @@ pub async fn note_patch(
     enum B {
         S(Option<String>),
         I(i64),
+        Bl(bool),
+        Ts(chrono::DateTime<chrono::Utc>),
     }
+    let pg = cfg!(feature = "postgres");
+    let col = |c: &str| {
+        if pg {
+            format!("\"{c}\"")
+        } else {
+            c.to_string()
+        }
+    };
+    let mut idx = 0usize;
+    let mut ph = || {
+        idx += 1;
+        if pg {
+            format!("${idx}")
+        } else {
+            "?".to_string()
+        }
+    };
     let mut sets: Vec<String> = Vec::new();
     let mut binds: Vec<B> = Vec::new();
 
@@ -707,16 +970,16 @@ pub async fn note_patch(
         if t.is_empty() {
             t = "Untitled".into();
         }
-        sets.push("title = ?".into());
+        sets.push(format!("{} = {}", col("title"), ph()));
         binds.push(B::S(Some(t)));
     }
     if let Some(v) = body.get("content") {
         let c: String = js_string(v).chars().take(100_000).collect();
-        sets.push("content = ?".into());
+        sets.push(format!("{} = {}", col("content"), ph()));
         binds.push(B::S(Some(c)));
     }
     if let Some(v) = body.get("notebookId") {
-        sets.push("notebookId = ?".into());
+        sets.push(format!("{} = {}", col("notebookId"), ph()));
         if v.is_null() || v.as_str() == Some("") {
             binds.push(B::S(None));
         } else {
@@ -729,11 +992,15 @@ pub async fn note_patch(
         }
     }
     if let Some(v) = body.get("isPinned") {
-        sets.push("isPinned = ?".into());
-        binds.push(B::I(if truthy(Some(v)) { 1 } else { 0 }));
+        sets.push(format!("{} = {}", col("isPinned"), ph()));
+        if pg {
+            binds.push(B::Bl(truthy(Some(v))));
+        } else {
+            binds.push(B::I(if truthy(Some(v)) { 1 } else { 0 }));
+        }
     }
     if let Some(v) = body.get("tags") {
-        sets.push("tags = ?".into());
+        sets.push(format!("{} = {}", col("tags"), ph()));
         if truthy(Some(v)) {
             let t: String = js_string(v).chars().take(500).collect();
             binds.push(B::S(Some(t)));
@@ -741,15 +1008,27 @@ pub async fn note_patch(
             binds.push(B::S(None));
         }
     }
-    sets.push("updatedAt = ?".into());
-    binds.push(B::S(Some(prisma_now())));
+    sets.push(format!("{} = {}", col("updatedAt"), ph()));
+    if pg {
+        binds.push(B::Ts(chrono::Utc::now()));
+    } else {
+        binds.push(B::S(Some(prisma_now())));
+    }
 
-    let sql = format!("UPDATE Note SET {} WHERE id = ?", sets.join(", "));
+    let sql = format!(
+        "UPDATE {} SET {} WHERE {} = {}",
+        col("Note"),
+        sets.join(", "),
+        col("id"),
+        ph()
+    );
     let mut q = sqlx::query(&sql);
     for b in binds {
         q = match b {
             B::S(s) => q.bind(s),
             B::I(i) => q.bind(i),
+            B::Bl(v) => q.bind(v),
+            B::Ts(t) => q.bind(t),
         };
     }
     q = q.bind(&id);
@@ -758,34 +1037,61 @@ pub async fn note_patch(
         ApiError::internal_leaky("Internal server error")
     })?;
 
-    let row = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     Ok(Json(
         json!({ "success": true, "data": { "note": note_json(&row) } }),
     ))
 }
 
 /// `DELETE /api/notes/{id}` — soft trash.
+#[utoipa::path(
+    delete,
+    path = "/api/notes/{id}",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn note_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let existing = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     match existing {
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
     }
-    sqlx::query("UPDATE Note SET isTrashed = 1, updatedAt = ? WHERE id = ?")
-        .bind(prisma_now())
-        .bind(&id)
+    let mut q = sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"Note\" SET \"isTrashed\" = true, \"updatedAt\" = $1::timestamptz WHERE \"id\" = $2"
+    } else {
+        "UPDATE Note SET isTrashed = 1, updatedAt = ? WHERE id = ?"
+    });
+    if cfg!(feature = "postgres") {
+        q = q.bind(chrono::Utc::now());
+    } else {
+        q = q.bind(prisma_now());
+    }
+    q.bind(&id)
         .execute(&state.db)
         .await
         .map_err(ApiError::Sqlx)?;
@@ -793,54 +1099,100 @@ pub async fn note_delete(
 }
 
 /// `DELETE /api/notes/{id}/permanent` — hapus baris (cascade versi/komentar).
+#[utoipa::path(
+    delete,
+    path = "/api/notes/{id}/permanent",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn note_permanent(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let existing = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     match existing {
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
     }
-    sqlx::query("DELETE FROM Note WHERE id = ?")
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     Ok(Json(json!({ "success": true })))
 }
 
 /// `POST /api/notes/{id}/restore` — keluar dari trash.
+#[utoipa::path(
+    post,
+    path = "/api/notes/{id}/restore",
+    tag = "notes",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn note_restore(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let existing = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     match existing {
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
     }
-    sqlx::query("UPDATE Note SET isTrashed = 0, updatedAt = ? WHERE id = ?")
-        .bind(prisma_now())
-        .bind(&id)
+    let mut q = sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"Note\" SET \"isTrashed\" = false, \"updatedAt\" = $1::timestamptz WHERE \"id\" = $2"
+    } else {
+        "UPDATE Note SET isTrashed = 0, updatedAt = ? WHERE id = ?"
+    });
+    if cfg!(feature = "postgres") {
+        q = q.bind(chrono::Utc::now());
+    } else {
+        q = q.bind(prisma_now());
+    }
+    q.bind(&id)
         .execute(&state.db)
         .await
         .map_err(ApiError::Sqlx)?;
-    let row = sqlx::query("SELECT * FROM Note WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"Note\" WHERE \"id\" = $1"
+    } else {
+        "SELECT * FROM Note WHERE id = ?"
+    })
+    .bind(&id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
     Ok(Json(
         json!({ "success": true, "data": { "note": note_json(&row) } }),
     ))

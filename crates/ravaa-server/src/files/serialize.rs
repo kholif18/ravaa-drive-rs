@@ -11,93 +11,171 @@
 use serde_json::{json, Map, Value};
 use sqlx::Row;
 
+use chrono::{DateTime, Utc};
+
 use crate::db::parse_dt;
+
+/// `DateTime<Utc>` → string ISO ala Prisma (`...T13:00:00.000Z`).
+/// Satu-satunya tempat format ini ditulis — jangan format inline di tempat lain.
+pub(crate) fn pg_dt_str(dt: DateTime<Utc>) -> String {
+    dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
 
 pub(crate) fn dt_to_iso(raw: &str) -> String {
     match parse_dt(raw) {
         // Prisma serialize DateTime via `toISOString()` — selalu UTC dengan
-        // `Z` dan 3 digit milidetik (`...T13:00:00.000Z`), bukan `+00:00`.
-        Some(dt) => dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        // `Z` dan 3 digit milidetik, bukan `+00:00`.
+        Some(dt) => pg_dt_str(dt),
         // format tak dikenal → teruskan apa adanya (jangan pernah panic di response)
         None => raw.to_string(),
     }
 }
 
 /// Baris File → objek JSON (kolom File saja, tanpa relasi).
+/// File columns: 0=id, 1=name, 2=folderId, 3=ownerId, 4=filePath, 5=storageLocation,
+/// 6=mimeType, 7=fileSize, 8=isStarred, 9=isTrashed, 10=contentHash, 11=createdAt, 12=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 pub fn file_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let mut o = Map::new();
-    o.insert("id".into(), json!(row.get::<String, _>("id")));
-    o.insert("name".into(), json!(row.get::<String, _>("name")));
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("name".into(), json!(row.get::<String, _>(1)));
     o.insert(
         "folderId".into(),
-        row.get::<Option<String>, _>("folderId")
+        row.get::<Option<String>, _>(2)
             .map_or(Value::Null, |v| json!(v)),
     );
-    o.insert("ownerId".into(), json!(row.get::<String, _>("ownerId")));
-    o.insert("filePath".into(), json!(row.get::<String, _>("filePath")));
+    o.insert("ownerId".into(), json!(row.get::<String, _>(3)));
+    o.insert("filePath".into(), json!(row.get::<String, _>(4)));
     o.insert(
         "storageLocation".into(),
-        row.get::<Option<String>, _>("storageLocation")
+        row.get::<Option<String>, _>(5)
             .map_or(Value::Null, |v| json!(v)),
     );
-    o.insert("mimeType".into(), json!(row.get::<String, _>("mimeType")));
+    o.insert("mimeType".into(), json!(row.get::<String, _>(6)));
     // BigInt → string (mirror sanitizeBigInt)
-    o.insert(
-        "fileSize".into(),
-        json!(row.get::<i64, _>("fileSize").to_string()),
-    );
-    o.insert("isStarred".into(), json!(row.get::<bool, _>("isStarred")));
-    o.insert("isTrashed".into(), json!(row.get::<bool, _>("isTrashed")));
+    o.insert("fileSize".into(), json!(row.get::<i64, _>(7).to_string()));
+    o.insert("isStarred".into(), json!(row.get::<bool, _>(8)));
+    o.insert("isTrashed".into(), json!(row.get::<bool, _>(9)));
     o.insert(
         "contentHash".into(),
-        row.get::<Option<String>, _>("contentHash")
+        row.get::<Option<String>, _>(10)
             .map_or(Value::Null, |v| json!(v)),
     );
     o.insert(
         "createdAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("createdAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(11))),
     );
     o.insert(
         "updatedAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("updatedAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(12))),
     );
     Value::Object(o)
 }
 
+#[cfg(feature = "postgres")]
+pub fn file_json(row: &sqlx::postgres::PgRow) -> Value {
+    let mut o = Map::new();
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("name".into(), json!(row.get::<String, _>(1)));
+    o.insert(
+        "folderId".into(),
+        row.get::<Option<String>, _>(2)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert("ownerId".into(), json!(row.get::<String, _>(3)));
+    o.insert("filePath".into(), json!(row.get::<String, _>(4)));
+    o.insert(
+        "storageLocation".into(),
+        row.get::<Option<String>, _>(5)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert("mimeType".into(), json!(row.get::<String, _>(6)));
+    // BigInt → string (mirror sanitizeBigInt)
+    o.insert("fileSize".into(), json!(row.get::<i64, _>(7).to_string()));
+    o.insert("isStarred".into(), json!(row.get::<bool, _>(8)));
+    o.insert("isTrashed".into(), json!(row.get::<bool, _>(9)));
+    o.insert(
+        "contentHash".into(),
+        row.get::<Option<String>, _>(10)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    let created_at: DateTime<Utc> = row.get(11);
+    let updated_at: DateTime<Utc> = row.get(12);
+    o.insert("createdAt".into(), json!(pg_dt_str(created_at)));
+    o.insert("updatedAt".into(), json!(pg_dt_str(updated_at)));
+    Value::Object(o)
+}
+
 /// Baris `FileVersion` → objek JSON (urutan kolom schema; BigInt → string).
+/// FileVersion columns: 0=id, 1=fileId, 2=filePath, 3=storageLocation, 4=fileSize, 5=mimeType, 6=createdAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 pub fn version_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     json!({
-        "id": row.get::<String, _>("id"),
-        "fileId": row.get::<String, _>("fileId"),
-        "filePath": row.get::<String, _>("filePath"),
-        "storageLocation": row.get::<Option<String>, _>("storageLocation")
-            .map_or(Value::Null, |v| json!(v)),
-        "fileSize": row.get::<i64, _>("fileSize").to_string(),
-        "mimeType": row.get::<String, _>("mimeType"),
-        "createdAt": dt_to_iso(&row.get::<String, _>("createdAt")),
+        "id": row.get::<String, _>(0),
+        "fileId": row.get::<String, _>(1),
+        "filePath": row.get::<String, _>(2),
+        "storageLocation": row.get::<Option<String>, _>(3).map_or(Value::Null, |v| json!(v)),
+        "fileSize": row.get::<i64, _>(4).to_string(),
+        "mimeType": row.get::<String, _>(5),
+        "createdAt": dt_to_iso(&row.get::<String, _>(6)),
+    })
+}
+
+#[cfg(feature = "postgres")]
+pub fn version_json(row: &sqlx::postgres::PgRow) -> Value {
+    let created_at: DateTime<Utc> = row.get(6);
+    json!({
+        "id": row.get::<String, _>(0),
+        "fileId": row.get::<String, _>(1),
+        "filePath": row.get::<String, _>(2),
+        "storageLocation": row.get::<Option<String>, _>(3).map_or(Value::Null, |v| json!(v)),
+        "fileSize": row.get::<i64, _>(4).to_string(),
+        "mimeType": row.get::<String, _>(5),
+        "createdAt": pg_dt_str(created_at),
     })
 }
 
 /// Baris Folder → objek JSON (kolom Folder saja).
+/// Folder columns: 0=id, 1=name, 2=parentId, 3=ownerId, 4=isTrashed, 5=createdAt, 6=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 pub fn folder_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let mut o = Map::new();
-    o.insert("id".into(), json!(row.get::<String, _>("id")));
-    o.insert("name".into(), json!(row.get::<String, _>("name")));
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("name".into(), json!(row.get::<String, _>(1)));
     o.insert(
         "parentId".into(),
-        row.get::<Option<String>, _>("parentId")
+        row.get::<Option<String>, _>(2)
             .map_or(Value::Null, |v| json!(v)),
     );
-    o.insert("ownerId".into(), json!(row.get::<String, _>("ownerId")));
-    o.insert("isTrashed".into(), json!(row.get::<bool, _>("isTrashed")));
+    o.insert("ownerId".into(), json!(row.get::<String, _>(3)));
+    o.insert("isTrashed".into(), json!(row.get::<bool, _>(4)));
     o.insert(
         "createdAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("createdAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(5))),
     );
     o.insert(
         "updatedAt".into(),
-        json!(dt_to_iso(&row.get::<String, _>("updatedAt"))),
+        json!(dt_to_iso(&row.get::<String, _>(6))),
     );
+    Value::Object(o)
+}
+
+#[cfg(feature = "postgres")]
+pub fn folder_json(row: &sqlx::postgres::PgRow) -> Value {
+    let mut o = Map::new();
+    let created_at: DateTime<Utc> = row.get(5);
+    let updated_at: DateTime<Utc> = row.get(6);
+    o.insert("id".into(), json!(row.get::<String, _>(0)));
+    o.insert("name".into(), json!(row.get::<String, _>(1)));
+    o.insert(
+        "parentId".into(),
+        row.get::<Option<String>, _>(2)
+            .map_or(Value::Null, |v| json!(v)),
+    );
+    o.insert("ownerId".into(), json!(row.get::<String, _>(3)));
+    o.insert("isTrashed".into(), json!(row.get::<bool, _>(4)));
+    o.insert("createdAt".into(), json!(pg_dt_str(created_at)));
+    o.insert("updatedAt".into(), json!(pg_dt_str(updated_at)));
     Value::Object(o)
 }
 
@@ -112,7 +190,7 @@ pub fn with_count(mut folder: Value, files: i64, children: i64) -> Value {
     folder
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "postgres")))]
 mod tests {
     use super::*;
     use sqlx::sqlite::SqliteRow;

@@ -26,44 +26,14 @@ use crate::activity::{log as log_activity, ActivityEvent};
 use crate::auth::AuthUser;
 use crate::db::prisma_now;
 use crate::error::{ApiError, ApiResult};
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
+#[cfg(feature = "postgres")]
+use crate::files::serialize::pg_dt_str;
+use crate::js::{js_string, js_string_or, js_string_strict, truthy};
 use crate::plugin::require_plugin;
 use crate::state::AppState;
 use crate::util::new_id;
-
-// ────────────────────────────── util JS ──────────────────────────────
-
-fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(false),
-        Some(_) => true,
-    }
-}
-
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i.to_string(),
-            None => n.to_string(),
-        },
-        Value::Null => "null".to_string(),
-        Value::Array(_) => "[object Array]".to_string(),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-fn js_string_or(v: Option<&Value>, fallback: &str) -> String {
-    if truthy(v) {
-        js_string(v.unwrap())
-    } else {
-        fallback.to_string()
-    }
-}
 
 /// `req.json()` lama → unhandled 500 (rute tulis di sini tanpa try/catch).
 fn parse_body(bytes: &Bytes) -> ApiResult<Value> {
@@ -118,6 +88,8 @@ fn parse_due(v: Option<&Value>) -> ApiResult<Option<DateTime<Utc>>> {
 // ─────────────────────────── serialisasi ───────────────────────────
 
 /// Urutan key = urutan model Prisma `TodoList` (+ `_count` bila include).
+/// TodoList columns: 0=id, 1=name, 2=color, 3=ownerId, 4=position, 5=createdAt, 6=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn todo_list_json(r: &sqlx::sqlite::SqliteRow, count: Option<i64>) -> Value {
     let mut m = serde_json::Map::new();
     m.insert("id".into(), json!(r.get::<String, _>("id")));
@@ -139,7 +111,28 @@ fn todo_list_json(r: &sqlx::sqlite::SqliteRow, count: Option<i64>) -> Value {
     Value::Object(m)
 }
 
+#[cfg(feature = "postgres")]
+fn todo_list_json(r: &sqlx::postgres::PgRow, count: Option<i64>) -> Value {
+    let mut m = serde_json::Map::new();
+    m.insert("id".into(), json!(r.get::<String, _>("id")));
+    m.insert("name".into(), json!(r.get::<String, _>("name")));
+    m.insert("color".into(), json!(r.get::<String, _>("color")));
+    m.insert("ownerId".into(), json!(r.get::<String, _>("ownerId")));
+    m.insert("position".into(), json!(r.get::<i64, _>("position")));
+    // TIMESTAMPTZ → DateTime<Utc>, diformat identik `dt_to_iso`.
+    let created: chrono::DateTime<chrono::Utc> = r.get("createdAt");
+    let updated: chrono::DateTime<chrono::Utc> = r.get("updatedAt");
+    m.insert("createdAt".into(), json!(pg_dt_str(created)));
+    m.insert("updatedAt".into(), json!(pg_dt_str(updated)));
+    if let Some(c) = count {
+        m.insert("_count".into(), json!({ "todos": c }));
+    }
+    Value::Object(m)
+}
+
 /// Urutan key = urutan model Prisma `Todo`.
+/// Todo columns: 0=id, 1=title, 2=description, 3=isCompleted, 4=priority, 5=dueDate, 6=listId, 7=ownerId, 8=position, 9=createdAt, 10=updatedAt
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn todo_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     let due: Option<String> = r.get("dueDate");
     json!({
@@ -157,6 +150,28 @@ fn todo_json(r: &sqlx::sqlite::SqliteRow) -> Value {
     })
 }
 
+#[cfg(feature = "postgres")]
+fn todo_json(r: &sqlx::postgres::PgRow) -> Value {
+    // `dueDate` TIMESTAMPTZ di PostgreSQL (TEXT di SQLite).
+    let due: Option<chrono::DateTime<chrono::Utc>> = r.get("dueDate");
+    let created: chrono::DateTime<chrono::Utc> = r.get("createdAt");
+    let updated: chrono::DateTime<chrono::Utc> = r.get("updatedAt");
+    json!({
+        "id": r.get::<String, _>("id"),
+        "title": r.get::<String, _>("title"),
+        "description": r.get::<Option<String>, _>("description"),
+        "isCompleted": r.get::<bool, _>("isCompleted"),
+        "priority": r.get::<String, _>("priority"),
+        "dueDate": due.map(pg_dt_str),
+        "listId": r.get::<Option<String>, _>("listId"),
+        "ownerId": r.get::<String, _>("ownerId"),
+        "position": r.get::<i64, _>("position"),
+        "createdAt": pg_dt_str(created),
+        "updatedAt": pg_dt_str(updated),
+    })
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn fetch_list(
     state: &AppState,
     id: &str,
@@ -167,6 +182,18 @@ async fn fetch_list(
         .await
 }
 
+#[cfg(feature = "postgres")]
+async fn fetch_list(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    sqlx::query("SELECT * FROM \"TodoList\" WHERE \"id\" = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn fetch_todo(
     state: &AppState,
     id: &str,
@@ -177,40 +204,81 @@ async fn fetch_todo(
         .await
 }
 
+#[cfg(feature = "postgres")]
+async fn fetch_todo(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
+    sqlx::query("SELECT * FROM \"Todo\" WHERE \"id\" = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+}
+
 // ─────────────────────────── todo-lists ───────────────────────────
 
 /// `GET /api/todo-lists` — orderBy position + `_count.todos`.
+#[utoipa::path(
+    get,
+    path = "/api/todo-lists",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn lists_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_plugin(&state, &user, "tasks").await?;
-    let rows = sqlx::query("SELECT * FROM TodoList WHERE ownerId = ? ORDER BY position ASC")
-        .bind(&user.id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "GET /api/todo-lists");
-            ApiError::internal_leaky("Internal Server Error")
-        })?;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT * FROM \"TodoList\" WHERE \"ownerId\" = $1 ORDER BY \"position\" ASC"
+    } else {
+        "SELECT * FROM TodoList WHERE ownerId = ? ORDER BY position ASC"
+    })
+    .bind(&user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "GET /api/todo-lists");
+        ApiError::internal_leaky("Internal Server Error")
+    })?;
 
     let mut lists = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: String = r.get("id");
-        let cnt = sqlx::query("SELECT COUNT(*) AS c FROM Todo WHERE listId = ?")
-            .bind(&id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "count todos");
-                ApiError::internal_leaky("Internal Server Error")
-            })?;
+        let cnt = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT COUNT(*) AS c FROM \"Todo\" WHERE \"listId\" = $1"
+        } else {
+            "SELECT COUNT(*) AS c FROM Todo WHERE listId = ?"
+        })
+        .bind(&id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "count todos");
+            ApiError::internal_leaky("Internal Server Error")
+        })?;
         lists.push(todo_list_json(r, Some(cnt.get::<i64, _>("c"))));
     }
     Ok(Json(json!({ "success": true, "data": { "lists": lists } })))
 }
 
 /// `POST /api/todo-lists` — `name || "Untitled List"` slice 100.
+#[utoipa::path(
+    post,
+    path = "/api/todo-lists",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 400, description = "Nama daftar kosong", body = Value),
+    )
+)]
 pub async fn lists_create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -232,10 +300,13 @@ pub async fn lists_create(
 
     let now = prisma_now();
     let id = new_id();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"TodoList\" (\"id\", \"name\", \"color\", \"ownerId\", \"position\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, 0, $5::timestamptz, $6::timestamptz)"
+    } else {
         "INSERT INTO TodoList (id, name, color, ownerId, position, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, 0, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, 0, ?, ?)"
+    })
     .bind(&id)
     .bind(&name)
     .bind(&color)
@@ -259,6 +330,18 @@ pub async fn lists_create(
 }
 
 /// `PATCH /api/todo-lists/{id}` — lookup dulu, `name` slice 100, `color` mentah.
+#[utoipa::path(
+    patch,
+    path = "/api/todo-lists/{id}",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn list_patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -274,22 +357,47 @@ pub async fn list_patch(
 
     let mut sets: Vec<String> = Vec::new();
     let mut strs: Vec<String> = Vec::new();
+    let pg = cfg!(feature = "postgres");
+    let mut n = 0usize; // jumlah placeholder yang sudah dipakai
     if let Some(v) = body.get("name") {
-        let mut n = js_string(v);
-        n = n.chars().take(100).collect();
-        sets.push("name = ?".into());
-        strs.push(n);
+        let mut name_val = js_string(v);
+        name_val = name_val.chars().take(100).collect();
+        n += 1;
+        sets.push(if pg {
+            format!("\"name\" = ${n}")
+        } else {
+            "name = ?".to_string()
+        });
+        strs.push(name_val);
     }
     if let Some(v) = body.get("color") {
         // `data.color = body.color` mentah — Prisma String wajib string,
         // non-string → PrismaClientValidationError → catch 500.
-        sets.push("color = ?".into());
-        strs.push(js_string_strict(v)?);
+        n += 1;
+        sets.push(if pg {
+            format!("\"color\" = ${n}")
+        } else {
+            "color = ?".to_string()
+        });
+        strs.push(js_string_strict(Some(v))?);
     }
-    sets.push("updatedAt = ?".into());
+    n += 1;
+    sets.push(if pg {
+        format!("\"updatedAt\" = ${n}::timestamptz")
+    } else {
+        "updatedAt = ?".to_string()
+    });
     strs.push(prisma_now());
 
-    let sql = format!("UPDATE TodoList SET {} WHERE id = ?", sets.join(", "));
+    n += 1; // placeholder WHERE (id)
+    let sql = if pg {
+        format!(
+            "UPDATE \"TodoList\" SET {} WHERE \"id\" = ${n}",
+            sets.join(", ")
+        )
+    } else {
+        format!("UPDATE TodoList SET {} WHERE id = ?", sets.join(", "))
+    };
     let mut q = sqlx::query(&sql);
     for s in &strs {
         q = q.bind(s);
@@ -309,6 +417,17 @@ pub async fn list_patch(
 }
 
 /// `DELETE /api/todo-lists/{id}` — FK `ON DELETE SET NULL` untuk Todo.
+#[utoipa::path(
+    delete,
+    path = "/api/todo-lists/{id}",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn list_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -319,23 +438,19 @@ pub async fn list_delete(
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
     }
-    sqlx::query("DELETE FROM TodoList WHERE id = ?")
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "DELETE todo-list");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"TodoList\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM TodoList WHERE id = ?"
+    })
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "DELETE todo-list");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     Ok(Json(json!({ "success": true })))
-}
-
-/// `String(v)` strict — Prisma String field non-string → 500 catch lama.
-fn js_string_strict(v: &Value) -> ApiResult<String> {
-    match v {
-        Value::String(s) => Ok(s.clone()),
-        _ => Err(ApiError::internal_leaky("Internal server error")),
-    }
 }
 
 // ────────────────────────────── todos ──────────────────────────────
@@ -347,6 +462,16 @@ pub struct TodosQuery {
 }
 
 /// `GET /api/todos` — filter `listId` (`none` → NULL), tanpa pagination.
+#[utoipa::path(
+    get,
+    path = "/api/todos",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn todos_get(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -354,20 +479,42 @@ pub async fn todos_get(
 ) -> ApiResult<Json<Value>> {
     require_plugin(&state, &user, "tasks").await?;
 
-    let mut conds = vec!["ownerId = ?".to_string()];
+    let pg = cfg!(feature = "postgres");
+    let mut conds = vec![if pg {
+        "\"ownerId\" = $1".to_string()
+    } else {
+        "ownerId = ?".to_string()
+    }];
     let mut list_bind: Option<String> = None;
+    let mut n = 1usize;
     if let Some(l) = q.list_id.as_deref().filter(|s| !s.is_empty()) {
         if l == "none" {
-            conds.push("listId IS NULL".into());
+            conds.push(if pg {
+                "\"listId\" IS NULL".to_string()
+            } else {
+                "listId IS NULL".to_string()
+            });
         } else {
-            conds.push("listId = ?".into());
+            n += 1;
+            conds.push(if pg {
+                format!("\"listId\" = ${n}")
+            } else {
+                "listId = ?".to_string()
+            });
             list_bind = Some(l.to_string());
         }
     }
-    let sql = format!(
-        "SELECT * FROM Todo WHERE {} ORDER BY isCompleted ASC, priority DESC, dueDate ASC, createdAt DESC",
-        conds.join(" AND ")
-    );
+    let sql = if pg {
+        format!(
+            "SELECT * FROM \"Todo\" WHERE {} ORDER BY \"isCompleted\" ASC, \"priority\" DESC, \"dueDate\" ASC, \"createdAt\" DESC",
+            conds.join(" AND ")
+        )
+    } else {
+        format!(
+            "SELECT * FROM Todo WHERE {} ORDER BY isCompleted ASC, priority DESC, dueDate ASC, createdAt DESC",
+            conds.join(" AND ")
+        )
+    };
     let mut query = sqlx::query(&sql).bind(&user.id);
     if let Some(l) = list_bind {
         query = query.bind(l);
@@ -381,6 +528,18 @@ pub async fn todos_get(
 }
 
 /// `POST /api/todos` — default title/priority, validasi list, activity log.
+#[utoipa::path(
+    post,
+    path = "/api/todos",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 400, description = "Judul tugas kosong", body = Value),
+    )
+)]
 pub async fn todos_create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -412,10 +571,13 @@ pub async fn todos_create(
 
     let now = prisma_now();
     let id = new_id();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Todo\" (\"id\", \"title\", \"description\", \"isCompleted\", \"priority\", \"dueDate\", \"listId\", \"ownerId\", \"position\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, false, $4, $5::timestamptz, $6, $7, 0, $8::timestamptz, $9::timestamptz)"
+    } else {
         "INSERT INTO Todo (id, title, description, isCompleted, priority, dueDate, listId, ownerId, position, createdAt, updatedAt) \
-         VALUES (?, ?, ?, 0, ?, ?, ?, ?, 0, ?, ?)",
-    )
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, 0, ?, ?)"
+    })
     .bind(&id)
     .bind(&title)
     .bind(&description)
@@ -456,6 +618,18 @@ pub async fn todos_create(
 
 /// `PATCH /api/todos/{id}` — lookup dulu, whitelist priority, `dueDate`
 /// falsy → NULL.
+#[utoipa::path(
+    patch,
+    path = "/api/todos/{id}",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn todo_patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -471,18 +645,31 @@ pub async fn todo_patch(
 
     enum B {
         S(Option<String>),
-        I(i64),
+        /// Boolean (SQLite INTEGER 0/1 vs PostgreSQL BOOLEAN).
+        Bool(bool),
     }
+    let pg = cfg!(feature = "postgres");
     let mut sets: Vec<String> = Vec::new();
     let mut binds: Vec<B> = Vec::new();
+    let mut n = 0usize; // jumlah placeholder SET yang sudah dipakai
 
     if let Some(v) = body.get("title") {
         let t: String = js_string(v).chars().take(200).collect();
-        sets.push("title = ?".into());
+        n += 1;
+        sets.push(if pg {
+            format!("\"title\" = ${n}")
+        } else {
+            "title = ?".to_string()
+        });
         binds.push(B::S(Some(t)));
     }
     if let Some(v) = body.get("description") {
-        sets.push("description = ?".into());
+        n += 1;
+        sets.push(if pg {
+            format!("\"description\" = ${n}")
+        } else {
+            "description = ?".to_string()
+        });
         if truthy(Some(v)) {
             let d: String = js_string(v).chars().take(1000).collect();
             binds.push(B::S(Some(d)));
@@ -491,26 +678,47 @@ pub async fn todo_patch(
         }
     }
     if let Some(v) = body.get("isCompleted") {
-        sets.push("isCompleted = ?".into());
-        binds.push(B::I(if truthy(Some(v)) { 1 } else { 0 }));
+        n += 1;
+        sets.push(if pg {
+            format!("\"isCompleted\" = ${n}")
+        } else {
+            "isCompleted = ?".to_string()
+        });
+        binds.push(B::Bool(truthy(Some(v))));
     }
     if let Some(v) = body.get("priority") {
         if let Some(p) = v.as_str() {
             if matches!(p, "LOW" | "MEDIUM" | "HIGH") {
-                sets.push("priority = ?".into());
+                n += 1;
+                sets.push(if pg {
+                    format!("\"priority\" = ${n}")
+                } else {
+                    "priority = ?".to_string()
+                });
                 binds.push(B::S(Some(p.to_string())));
             }
         }
     }
     if let Some(v) = body.get("dueDate") {
-        sets.push("dueDate = ?".into());
+        n += 1;
+        // Kolom dueDate: TEXT di SQLite, TIMESTAMPTZ di PostgreSQL.
+        sets.push(if pg {
+            format!("\"dueDate\" = ${n}::timestamptz")
+        } else {
+            "dueDate = ?".to_string()
+        });
         let due = parse_due(Some(v))?;
         binds.push(B::S(
             due.map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string()),
         ));
     }
     if let Some(v) = body.get("listId") {
-        sets.push("listId = ?".into());
+        n += 1;
+        sets.push(if pg {
+            format!("\"listId\" = ${n}")
+        } else {
+            "listId = ?".to_string()
+        });
         if v.is_null() || v.as_str() == Some("") {
             binds.push(B::S(None));
         } else {
@@ -522,15 +730,34 @@ pub async fn todo_patch(
             }
         }
     }
-    sets.push("updatedAt = ?".into());
+    n += 1;
+    sets.push(if pg {
+        format!("\"updatedAt\" = ${n}::timestamptz")
+    } else {
+        "updatedAt = ?".to_string()
+    });
     binds.push(B::S(Some(prisma_now())));
 
-    let sql = format!("UPDATE Todo SET {} WHERE id = ?", sets.join(", "));
+    n += 1; // placeholder WHERE (id)
+    let sql = if pg {
+        format!(
+            "UPDATE \"Todo\" SET {} WHERE \"id\" = ${n}",
+            sets.join(", ")
+        )
+    } else {
+        format!("UPDATE Todo SET {} WHERE id = ?", sets.join(", "))
+    };
     let mut q = sqlx::query(&sql);
     for b in binds {
         q = match b {
             B::S(s) => q.bind(s),
-            B::I(i) => q.bind(i),
+            B::Bool(b) => {
+                if pg {
+                    q.bind(b)
+                } else {
+                    q.bind(if b { 1i64 } else { 0 })
+                }
+            }
         };
     }
     q.bind(&id).execute(&state.db).await.map_err(|e| {
@@ -548,6 +775,17 @@ pub async fn todo_patch(
 }
 
 /// `DELETE /api/todos/{id}` — hard delete.
+#[utoipa::path(
+    delete,
+    path = "/api/todos/{id}",
+    tag = "todos",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn todo_delete(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -558,13 +796,17 @@ pub async fn todo_delete(
         Some(e) if e.get::<String, _>("ownerId") == user.id => {}
         _ => return Err(ApiError::not_found("Not found")),
     }
-    sqlx::query("DELETE FROM Todo WHERE id = ?")
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "DELETE todo");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    sqlx::query(if cfg!(feature = "postgres") {
+        "DELETE FROM \"Todo\" WHERE \"id\" = $1"
+    } else {
+        "DELETE FROM Todo WHERE id = ?"
+    })
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "DELETE todo");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     Ok(Json(json!({ "success": true })))
 }

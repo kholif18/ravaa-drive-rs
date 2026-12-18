@@ -14,6 +14,7 @@ import {
   FileText,
   Activity,
   CheckSquare,
+  CalendarDays,
   ImageIcon,
 } from "lucide-react";
 import { cn, formatFileSize } from "@/lib/utils";
@@ -70,6 +71,7 @@ export function Sidebar({ user }: { user: User }) {
     { label: "Photos", href: "/drive/photos", icon: ImageIcon, pluginId: "photos" },
     { label: "Notes", href: "/notes", icon: FileText, pluginId: "notes" },
     { label: "Tasks", href: "/todos", icon: CheckSquare, pluginId: "tasks" },
+    { label: "Calendar", href: "/calendar", icon: CalendarDays },
     { label: "Activity", href: "/activity", icon: Activity },
     { label: "Trash", href: "/drive/trash", icon: Trash2 },
   ];

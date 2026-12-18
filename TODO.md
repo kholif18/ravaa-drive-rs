@@ -1,0 +1,317 @@
+# Ravaa-Drive Rust — TODO & Roadmap
+
+**Last updated**: 18 Des 2026  
+**Status**: Production-ready (feature parity with Next.js version achieved)
+
+---
+
+## 🎯 Phase 1: Foundation (DONE ✓)
+
+- [x] Auth (login, logout, me, tokens, mobile)
+- [x] Files CRUD + upload chunk + download + trash/restore
+- [x] Share (CRUD, public links, group shares)
+- [x] Notes, tasks, photos, thumbnails, preview
+- [x] Search, recent, starred, comments, tags, duplicates
+- [x] Versions (max 10), multi-storage, admin panel
+- [x] Activity log, profile/avatar, WOPI office integration
+- [x] Backup subcommand, cron trash purge
+- [x] Docker Compose, systemd units, .opencode setup
+- [x] 26 integration test suites passing
+- [x] Frontend Vite SPA (19+ pages, 100+ components)
+- [x] Light/dark theme, PWA, Ctrl+K command palette
+
+---
+
+## 🚀 Phase 2: Protocol Interoperability (HIGH PRIORITY)
+
+### WebDAV Support ⭐⭐⭐⭐⭐
+**Goal**: Enable native OS file manager integration (Finder, Explorer, GNOME Files, Dolphin) without custom sync client.
+
+**Benefits**:
+- Mount ravaa-drive as network drive in any OS
+- Standard protocol - works with all WebDAV clients (rclone, Cyberduck, etc.)
+- Eliminates need for custom desktop sync client
+- Better interoperability with existing tools
+
+**Implementation**:
+- [x] Research WebDAV spec (RFC 4918) + Rust crates (dav-server, warp-dav, or custom) — custom handler di Axum (`src/webdav/`)
+- [x] Design path mapping: `/webdav/` → folder tree hierarchy (`src/webdav/path.rs`, resolve segmen-per-segmen ke `Folder`/`File`)
+- [x] Auth: reuse existing JWT middleware or HTTP Basic Auth for compatibility — Basic + Bearer (`src/webdav/auth.rs`)
+- [x] Core methods: PROPFIND (list), GET (download), PUT (upload), DELETE, MKCOL (mkdir), MOVE, COPY (+ HEAD, OPTIONS)
+- [x] Locks (optional): LOCK/UNLOCK for concurrent editing safety — token palsu (fire-and-forget, cukup utk kompatibilitas klien)
+- [x] Test: `tests/webdav_smoke.rs` (21 langkah: OPTIONS → PROPFIND → MKCOL → PUT → GET → MOVE → DELETE → LOCK)
+- [ ] Test dengan: macOS Finder, Windows Explorer, davfs2 (Linux), Cyberduck
+- [ ] Document client setup guide (similar to OxiCloud's WebDAV guide)
+
+**Effort**: Medium (2-3 weeks)  
+**Risk**: SQLite WAL mode handles concurrent reads well, but heavy multi-user writes may hit contention (see Phase 3).
+
+---
+
+### Calendar & CalDAV/CardDAV ⭐⭐⭐⭐
+**Goal**: Kalender lokal + sinkronisasi Google read/write + server CalDAV/CardDAV untuk GNOME, Thunderbird, iOS, DAVx5.
+
+**Status Fase 1 — Kalender lokal (2026-12-18):**
+- [x] Menu sidebar `Calendar` + route `/calendar`
+- [x] Schema SQLite/PG: `Calendar`, `CalendarEvent`, `CalendarConnection`
+- [x] API CRUD kalender & event + owner isolation + range query
+- [x] UI month-grid, navigasi bulan, modal create event
+- [x] Field sync siap pakai: `uid`, `ics`, `etag`, `remoteHref`, `syncToken`, `ctag`
+- [ ] Week/day view + edit/delete detail panel + reminders UI
+
+**Fase 2 — Google Calendar via CalDAV + OAuth2:**
+- [ ] Google OAuth2 (offline refresh token, scope `https://www.googleapis.com/auth/calendar`)
+- [ ] Cadangan aman untuk Testing/Production: refresh token & revocation handling
+- [ ] CalDAV client: discovery, `sync-collection` RFC 6578, `PUT/DELETE/If-Match`
+- [ ] iCalendar RFC 5545 parsing: `ical-rs` / `icalendar`, recurrence, alarm `VALARM`
+- [ ] UI Connect Google + pilih kalender + tombol Sync Now
+- [ ] Uji: create/update/delete event, reminder, recurring event, conflict/ETag
+
+**Fase 3 — CalDAV/CardDAV server:**
+- [ ] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)
+- [ ] Implementasi CardDAV `/carddav/` bila data kontak ditambah
+- [ ] Sync token support (ctag/etag) untuk sync efisien
+- [ ] Uji: GNOME Calendar, Thunderbird, Apple Calendar/Contacts, DAVx5, Evolution
+
+**Effort**: Medium-High (3-4 weeks)  
+**Risk**: Data model design - iCal format flexible but complex, need robust parser.
+
+---
+
+## 🔧 Phase 3: Scalability & Multi-User
+
+### SQLite → PostgreSQL Migration (Conditional)
+**Goal**: Support 10+ concurrent users without write contention or database locks.
+
+**Current SQLite limits** (analyzed from MIGRATION.md + config):
+- WAL mode: 4 max_connections, busy_timeout 5s
+- **Good for**: 1-5 users, home server, embedded devices (Atom D2700 tested)
+- **Pain points**:
+  - Write serialization: only 1 writer at a time (BEGIN IMMEDIATE blocks)
+  - Backup complexity: VACUUM INTO while app running (works but needs coordination)
+  - No horizontal scaling: single-file DB, can't distribute
+
+**When to migrate**:
+- **Trigger**: >5 concurrent users OR frequent "database locked" errors in logs
+- **Metric**: Monitor `SQLITE_BUSY` errors via `tracing` logs
+
+**PostgreSQL benefits**:
+- MVCC: true concurrent reads + writes (no writer blocking readers)
+- Better connection pooling (sqlx supports 10-50+ connections)
+- Replication, backups via pg_dump/pg_basebackup
+- JSON operators for flexible queries
+
+**Migration path**:
+- [ ] Add feature flag `--features postgres` in Cargo.toml
+- [ ] Abstract DB layer: trait `DatabaseBackend { query(), execute(), transaction() }`
+  - Implementations: `SqliteBackend`, `PostgresBackend`
+- [ ] Schema: port prisma/schema.prisma → PostgreSQL types (BigInt → BIGINT, TEXT → VARCHAR, etc.)
+- [ ] Migration tool: `ravaa-drive migrate-to-postgres --sqlite-path --postgres-url`
+  - Export SQLite → SQL dump → import to PostgreSQL
+  - Or: row-by-row copy with progress bar
+- [ ] Update config: `DATABASE_BACKEND=postgres` env var, `DATABASE_URL=postgresql://...`
+- [ ] Test: run all 26 test suites against PostgreSQL backend
+- [ ] Docs: deployment guide for PostgreSQL setup (Docker Compose with postgres service)
+
+**Effort**: High (4-6 weeks)  
+**Trade-off**: Loses simplicity of single-file SQLite, adds PostgreSQL dependency (more RAM, complexity)
+
+**Decision criteria**:
+- **Keep SQLite if**: Target = 1-5 users, home server, simplicity priority
+- **Migrate to PostgreSQL if**: Target = 10+ users, team deployment, horizontal scaling needed
+
+**Alternative (hybrid approach)**:
+- Keep SQLite as default for single-user/embedded
+- Offer PostgreSQL as opt-in backend for multi-user deployments
+- Both backends coexist via abstraction layer
+
+---
+
+## 🔐 Phase 4: Security & Privacy
+
+### End-to-End Encryption ⭐⭐⭐⭐
+**Goal**: Zero-knowledge storage - server cannot read file contents or metadata.
+
+**Benefits**:
+- Privacy: even if server compromised, data unreadable
+- Compliance: GDPR/HIPAA-friendly for sensitive data
+
+**Trade-offs**:
+- **Loss**: Server-side search, thumbnails, preview, deduplication (all need plaintext)
+- **Workarounds**: Client-side indexing (like Signal), encrypted metadata search (bloom filters?)
+
+**Implementation**:
+- [ ] Research: age encryption (Rust `age` crate), or libsodium sealed boxes
+- [ ] Key management:
+  - User master key derived from password (Argon2id)
+  - Per-file symmetric keys encrypted with master key
+  - Or: asymmetric keypair (public key on server, private key client-side)
+- [ ] Metadata encryption: file names, folder names, tags, comments
+- [ ] Upload flow: client encrypts → uploads ciphertext → server stores blob
+- [ ] Download flow: client fetches ciphertext → decrypts locally
+- [ ] Share: encrypt with recipient's public key or shared secret
+- [ ] UI: indicator for encrypted folders, password change = re-encrypt all keys
+
+**Effort**: Very High (6-8 weeks)  
+**Risk**: Key recovery - lost password = lost data (need backup key mechanism)
+
+**Prerequisite**: Clear user education - understand trade-offs (no server search, etc.)
+
+---
+
+## 📚 Phase 5: Developer Experience
+
+### OpenAPI Documentation ⭐⭐⭐
+**Goal**: Auto-generated API docs for third-party integrations.
+
+**Implementation**:
+- [x] Add `utoipa` crate (OpenAPI 3.1 annotations)
+- [x] Annotate all API routes with `#[utoipa::path]` — 71 path, 10 tag
+- [x] Generate `/api/docs/openapi.json` endpoint
+- [x] Serve Swagger UI at `/api/docs` (CDN — tanpa dependensi build, build tetap offline-safe)
+- [x] Test: `tests/docs_smoke.rs` — validasi semua path `lib.rs` ada di spesifikasi (guard regresi)
+- [ ] CI: validate OpenAPI spec on every commit (test sudah jalan lokal; sisa hook CI)
+- [ ] Generate client SDKs: TypeScript (for frontend), Python (for automation), Go (for CLI tools)
+
+**Catatan implementasi**:
+- Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.
+- **Route baru di `lib.rs` wajib didaftarkan di `ApiDoc::paths`** — jika tidak,
+  `docs_smoke` gagal dengan pesan path yang hilang.
+- Skema keamanan `ravaa_session` (Bearer JWT) tersedia → tombol *Authorize* di Swagger UI.
+
+**Effort**: Low-Medium (1-2 weeks)  
+**Value**: Better DX for API consumers, easier third-party integrations
+
+---
+
+### Expanded Test Coverage (4,500+ tests like OxiCloud)
+**Goal**: Catch regressions earlier, improve stability.
+
+**Gaps** (current 26 integration suites):
+- Frontend unit tests (components, hooks, utils)
+- E2E browser tests (Playwright: login flow, upload, share, search)
+- WebDAV compliance tests (litmus test suite)
+- CalDAV/CardDAV compliance tests
+- Performance regression tests (upload speed, search latency)
+- Security tests (SQL injection, XSS, CSRF, auth bypass)
+
+**Implementation**:
+- [ ] Frontend: Vitest for unit tests, Playwright for E2E
+- [ ] Backend: expand integration tests to cover edge cases (quota exceeded, concurrent uploads, etc.)
+- [ ] CI: run all tests on PR, fail on regression
+- [ ] Coverage target: 80%+ line coverage (current unknown, measure with `cargo tarpaulin`)
+
+**Effort**: Ongoing (2-3 weeks initial setup, then continuous)
+
+---
+
+## 🛠️ Phase 6: Optional Enhancements
+
+### Desktop Sync Client (LOW PRIORITY)
+**Status**: Blocked by WebDAV — if WebDAV implemented, native OS clients already provide sync.
+
+**Revisit only if**: WebDAV insufficient for specific use case (e.g., offline-first selective sync like Dropbox).
+
+**Effort**: Very High (8-12 weeks - Rust + Tauri/egui, cross-platform testing)
+
+---
+
+### Mobile Apps (Android/iOS)
+**Status**: DAVx5 (Android) already works for CalDAV/CardDAV. File access via WebDAV.
+
+**Custom app needed only if**: Better UX than web + DAVx5 combo.
+
+**Effort**: Very High (12+ weeks - Flutter or Rust + tauri-mobile)
+
+---
+
+### S3-compatible Storage Backend
+**Goal**: Store files in S3/MinIO/Backblaze B2 instead of local filesystem.
+
+**Benefits**: Scalability, durability, CDN integration
+
+**Implementation**:
+- [ ] Abstract storage layer: trait `StorageBackend { put(), get(), delete() }`
+  - Implementations: `LocalFsBackend`, `S3Backend`
+- [ ] Use `rusoto_s3` or `aws-sdk-rust`
+- [ ] Config: `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`
+
+**Effort**: Medium (2-3 weeks)  
+**Value**: Medium (useful for cloud deployments, overkill for home server)
+
+---
+
+## 📊 Prioritization Matrix
+
+| Feature | Impact | Effort | Priority | Target Users |
+|---------|--------|--------|----------|--------------|
+| WebDAV | ⭐⭐⭐⭐⭐ | Medium | **HIGH** | All users |
+| CalDAV/CardDAV | ⭐⭐⭐⭐ | Medium-High | **HIGH** | PIM users |
+| PostgreSQL | ⭐⭐⭐ | High | **MEDIUM** | 10+ users |
+| E2E Encryption | ⭐⭐⭐⭐ | Very High | **MEDIUM** | Privacy-focused |
+| OpenAPI Docs | ⭐⭐⭐ | Low-Medium | **MEDIUM** | Developers |
+| Expanded Tests | ⭐⭐⭐ | High | **LOW** | Stability (internal) |
+| Desktop Client | ⭐⭐ | Very High | **LOW** | (wait for WebDAV) |
+| Mobile Apps | ⭐⭐ | Very High | **LOW** | (DAVx5 covers it) |
+
+---
+
+## 🎯 Recommended Next Steps
+
+**Short-term (Q1 2027)**:
+1. [x] Implement WebDAV support (unlock native OS integration)
+2. [x] Add OpenAPI documentation (better DX)
+3. Monitor SQLite performance metrics in production
+
+**Mid-term (Q2 2027)**:
+4. Implement CalDAV/CardDAV (complete PIM suite)
+5. Expand test coverage (frontend + E2E)
+
+**Long-term (Q3-Q4 2027)**:
+6. Evaluate PostgreSQL migration based on user count + metrics
+7. Prototype E2E encryption (opt-in feature flag)
+
+---
+
+## 📝 Notes
+
+**OxiCloud comparison** (analyzed 18 Des 2026):
+- OxiCloud strengths: WebDAV/CalDAV/CardDAV (standard protocols), PostgreSQL, 4,500+ tests, OIDC
+- Ravaa-Drive strengths: SQLite simplicity, lower RSS (20 MB idle vs 136 MB), Collabora native, photos/notes/tasks built-in
+- Use case split: OxiCloud = teams/enterprise, Ravaa = embedded/home server (Atom D2700 tested)
+
+**SQLite vs PostgreSQL decision**:
+- Current SQLite setup works well for 1-5 users (WAL mode tested on Atom D2700)
+- Migrate only if production metrics show write contention
+- Keep both backends as options via feature flag
+
+**WebDAV priority rationale**:
+- Highest ROI: unlocks entire ecosystem of existing clients
+- Lower complexity than custom sync client
+- Standard protocol = better longevity
+
+---
+
+## 🐛 Known Issues / Tech Debt
+
+- [ ] Frontend warnings: ineffective dynamic imports (share-dialog, bulk-move-dialog, versions-dialog)
+  - Fix: lazy load only in routes, not in components (or accept static bundle)
+- [ ] SQLite `:memory:` in tests: each test suite spawns new DB (slow)
+  - Fix: shared test DB fixture with rollback per test
+- [ ] No rate limiting on login endpoint (brute-force vulnerability)
+  - Fix: add `tower-governor` or similar (IP-based rate limit)
+- [ ] Upload chunk cleanup: orphaned chunks if client disconnects mid-upload
+  - Fix: cron job to clean chunks older than 24h
+- [ ] Avatar image not resized/optimized on upload
+  - Fix: auto-resize to 256x256 with `image` crate
+
+---
+
+## 🔗 References
+
+- OxiCloud repo: https://github.com/AtalayaLabs/OxiCloud (MIT license, 3.8k ⭐)
+- WebDAV spec: RFC 4918
+- CalDAV spec: RFC 4791
+- CardDAV spec: RFC 6352
+- Current deployment: DEPLOYMENT.md, deploy/*.service
+- Migration log: MIGRATION.md (all 36 checkboxes done ✓)

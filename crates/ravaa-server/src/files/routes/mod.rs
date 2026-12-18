@@ -8,6 +8,7 @@ pub mod comments;
 pub mod content;
 pub mod copy;
 pub mod create;
+pub mod cron;
 pub mod duplicates;
 pub mod folder_download;
 pub mod folders;
@@ -82,12 +83,16 @@ pub async fn resolve_actor(
             }
             Some(_) => {}
         }
-        let owner = sqlx::query("SELECT ownerId FROM Folder WHERE id = ?")
-            .bind(folder_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?
-            .map(|r| r.get::<String, _>("ownerId"));
+        let owner = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT ownerId FROM Folder WHERE id = ?"
+        })
+        .bind(folder_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?
+        .map(|r| r.get::<String, _>("ownerId"));
         // `folder?.ownerId || user.id` — folder tak ada (tapi izin lolos)
         // mustahil terjadi; tetap pakai fallback user sesi.
         return Ok(Actor {

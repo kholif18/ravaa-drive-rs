@@ -42,10 +42,14 @@ pub async fn folder_permission(
         return Ok(Some(Permission::Owner));
     };
 
-    let mut row = sqlx::query("SELECT id, ownerId, parentId FROM Folder WHERE id = ?")
-        .bind(folder_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let mut row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"ownerId\", \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+    } else {
+        "SELECT id, ownerId, parentId FROM Folder WHERE id = ?"
+    })
+    .bind(folder_id)
+    .fetch_optional(&state.db)
+    .await?;
 
     let mut best: Option<Permission> = None;
     let mut depth = 0;
@@ -59,12 +63,17 @@ pub async fn folder_permission(
         }
 
         // Paling banyak satu baris (unique constraint) — tanpa filter revoked/expiry.
-        let share_perm: Option<String> = sqlx::query(
+        let share_perm: Option<String> = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"permission\" FROM \"Share\" \
+             WHERE \"shareableType\" = 'folder' AND \"shareableId\" = $1 AND \"sharedWithId\" = $2 \
+               AND \"recipientRemovedAt\" IS NULL \
+             LIMIT 1"
+        } else {
             "SELECT permission FROM Share \
              WHERE shareableType = 'folder' AND shareableId = ? AND sharedWithId = ? \
                AND recipientRemovedAt IS NULL \
-             LIMIT 1",
-        )
+             LIMIT 1"
+        })
         .bind(r.get::<String, _>("id"))
         .bind(user_id)
         .fetch_optional(&state.db)
@@ -83,10 +92,14 @@ pub async fn folder_permission(
         depth += 1;
         row = match parent {
             Some(p) => {
-                sqlx::query("SELECT id, ownerId, parentId FROM Folder WHERE id = ?")
-                    .bind(p)
-                    .fetch_optional(&state.db)
-                    .await?
+                sqlx::query(if cfg!(feature = "postgres") {
+                    "SELECT \"id\", \"ownerId\", \"parentId\" FROM \"Folder\" WHERE \"id\" = $1"
+                } else {
+                    "SELECT id, ownerId, parentId FROM Folder WHERE id = ?"
+                })
+                .bind(p)
+                .fetch_optional(&state.db)
+                .await?
             }
             None => None,
         };
@@ -100,14 +113,19 @@ pub async fn can_view_file(
     user_id: &str,
     file_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT ownerId, folderId FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\", \"folderId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId, folderId FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(row) = row else {
         return Ok(false);
     };
-    if row.get::<String, _>("ownerId") == user_id {
+    let owner_id: String = row.get("ownerId");
+    if owner_id == user_id {
         return Ok(true);
     }
     if direct_file_share(state, file_id, user_id).await?.is_some() {
@@ -125,14 +143,19 @@ pub async fn can_edit_file(
     user_id: &str,
     file_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT ownerId, folderId FROM File WHERE id = ?")
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"ownerId\", \"folderId\" FROM \"File\" WHERE \"id\" = $1"
+    } else {
+        "SELECT ownerId, folderId FROM File WHERE id = ?"
+    })
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(row) = row else {
         return Ok(false);
     };
-    if row.get::<String, _>("ownerId") == user_id {
+    let owner_id: String = row.get("ownerId");
+    if owner_id == user_id {
         return Ok(true);
     }
     if let Some(p) = direct_file_share(state, file_id, user_id).await? {
@@ -151,17 +174,16 @@ async fn direct_file_share(
     file_id: &str,
     user_id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    Ok(sqlx::query(
-        "SELECT permission FROM Share \
-         WHERE shareableType = 'file' AND shareableId = ? AND sharedWithId = ? \
-           AND recipientRemovedAt IS NULL \
-         LIMIT 1",
-    )
+    Ok(sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"permission\" FROM \"Share\" WHERE \"shareableType\" = 'file' AND \"shareableId\" = $1 AND \"sharedWithId\" = $2 AND \"recipientRemovedAt\" IS NULL LIMIT 1"
+    } else {
+        "SELECT permission FROM Share WHERE shareableType = 'file' AND shareableId = ? AND sharedWithId = ? AND recipientRemovedAt IS NULL LIMIT 1"
+    })
     .bind(file_id)
     .bind(user_id)
     .fetch_optional(&state.db)
     .await?
-    .map(|r| r.get::<String, _>("permission")))
+    .map(|r| r.get::<String, _>( "permission" )))
 }
 
 /// `isFolderOrAncestorShared(folderId, userId)` — CTE rekursif identik SQL lama.
@@ -170,20 +192,33 @@ pub async fn folder_or_ancestor_shared(
     folder_id: &str,
     user_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "WITH RECURSIVE ancestors AS ( \
+           SELECT \"id\", \"parentId\" FROM \"Folder\" WHERE \"id\" = $1 \
+           UNION ALL \
+           SELECT f.\"id\", f.\"parentId\" FROM \"Folder\" f \
+           INNER JOIN ancestors a ON f.\"id\" = a.\"parentId\" \
+         ) \
+         SELECT COUNT(*) AS count FROM \"Share\" \
+         WHERE \"shareableType\" = 'folder' \
+           AND \"shareableId\" IN (SELECT \"id\" FROM ancestors) \
+           AND \"sharedWithId\" = $2 \
+           AND \"recipientRemovedAt\" IS NULL \
+         LIMIT 1"
+    } else {
         "WITH RECURSIVE ancestors AS ( \
            SELECT id, parentId FROM Folder WHERE id = ? \
            UNION ALL \
            SELECT f.id, f.parentId FROM Folder f \
            INNER JOIN ancestors a ON f.id = a.parentId \
          ) \
-         SELECT COUNT(*) AS count FROM Share \
-         WHERE shareableType = 'folder' \
-           AND shareableId IN (SELECT id FROM ancestors) \
-           AND sharedWithId = ? \
-           AND recipientRemovedAt IS NULL \
-         LIMIT 1",
-    )
+         SELECT COUNT(*) AS count FROM \"Share\" \
+         WHERE \"shareableType\" = 'folder' \
+           AND \"shareableId\" IN (SELECT \"id\" FROM ancestors) \
+           AND \"sharedWithId\" = $2 \
+           AND \"recipientRemovedAt\" IS NULL \
+         LIMIT 1"
+    })
     .bind(folder_id)
     .bind(user_id)
     .fetch_one(&state.db)
@@ -200,10 +235,11 @@ pub async fn collect_folder_tree(
     let mut all: Vec<String> = root_ids.to_vec();
     let mut frontier: Vec<String> = root_ids.to_vec();
     while !frontier.is_empty() {
-        let children = sqlx::query(
-            "SELECT id FROM Folder WHERE parentId IN \
-             (SELECT value FROM json_each(?))",
-        )
+        let children = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"Folder\" WHERE \"parentId\" IN (SELECT json_array_elements_text($1::json))"
+        } else {
+            "SELECT id FROM Folder WHERE parentId IN (SELECT value FROM json_each(?))"
+        })
         .bind(serde_json::to_string(&frontier).unwrap_or_else(|_| "[]".into()))
         .fetch_all(&state.db)
         .await?;
@@ -232,15 +268,21 @@ pub async fn collect_trashed_ancestors(
         if depth > MAX_DEPTH {
             break;
         }
-        let row = sqlx::query("SELECT parentId, isTrashed FROM Folder WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"parentId\", \"isTrashed\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT parentId, isTrashed FROM Folder WHERE id = ?"
+        })
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
         let Some(row) = row else { break };
-        if row.get::<bool, _>("isTrashed") {
+        let is_trashed_col = "isTrashed";
+        let parent_id_col = "parentId";
+        if row.get::<bool, _>(is_trashed_col) {
             out.push(id.clone());
         }
-        current = row.get::<Option<String>, _>("parentId");
+        current = row.get::<Option<String>, _>(parent_id_col);
         depth += 1;
     }
     Ok(out)
@@ -261,11 +303,11 @@ pub async fn folder_hidden_by_trash(state: &AppState, folder_id: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "postgres")))]
 mod tests {
     //! Pakai DB uji temp + baris minimal (Folder/Share/User).
     use super::*;
-    use crate::db;
+    use crate::db::sqlite;
 
     async fn setup() -> (AppState, String) {
         let path = std::env::temp_dir().join(format!(
@@ -274,7 +316,7 @@ mod tests {
             rand_suffix()
         ));
         let _ = std::fs::remove_file(&path);
-        let pool = db::connect(&path).await.expect("buka db uji");
+        let pool = sqlite::connect(&path).await.expect("buka db uji");
         // FK: Folder.ownerId & Share.sharedById/sharedWithId → User
         for uid in ["u1", "u2", "u3", "owner-x"] {
             sqlx::query(
@@ -285,25 +327,26 @@ mod tests {
             )
             .bind(uid)
             .bind(format!("{uid}@test.local"))
-            .bind(db::prisma_now())
-            .bind(db::prisma_now())
+            .bind(crate::db::prisma_now())
+            .bind(crate::db::prisma_now())
             .execute(&pool)
             .await
             .unwrap();
         }
         let cfg = crate::config::Config {
             jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+            database_url: format!("file:{}", path.display()),
             database_path: path.clone(),
             upload_dir: std::env::temp_dir().join("ravaa-perm-uploads"),
             static_dir: std::env::temp_dir().join("ravaa-perm-dist"),
             port: 0,
             is_production: false,
-            app_url: None,
             trash_retention_days: 30,
             max_login_attempts: 5,
             login_lockout_minutes: 15,
             cors_origins: crate::config::CorsOrigins::Any,
             max_body_size: 1024,
+            db_max_connections: 4,
         };
         (
             AppState::new(std::sync::Arc::new(cfg), pool),
@@ -325,8 +368,8 @@ mod tests {
         .bind(id)
         .bind(parent)
         .bind(owner)
-        .bind(db::prisma_now())
-        .bind(db::prisma_now())
+        .bind(crate::db::prisma_now())
+        .bind(crate::db::prisma_now())
         .execute(&state.db)
         .await
         .unwrap();
@@ -342,8 +385,8 @@ mod tests {
         .bind(folder)
         .bind(user)
         .bind(perm)
-        .bind(db::prisma_now())
-        .bind(db::prisma_now())
+        .bind(crate::db::prisma_now())
+        .bind(crate::db::prisma_now())
         .execute(&state.db)
         .await
         .unwrap();

@@ -52,9 +52,11 @@ async fn find_or_create_folder(
     parent_id: Option<&str>,
     owner_id: &str,
 ) -> ApiResult<String> {
-    let existing = sqlx::query(
-        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1",
-    )
+    let existing = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 LIMIT 1"
+    } else {
+        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1"
+    })
     .bind(name)
     .bind(parent_id)
     .bind(owner_id)
@@ -67,10 +69,13 @@ async fn find_or_create_folder(
 
     let id = crate::util::new_id();
     let now = crate::db::prisma_now();
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"Folder\" (\"id\", \"name\", \"parentId\", \"ownerId\", \"isTrashed\", \"createdAt\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4, false, $5::timestamptz, $6::timestamptz)"
+    } else {
         "INSERT INTO Folder (id, name, parentId, ownerId, isTrashed, createdAt, updatedAt) \
-         VALUES (?, ?, ?, ?, 0, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, 0, ?, ?)"
+    })
     .bind(&id)
     .bind(name)
     .bind(parent_id)
@@ -121,6 +126,18 @@ fn leaf_name(relative_path: &str, raw_name: &str) -> String {
         .to_string()
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/files/upload-folder",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn post(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -223,10 +240,13 @@ pub async fn post(
             })?;
         let leaf = leaf_name(&rel, raw_name);
 
-        let existing = sqlx::query(
+        let existing = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"fileSize\" FROM \"File\" \
+             WHERE \"name\" = $1 AND \"folderId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
+        } else {
             "SELECT id, fileSize FROM File \
-             WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1",
-        )
+             WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
+        })
         .bind(&leaf)
         .bind(target.as_deref())
         .bind(&owner_id)
@@ -278,10 +298,13 @@ pub async fn post(
             })?;
         let leaf = leaf_name(&rel, &raw_name);
 
-        let existing = sqlx::query(
+        let existing = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\", \"filePath\", \"storageLocation\", \"mimeType\", \"fileSize\" FROM \"File\" \
+             WHERE \"name\" = $1 AND \"folderId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
+        } else {
             "SELECT id, filePath, storageLocation, mimeType, fileSize FROM File \
-             WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1",
-        )
+             WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
+        })
         .bind(&leaf)
         .bind(target.as_deref())
         .bind(&owner_id)
@@ -342,11 +365,15 @@ pub async fn post(
                 // Nama unik — file baru tanpa versi.
                 drop(ex);
                 let id = crate::util::new_id();
-                sqlx::query(
+                sqlx::query(if cfg!(feature = "postgres") {
+                    "INSERT INTO \"File\" (\"id\", \"name\", \"folderId\", \"ownerId\", \"filePath\", \"storageLocation\", \"mimeType\", \
+                     \"fileSize\", \"isStarred\", \"isTrashed\", \"contentHash\", \"createdAt\", \"updatedAt\") \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, NULL, $9::timestamptz, $10::timestamptz)"
+                } else {
                     "INSERT INTO File (id, name, folderId, ownerId, filePath, storageLocation, mimeType, \
                      fileSize, isStarred, isTrashed, contentHash, createdAt, updatedAt) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)",
-                )
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)"
+                })
                 .bind(&id)
                 .bind(&final_name)
                 .bind(target.as_deref())
@@ -370,10 +397,13 @@ pub async fn post(
                 // diupdate in-place, prune maks 10.
                 let tx_result: Result<(), ApiError> = async {
                     let mut tx = state.db.begin().await.map_err(ApiError::Sqlx)?;
-                    sqlx::query(
+                    sqlx::query(if cfg!(feature = "postgres") {
+                        "INSERT INTO \"FileVersion\" (\"id\", \"fileId\", \"filePath\", \"storageLocation\", \"fileSize\", \"mimeType\", \"createdAt\") \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)"
+                    } else {
                         "INSERT INTO FileVersion (id, fileId, filePath, storageLocation, fileSize, mimeType, createdAt) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    )
+                         VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    })
                     .bind(crate::util::new_id())
                     .bind(&ex_id)
                     .bind(ex.get::<String, _>("filePath"))
@@ -385,10 +415,13 @@ pub async fn post(
                     .await
                     .map_err(ApiError::Sqlx)?;
 
-                    sqlx::query(
+                    sqlx::query(if cfg!(feature = "postgres") {
+                        "UPDATE \"File\" SET \"filePath\" = $1, \"storageLocation\" = $2, \"mimeType\" = $3, \"fileSize\" = $4, \
+                         \"contentHash\" = NULL, \"updatedAt\" = $5::timestamptz WHERE \"id\" = $6"
+                    } else {
                         "UPDATE File SET filePath = ?, storageLocation = ?, mimeType = ?, fileSize = ?, \
-                         contentHash = NULL, updatedAt = ? WHERE id = ?",
-                    )
+                         contentHash = NULL, updatedAt = ? WHERE id = ?"
+                    })
                     .bind(&rel_path)
                     .bind(loc_id.as_deref())
                     .bind(&mime)
@@ -416,11 +449,15 @@ pub async fn post(
             }
         } else {
             let id = crate::util::new_id();
-            sqlx::query(
+            sqlx::query(if cfg!(feature = "postgres") {
+                "INSERT INTO \"File\" (\"id\", \"name\", \"folderId\", \"ownerId\", \"filePath\", \"storageLocation\", \"mimeType\", \
+                 \"fileSize\", \"isStarred\", \"isTrashed\", \"contentHash\", \"createdAt\", \"updatedAt\") \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, NULL, $9::timestamptz, $10::timestamptz)"
+            } else {
                 "INSERT INTO File (id, name, folderId, ownerId, filePath, storageLocation, mimeType, \
                  fileSize, isStarred, isTrashed, contentHash, createdAt, updatedAt) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)",
-            )
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)"
+            })
             .bind(&id)
             .bind(&final_name)
             .bind(target.as_deref())

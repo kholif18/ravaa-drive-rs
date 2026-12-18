@@ -1,5 +1,9 @@
 //! Konfigurasi dari environment — nama variatif kompatibel dengan setup
 //! Docker/systemd lama (JWT_SECRET, DATABASE_URL, UPLOAD_DIR, PORT, dst).
+//!
+//! DATABASE_URL mendukung:
+//! - SQLite: `file:./data/ravaa.db`, `sqlite:./data/ravaa.db`, `/abs/path.db`
+//! - PostgreSQL: `postgresql://user:pass@host:5432/dbname`
 
 use anyhow::{bail, Context};
 use std::path::PathBuf;
@@ -14,24 +18,47 @@ pub enum CorsOrigins {
 pub struct Config {
     /// Secret JWT HS256 (sama dengan `lib/secret.ts` lama → sesi lama tetap valid).
     pub jwt_secret: Vec<u8>,
-    /// Path file SQLite (didukung: `file:./data/ravaa.db`, `/abs/path.db`, `./x.db`).
+    /// Database URL (SQLite atau PostgreSQL).
+    /// SQLite: `file:./data/ravaa.db` atau `sqlite:./data/ravaa.db`
+    /// PostgreSQL: `postgresql://user:pass@host:5432/dbname`
+    pub database_url: String,
+    /// Resolved SQLite path — hanya dibaca build SQLite.
+    #[cfg_attr(feature = "postgres", allow(dead_code))]
     pub database_path: PathBuf,
     pub upload_dir: PathBuf,
     /// Direktori hasil build frontend (SPA statis).
     pub static_dir: PathBuf,
     pub port: u16,
     pub is_production: bool,
-    /// Public URL (share links, dll.) — dipakai Fase 2.
-    #[allow(dead_code)]
-    pub app_url: Option<String>,
-    /// Retensi trash dalam hari — dipakai Fase 1 berikutnya (lazy purge).
-    #[allow(dead_code)]
+    /// Retensi trash dalam hari — dipakai lazy purge (`/api/files/trash`).
     pub trash_retention_days: i64,
     pub max_login_attempts: u32,
     pub login_lockout_minutes: i64,
     pub cors_origins: CorsOrigins,
     /// Batas body request (mirip `proxyClientMaxBodySize: 10gb` Next lama).
     pub max_body_size: usize,
+    /// Database pool max connections
+    pub db_max_connections: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
+            database_url: "file:./test.db".to_string(),
+            database_path: PathBuf::from("./test.db"),
+            upload_dir: PathBuf::from("./test-uploads"),
+            static_dir: PathBuf::from("./test-dist"),
+            port: 0,
+            is_production: false,
+            trash_retention_days: 30,
+            max_login_attempts: 5,
+            login_lockout_minutes: 15,
+            cors_origins: CorsOrigins::Any,
+            max_body_size: 1024,
+            db_max_connections: 4,
+        }
+    }
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -68,11 +95,21 @@ impl Config {
             }
         };
 
-        let raw_db = env_or("DATABASE_URL", "file:./data/ravaa.db");
-        let database_path = PathBuf::from(raw_db.strip_prefix("file:").unwrap_or(&raw_db));
-        if raw_db.strip_prefix("file:").unwrap_or(&raw_db).is_empty() {
-            bail!("DATABASE_URL is empty");
-        }
+        let database_url = env_or("DATABASE_URL", "file:./data/ravaa.db");
+
+        // Parse SQLite path for backward compatibility
+        let db_ref = database_url
+            .strip_prefix("file:")
+            .or_else(|| database_url.strip_prefix("sqlite:"))
+            .unwrap_or(&database_url);
+        let database_path = PathBuf::from(db_ref);
+        let database_path = if database_path.is_absolute() {
+            database_path
+        } else {
+            std::env::current_dir()
+                .context("gagal membaca current working directory")?
+                .join(database_path)
+        };
 
         let trash_retention_days = env_or("TRASH_RETENTION_DAYS", "30")
             .parse()
@@ -98,8 +135,15 @@ impl Config {
             .parse()
             .context("MAX_BODY_SIZE must be a number (bytes)")?;
 
+        let db_max_connections = env_or("DB_MAX_CONNECTIONS", "10")
+            .parse()
+            .context("DB_MAX_CONNECTIONS must be a number")?;
+
+        tracing::info!(database_url = %database_url, "Database configuration resolved");
+
         Ok(Self {
             jwt_secret,
+            database_url,
             database_path,
             upload_dir: PathBuf::from(env_or("UPLOAD_DIR", "./data/uploads")),
             static_dir: PathBuf::from(env_or("STATIC_DIR", "./frontend/dist")),
@@ -107,12 +151,12 @@ impl Config {
                 .parse()
                 .context("PORT must be a number")?,
             is_production,
-            app_url: std::env::var("APP_URL").ok().filter(|s| !s.is_empty()),
             trash_retention_days,
             max_login_attempts,
             login_lockout_minutes,
             cors_origins,
             max_body_size,
+            db_max_connections,
         })
     }
 
@@ -127,5 +171,21 @@ impl Config {
                 .unwrap_or(false),
             None => self.is_production,
         }
+    }
+
+    /// Check if using PostgreSQL backend (based on feature flag)
+    pub fn is_postgres(&self) -> bool {
+        #[cfg(feature = "postgres")]
+        return true;
+        #[cfg(not(feature = "postgres"))]
+        return false;
+    }
+
+    /// Check if using SQLite backend (based on feature flag)
+    pub fn is_sqlite(&self) -> bool {
+        #[cfg(feature = "sqlite")]
+        return true;
+        #[cfg(not(feature = "sqlite"))]
+        return false;
     }
 }

@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ravaa-postgres
+    environment:
+      POSTGRES_USER: ravaa
+      POSTGRES_PASSWORD: ravaa123
+      POSTGRES_DB: ravaa
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ravaa -d ravaa"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ravaa-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ravaa-server
+    environment:
+      DATABASE_URL: postgresql://ravaa:ravaa123@postgres:5432/ravaa
+      JWT_SECRET: "ravaa-shared-secret-32-chars-minimum-ok!"
+      UPLOAD_DIR: /data/uploads
+      PORT: "2713"
+      APP_ENV: development
+      MAX_BODY_SIZE: "10737418240"
+      DB_MAX_CONNECTIONS: "10"
+    ports:
+      - "2713:2713"
+    volumes:
+      - upload_data:/data/uploads
+      - ./frontend/dist:/app/static
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "cargo run --features postgres"
+
+volumes:
+  postgres_data:
+  upload_data:

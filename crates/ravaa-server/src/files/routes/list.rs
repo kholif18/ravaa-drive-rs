@@ -73,6 +73,16 @@ pub(crate) fn js_parse_int(s: &str) -> Option<i64> {
     Some(if neg { -n } else { n })
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/files",
+    tag = "files",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -83,11 +93,15 @@ pub async fn list(
 
     // 1. validasi folder (bila dituju)
     if let Some(fid) = &folder_id {
-        let row = sqlx::query("SELECT ownerId, isTrashed FROM Folder WHERE id = ?")
-            .bind(fid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(ApiError::Sqlx)?;
+        let row = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"ownerId\", \"isTrashed\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT ownerId, isTrashed FROM Folder WHERE id = ?"
+        })
+        .bind(fid)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
         match row {
             None => return Err(ApiError::not_found("Folder not found")),
             Some(r) => {
@@ -121,20 +135,219 @@ pub async fn list(
     };
 
     let fid = folder_id.as_deref();
-    let owner_filter = if shared { "" } else { " AND ownerId = ?" };
+
+    // Backend-specific table/column names and boolean false literal
+    let (
+        file_table,
+        folder_table,
+        id_col,
+        name_col,
+        _folder_id_col,
+        owner_id_col,
+        is_trashed_col,
+        parent_id_col,
+        file_folder_id_col,
+        cnt_files_col,
+        cnt_children_col,
+        bool_false,
+    ) = if cfg!(feature = "postgres") {
+        (
+            "\"File\"",
+            "\"Folder\"",
+            "\"id\"",
+            "\"name\"",
+            "\"folderId\"",
+            "\"ownerId\"",
+            "\"isTrashed\"",
+            "\"parentId\"",
+            "\"folderId\"",
+            "\"cntFiles\"",
+            "\"cntChildren\"",
+            "false",
+        )
+    } else {
+        (
+            "File",
+            "Folder",
+            "id",
+            "name",
+            "folderId",
+            "ownerId",
+            "isTrashed",
+            "parentId",
+            "folderId",
+            "cntFiles",
+            "cntChildren",
+            "0",
+        )
+    };
+
+    // Build queries with proper placeholder numbering for PostgreSQL
+    // For shared folders: binds are [fid, cursor, cursor_default, limit] = 4 params
+    // For non-shared: binds are [fid, user.id, cursor, cursor_default, limit] = 5 params
+    let (files_sql, folders_sql) = if cfg!(feature = "postgres") {
+        if shared {
+            // Shared: $1=fid, $2=cursor, $3=cursor_default, $4=limit
+            let files_sql = format!(
+                "WITH filt AS (SELECT * FROM {file_table} WHERE {is_trashed_col} = {bool_false} AND {file_folder_id_col} = $1), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $2), $3) \
+                 ORDER BY rn ASC LIMIT $4",
+                file_table = file_table,
+                is_trashed_col = is_trashed_col,
+                file_folder_id_col = file_folder_id_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            let folders_sql = format!(
+                "WITH filt AS (SELECT * FROM {folder_table} WHERE {parent_id_col} = $1 AND {is_trashed_col} = {bool_false}), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $2), $3) \
+                 ORDER BY rn ASC LIMIT $4",
+                folder_table = folder_table,
+                parent_id_col = parent_id_col,
+                is_trashed_col = is_trashed_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            (files_sql, folders_sql)
+        } else {
+            // Non-shared: $1=fid, $2=user.id, $3=cursor, $4=cursor_default, $5=limit
+            let files_sql = if folder_id.is_none() {
+                format!(
+                    "WITH filt AS (SELECT * FROM {file_table} WHERE {is_trashed_col} = {bool_false} AND {file_folder_id_col} IS NULL AND {owner_id_col} = $1), \
+                     ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                     SELECT * FROM ord \
+                     WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $2), $3) \
+                     ORDER BY rn ASC LIMIT $4"
+                , file_table=file_table,is_trashed_col=is_trashed_col,bool_false=bool_false,file_folder_id_col=file_folder_id_col,owner_id_col=owner_id_col,name_col=name_col,id_col=id_col)
+            } else {
+                format!(
+                    "WITH filt AS (SELECT * FROM {file_table} WHERE {is_trashed_col} = {bool_false} AND {file_folder_id_col} = $1 AND {owner_id_col} = $2), \
+                     ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                     SELECT * FROM ord \
+                     WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $3), $4) \
+                     ORDER BY rn ASC LIMIT $5",
+
+                file_table = file_table,
+                is_trashed_col = is_trashed_col,
+                file_folder_id_col = file_folder_id_col,
+                owner_id_col = owner_id_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            )
+            };
+            let folders_sql = if folder_id.is_none() {
+                format!(
+                    "WITH filt AS (SELECT * FROM {folder_table} WHERE {parent_id_col} IS NULL AND {is_trashed_col} = {bool_false} AND {owner_id_col} = $1), \
+                     ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                     SELECT * FROM ord \
+                     WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $2), $3) \
+                     ORDER BY rn ASC LIMIT $4",
+                    folder_table = folder_table,
+                    parent_id_col = parent_id_col,
+                    is_trashed_col = is_trashed_col,
+                    owner_id_col = owner_id_col,
+                    name_col = name_col,
+                    id_col = id_col,
+                    bool_false = bool_false,
+                )
+            } else {
+                format!(
+                    "WITH filt AS (SELECT * FROM {folder_table} WHERE {parent_id_col} = $1 AND {is_trashed_col} = {bool_false} AND {owner_id_col} = $2), \
+                     ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                     SELECT * FROM ord \
+                     WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = $3), $4) \
+                     ORDER BY rn ASC LIMIT $5",
+                    folder_table = folder_table,
+                    parent_id_col = parent_id_col,
+                    is_trashed_col = is_trashed_col,
+                    owner_id_col = owner_id_col,
+                    name_col = name_col,
+                    id_col = id_col,
+                    bool_false = bool_false,
+                )
+            };
+            (files_sql, folders_sql)
+        }
+    } else {
+        // SQLite uses ? placeholders
+        if shared {
+            let files_sql = format!(
+                "WITH filt AS (SELECT * FROM {file_table} WHERE {is_trashed_col} = {bool_false} AND {file_folder_id_col} IS ?), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = ?), ?) \
+                 ORDER BY rn ASC LIMIT ?",
+                file_table = file_table,
+                is_trashed_col = is_trashed_col,
+                file_folder_id_col = file_folder_id_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            let folders_sql = format!(
+                "WITH filt AS (SELECT * FROM {folder_table} WHERE {parent_id_col} IS ? AND {is_trashed_col} = {bool_false}), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = ?), ?) \
+                 ORDER BY rn ASC LIMIT ?",
+                folder_table = folder_table,
+                parent_id_col = parent_id_col,
+                is_trashed_col = is_trashed_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            (files_sql, folders_sql)
+        } else {
+            let files_sql = format!(
+                "WITH filt AS (SELECT * FROM {file_table} WHERE {is_trashed_col} = {bool_false} AND {file_folder_id_col} IS ? AND {owner_id_col} = ?), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = ?), ?) \
+                 ORDER BY rn ASC LIMIT ?",
+                file_table = file_table,
+                is_trashed_col = is_trashed_col,
+                file_folder_id_col = file_folder_id_col,
+                owner_id_col = owner_id_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            let folders_sql = format!(
+                "WITH filt AS (SELECT * FROM {folder_table} WHERE {parent_id_col} IS ? AND {is_trashed_col} = {bool_false} AND {owner_id_col} = ?), \
+                 ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {name_col} ASC, {id_col} ASC) AS rn FROM filt) \
+                 SELECT * FROM ord \
+                 WHERE rn > COALESCE((SELECT rn FROM ord WHERE {id_col} = ?), ?) \
+                 ORDER BY rn ASC LIMIT ?",
+                folder_table = folder_table,
+                parent_id_col = parent_id_col,
+                is_trashed_col = is_trashed_col,
+                owner_id_col = owner_id_col,
+                name_col = name_col,
+                id_col = id_col,
+                bool_false = bool_false,
+            );
+            (files_sql, folders_sql)
+        }
+    };
 
     // 4. file — keyset via ROW_NUMBER; cursor absen → mulai awal (rn > 0),
     // cursor ada tapi tak ada di filter → kosong (perilaku Prisma startAt).
-    let mut files_sql = format!(
-        "WITH filt AS (SELECT * FROM File WHERE isTrashed = 0 AND folderId IS ?{owner_filter}), \
-         ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY name ASC, id ASC) AS rn FROM filt) \
-         SELECT * FROM ord \
-         WHERE rn > COALESCE((SELECT rn FROM ord WHERE id = ?), ?) \
-         ORDER BY rn ASC LIMIT ?"
-    );
-    let mut fq = sqlx::query(&files_sql).bind(fid);
-    if !shared {
+    let mut fq = sqlx::query(&files_sql);
+    if cfg!(feature = "postgres") && folder_id.is_none() && !shared {
         fq = fq.bind(&user.id);
+    } else {
+        fq = fq.bind(fid);
+        if !shared {
+            fq = fq.bind(&user.id);
+        }
     }
     let fq = fq
         .bind(q.cursor.as_deref())
@@ -147,16 +360,14 @@ pub async fn list(
     let file_rows = fq.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
 
     // 5. folder — cursor yang sama diterapkan independen (quirk Prisma).
-    files_sql = format!(
-        "WITH filt AS (SELECT * FROM Folder WHERE parentId IS ? AND isTrashed = 0{owner_filter}), \
-         ord AS (SELECT *, ROW_NUMBER() OVER (ORDER BY name ASC, id ASC) AS rn FROM filt) \
-         SELECT * FROM ord \
-         WHERE rn > COALESCE((SELECT rn FROM ord WHERE id = ?), ?) \
-         ORDER BY rn ASC LIMIT ?"
-    );
-    let mut gq = sqlx::query(&files_sql).bind(fid);
-    if !shared {
+    let mut gq = sqlx::query(&folders_sql);
+    if cfg!(feature = "postgres") && folder_id.is_none() && !shared {
         gq = gq.bind(&user.id);
+    } else {
+        gq = gq.bind(fid);
+        if !shared {
+            gq = gq.bind(&user.id);
+        }
     }
     let gq = gq
         .bind(q.cursor.as_deref())
@@ -169,19 +380,37 @@ pub async fn list(
     let folder_rows = gq.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
 
     // 6. serialisasi — folder + _count (seluruh relasi, tanpa filter)
+    let (file_table_c, folder_table_c, folder_id_col_c, parent_id_col_c) =
+        if cfg!(feature = "postgres") {
+            ("\"File\"", "\"Folder\"", "\"folderId\"", "\"parentId\"")
+        } else {
+            ("File", "Folder", "folderId", "parentId")
+        };
     let mut folders_out: Vec<Value> = Vec::with_capacity(folder_rows.len());
     for r in &folder_rows {
         let id: String = r.get("id");
-        let counts = sqlx::query(
+        let counts_sql = if cfg!(feature = "postgres") {
+            format!("SELECT \
+               (SELECT COUNT(*) FROM {file_table_c} c WHERE c.{folder_id_col_c} = $1) AS {cnt_files_col}, \
+               (SELECT COUNT(*) FROM {folder_table_c} ch WHERE ch.{parent_id_col_c} = $2) AS {cnt_children_col}",
+                file_table_c = file_table_c,
+                folder_table_c = folder_table_c,
+                folder_id_col_c = folder_id_col_c,
+                parent_id_col_c = parent_id_col_c,
+                cnt_files_col = cnt_files_col,
+                cnt_children_col = cnt_children_col)
+        } else {
             "SELECT \
                (SELECT COUNT(*) FROM File c WHERE c.folderId = ?) AS cntFiles, \
-               (SELECT COUNT(*) FROM Folder ch WHERE ch.parentId = ?) AS cntChildren",
-        )
-        .bind(&id)
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(ApiError::Sqlx)?;
+               (SELECT COUNT(*) FROM Folder ch WHERE ch.parentId = ?) AS cntChildren"
+                .to_string()
+        };
+        let counts = sqlx::query(&counts_sql)
+            .bind(&id)
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
         let f = serialize::folder_json(r);
         folders_out.push(serialize::with_count(
             f,

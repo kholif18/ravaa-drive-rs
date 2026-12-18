@@ -45,6 +45,17 @@ const REAL_FS: [&str; 13] = [
 
 // ── GET /api/admin/storage-locations ────────────────────────────────────
 
+#[utoipa::path(
+    get,
+    path = "/api/admin/storage-locations",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
@@ -58,16 +69,27 @@ pub async fn list(
 }
 
 /// `POST /api/admin/storage-locations`.
+#[utoipa::path(
+    post,
+    path = "/api/admin/storage-locations",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
-    body: axum::body::Bytes,
+    Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     require_unauthorized(&user)?;
-    let body: Option<Value> = serde_json::from_slice(&body).ok();
     let raw_path = body
-        .as_ref()
-        .and_then(|b| b.get("path"))
+        .get("path")
         .and_then(|p| p.as_str())
         .map(str::trim)
         .unwrap_or("");
@@ -83,18 +105,26 @@ pub async fn create(
 }
 
 /// `DELETE /api/admin/storage-locations`.
+#[utoipa::path(
+    delete,
+    path = "/api/admin/storage-locations",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn remove(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
-    body: axum::body::Bytes,
+    Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     require_unauthorized(&user)?;
-    let body: Option<Value> = serde_json::from_slice(&body).ok();
-    let id = body
-        .as_ref()
-        .and_then(|b| b.get("id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if id.is_empty() {
         return Err(ApiError::bad_request("id is required"));
     }
@@ -107,25 +137,38 @@ pub async fn remove(
 }
 
 /// `PATCH /api/admin/storage-locations` — toggle lokasi default.
+#[utoipa::path(
+    patch,
+    path = "/api/admin/storage-locations",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+        (status = 404, description = "Tidak ditemukan", body = Value),
+    )
+)]
 pub async fn patch(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
-    body: axum::body::Bytes,
+    Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     require_unauthorized(&user)?;
-    let body: Option<Value> = serde_json::from_slice(&body).ok();
-    let enabled = body
-        .as_ref()
-        .and_then(|b| b.get("defaultEnabled"))
-        .and_then(|v| v.as_bool());
+    let enabled = body.get("defaultEnabled").and_then(|v| v.as_bool());
     let Some(enabled) = enabled else {
         return Err(ApiError::bad_request("defaultEnabled must be a boolean"));
     };
     let value = if enabled { "1" } else { "0" };
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"AppSettings\" (\"id\", \"key\", \"value\", \"updatedAt\") VALUES ($1, 'default_storage_enabled', $2, $3::timestamptz) \
+         ON CONFLICT(\"key\") DO UPDATE SET \"value\" = EXCLUDED.\"value\", \"updatedAt\" = EXCLUDED.\"updatedAt\""
+    } else {
         "INSERT INTO AppSettings (id, key, value, updatedAt) VALUES (?, 'default_storage_enabled', ?, ?) \
-         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-    )
+         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt"
+    })
     .bind(crate::util::new_id())
     .bind(value)
     .bind(crate::db::prisma_now())
@@ -141,16 +184,27 @@ pub async fn patch(
 }
 
 /// `POST /api/admin/storage-locations/move`.
+#[utoipa::path(
+    post,
+    path = "/api/admin/storage-locations/move",
+    tag = "admin",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Berhasil", body = Value),
+        (status = 400, description = "Permintaan tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Ditolak: bukan pemilik/admin", body = Value),
+    )
+)]
 pub async fn move_loc(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
-    body: axum::body::Bytes,
+    Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     require_unauthorized(&user)?;
-    let body: Option<Value> = serde_json::from_slice(&body).ok();
     let get_str = |k: &str| -> String {
-        body.as_ref()
-            .and_then(|b| b.get(k))
+        body.get(k)
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string()
@@ -190,14 +244,17 @@ async fn detailed_locations(state: &AppState) -> ApiResult<Vec<Value>> {
     }
 
     // groupBy storageLocation — semua file, termasuk trashed.
-    let grouped =
-        sqlx::query("SELECT storageLocation, COUNT(*) AS n FROM File GROUP BY storageLocation")
-            .fetch_all(&state.db)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "admin locations: groupBy");
-                ApiError::internal_leaky("Internal server error")
-            })?;
+    let grouped = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"storageLocation\", COUNT(*) AS n FROM \"File\" GROUP BY \"storageLocation\""
+    } else {
+        "SELECT storageLocation, COUNT(*) AS n FROM File GROUP BY storageLocation"
+    })
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin locations: groupBy");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let count_for = |id: Option<&str>| -> i64 {
         for r in &grouped {
             let loc: Option<String> = r.get("storageLocation");
@@ -436,10 +493,13 @@ fn base36(mut n: u128) -> String {
 
 async fn upsert_config(state: &AppState, value: &Value) -> Result<(), String> {
     let s = serde_json::to_string(value).map_err(|e| e.to_string())?;
-    sqlx::query(
+    sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"AppSettings\" (\"id\", \"key\", \"value\", \"updatedAt\") VALUES ($1, 'storage_locations', $2, $3::timestamptz) \
+         ON CONFLICT(\"key\") DO UPDATE SET \"value\" = EXCLUDED.\"value\", \"updatedAt\" = EXCLUDED.\"updatedAt\""
+    } else {
         "INSERT INTO AppSettings (id, key, value, updatedAt) VALUES (?, 'storage_locations', ?, ?) \
-         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-    )
+         ON CONFLICT(\"key\") DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt"
+    })
     .bind(crate::util::new_id())
     .bind(&s)
     .bind(crate::db::prisma_now())
@@ -462,18 +522,26 @@ async fn remove_location(state: &AppState, id: &str) -> Result<(), String> {
         return Err("Location not found".into());
     }
 
-    let files: i64 = sqlx::query("SELECT COUNT(*) FROM File WHERE storageLocation = ?")
-        .bind(id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| format!("count files: {e}"))?
-        .get(0);
-    let versions: i64 = sqlx::query("SELECT COUNT(*) FROM FileVersion WHERE storageLocation = ?")
-        .bind(id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| format!("count versions: {e}"))?
-        .get(0);
+    let files: i64 = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT COUNT(*) FROM \"File\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT COUNT(*) FROM File WHERE storageLocation = ?"
+    })
+    .bind(id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| format!("count files: {e}"))?
+    .get(0);
+    let versions: i64 = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT COUNT(*) FROM \"FileVersion\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT COUNT(*) FROM FileVersion WHERE storageLocation = ?"
+    })
+    .bind(id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| format!("count versions: {e}"))?
+    .get(0);
     if files > 0 || versions > 0 {
         return Err(format!(
             "Cannot remove — {files} file(s) and {versions} version(s) still stored there"
@@ -529,19 +597,26 @@ async fn migrate_location(state: &AppState, from_id: &str, to_id: &str) -> Resul
         return Err("Source and target are the same directory".into());
     }
 
-    let file_count: i64 = sqlx::query("SELECT COUNT(*) FROM File WHERE storageLocation = ?")
-        .bind(from_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| format!("count files: {e}"))?
-        .get(0);
-    let version_count: i64 =
-        sqlx::query("SELECT COUNT(*) FROM FileVersion WHERE storageLocation = ?")
-            .bind(from_id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(|e| format!("count versions: {e}"))?
-            .get(0);
+    let file_count: i64 = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT COUNT(*) FROM \"File\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT COUNT(*) FROM File WHERE storageLocation = ?"
+    })
+    .bind(from_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| format!("count files: {e}"))?
+    .get(0);
+    let version_count: i64 = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT COUNT(*) FROM \"FileVersion\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT COUNT(*) FROM FileVersion WHERE storageLocation = ?"
+    })
+    .bind(from_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| format!("count versions: {e}"))?
+    .get(0);
     if file_count == 0 && version_count == 0 {
         return Err("There are no files on this location to move".into());
     }
@@ -571,18 +646,26 @@ async fn run_migrations(
     src_root: &Path,
     dst_root: &Path,
 ) -> Result<(i64, i64), String> {
-    let files = sqlx::query("SELECT id, filePath, fileSize FROM File WHERE storageLocation = ?")
-        .bind(from_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|e| format!("list files: {e}"))?;
+    let files = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"filePath\", \"fileSize\" FROM \"File\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT id, filePath, fileSize FROM File WHERE storageLocation = ?"
+    })
+    .bind(from_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| format!("list files: {e}"))?;
     let mut moved_files = 0i64;
     for f in &files {
         let rel: String = f.get("filePath");
         let size: i64 = f.get("fileSize");
         let id: String = f.get("id");
         copy_verified(&rel, size, src_root, dst_root)?;
-        sqlx::query("UPDATE File SET storageLocation = ?, updatedAt = ? WHERE id = ?")
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"File\" SET \"storageLocation\" = $1, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
+        } else {
+            "UPDATE File SET storageLocation = ?, updatedAt = ? WHERE id = ?"
+        })
             .bind(new_location)
             .bind(crate::db::prisma_now())
             .bind(&id)
@@ -593,9 +676,12 @@ async fn run_migrations(
         moved_files += 1;
     }
 
-    let versions =
-        sqlx::query("SELECT id, filePath, fileSize FROM FileVersion WHERE storageLocation = ?")
-            .bind(from_id)
+    let versions = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"id\", \"filePath\", \"fileSize\" FROM \"FileVersion\" WHERE \"storageLocation\" = $1"
+    } else {
+        "SELECT id, filePath, fileSize FROM FileVersion WHERE storageLocation = ?"
+    })
+    .bind(from_id)
             .fetch_all(&state.db)
             .await
             .map_err(|e| format!("list versions: {e}"))?;
@@ -605,12 +691,16 @@ async fn run_migrations(
         let size: i64 = v.get("fileSize");
         let id: String = v.get("id");
         copy_verified(&rel, size, src_root, dst_root)?;
-        sqlx::query("UPDATE FileVersion SET storageLocation = ? WHERE id = ?")
-            .bind(new_location)
-            .bind(&id)
-            .execute(&state.db)
-            .await
-            .map_err(|e| format!("update version: {e}"))?;
+        sqlx::query(if cfg!(feature = "postgres") {
+            "UPDATE \"FileVersion\" SET \"storageLocation\" = $1 WHERE \"id\" = $2"
+        } else {
+            "UPDATE FileVersion SET storageLocation = ? WHERE id = ?"
+        })
+        .bind(new_location)
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .map_err(|e| format!("update version: {e}"))?;
         let _ = std::fs::remove_file(src_root.join(&rel));
         moved_versions += 1;
     }

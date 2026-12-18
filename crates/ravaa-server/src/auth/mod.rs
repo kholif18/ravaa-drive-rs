@@ -2,6 +2,7 @@
 //! middleware guard, dan lockout login in-memory.
 
 pub mod jwt;
+pub mod queries;
 pub mod routes;
 
 #[cfg(test)]
@@ -18,6 +19,7 @@ use axum::{
 };
 use chrono::Utc;
 use sha2::{Digest, Sha256};
+use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -113,23 +115,43 @@ impl Default for LoginAttempts {
 
 // ── Resolusi token ────────────────────────────────────────────────────────
 
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 const SELECT_USER: &str =
     "SELECT id, email, fullName, avatarPath, role, storageLimit, storageUsed \
      FROM User WHERE id = ? AND isActive = true";
 
+#[cfg(feature = "postgres")]
+const SELECT_USER: &str =
+    "SELECT \"id\", \"email\", \"fullName\", \"avatarPath\", \"role\", \"storageLimit\", \"storageUsed\" \
+     FROM \"User\" WHERE \"id\" = $1 AND \"isActive\" = true";
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> AuthUser {
-    use sqlx::Row;
     AuthUser {
-        id: row.get("id"),
-        email: row.get("email"),
+        id: row.get::<String, _>("id"),
+        email: row.get::<String, _>("email"),
         full_name: row.get("fullName"),
         avatar_path: row.get("avatarPath"),
-        role: row.get("role"),
-        storage_limit: row.get("storageLimit"),
-        storage_used: row.get("storageUsed"),
+        role: row.get::<String, _>("role"),
+        storage_limit: row.get::<i64, _>("storageLimit"),
+        storage_used: row.get::<i64, _>("storageUsed"),
     }
 }
 
+#[cfg(feature = "postgres")]
+fn user_from_row(row: &sqlx::postgres::PgRow) -> AuthUser {
+    AuthUser {
+        id: row.get::<String, _>("id"),
+        email: row.get::<String, _>("email"),
+        full_name: row.get("fullName"),
+        avatar_path: row.get("avatarPath"),
+        role: row.get::<String, _>("role"),
+        storage_limit: row.get::<i64, _>("storageLimit"),
+        storage_used: row.get::<i64, _>("storageUsed"),
+    }
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn load_user(db: &sqlx::SqlitePool, id: &str) -> Option<AuthUser> {
     let row = sqlx::query(SELECT_USER)
         .bind(id)
@@ -139,20 +161,25 @@ async fn load_user(db: &sqlx::SqlitePool, id: &str) -> Option<AuthUser> {
     Some(user_from_row(&row))
 }
 
+#[cfg(feature = "postgres")]
+async fn load_user(db: &sqlx::PgPool, id: &str) -> Option<AuthUser> {
+    let row = sqlx::query(SELECT_USER)
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .ok()??;
+    Some(user_from_row(&row))
+}
+
 /// Token API Android: hash SHA-256 (termasuk prefix `ravaa_`) → tabel ApiToken.
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 async fn resolve_api_token(state: &AppState, token: &str) -> Option<AuthUser> {
-    use sqlx::Row;
     let hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let row = sqlx::query(
-        "SELECT t.userId AS tUserId, t.expiresAt, t.revokedAt, \
-                u.id, u.email, u.fullName, u.avatarPath, u.role, u.storageLimit, u.storageUsed \
-         FROM ApiToken t JOIN User u ON u.id = t.userId \
-         WHERE t.tokenHash = ? AND u.isActive = true",
-    )
-    .bind(&hash)
-    .fetch_optional(&state.db)
-    .await
-    .ok()??;
+    let row = sqlx::query(queries::SELECT_API_TOKEN_BY_HASH)
+        .bind(&hash)
+        .fetch_optional(&state.db)
+        .await
+        .ok()??;
 
     if row.get::<Option<String>, _>("revokedAt").is_some() {
         return None;
@@ -166,7 +193,37 @@ async fn resolve_api_token(state: &AppState, token: &str) -> Option<AuthUser> {
     }
 
     // touch lastUsedAt — best effort (aman gagal, seperti .catch() di TS)
-    let _ = sqlx::query("UPDATE ApiToken SET lastUsedAt = ? WHERE tokenHash = ?")
+    let _ = sqlx::query(queries::UPDATE_API_TOKEN_LAST_USED_BY_HASH)
+        .bind(prisma_now())
+        .bind(&hash)
+        .execute(&state.db)
+        .await;
+
+    Some(user_from_row(&row))
+}
+
+#[cfg(feature = "postgres")]
+async fn resolve_api_token(state: &AppState, token: &str) -> Option<AuthUser> {
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let row = sqlx::query(queries::SELECT_API_TOKEN_BY_HASH)
+        .bind(&hash)
+        .fetch_optional(&state.db)
+        .await
+        .ok()??;
+
+    if row.get::<Option<String>, _>("revokedAt").is_some() {
+        return None;
+    }
+    if let Some(exp) = row.get::<Option<String>, _>("expiresAt") {
+        match parse_dt(&exp) {
+            Some(exp) if exp < Utc::now() => return None,
+            None => return None,
+            _ => {}
+        }
+    }
+
+    // touch lastUsedAt — best effort (aman gagal, seperti .catch() di TS)
+    let _ = sqlx::query(queries::UPDATE_API_TOKEN_LAST_USED_BY_HASH)
         .bind(prisma_now())
         .bind(&hash)
         .execute(&state.db)

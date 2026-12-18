@@ -27,6 +27,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn, formatFileSize, isImageFile, isVideoFile } from "@/lib/utils";
+import { collectDroppedFiles, toUploadFiles } from "@/lib/drop";
 import { KoraFileIcon, KoraFolderIcon } from "@/components/drive/kora-icon";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useUpload } from "@/components/providers/upload-provider";
@@ -369,10 +370,12 @@ export default function SharedLinkPage() {
       e.preventDefault();
       setIsDraggingOver(false);
       if (!canEdit) return;
-      const files = Array.from(e.dataTransfer.files || []);
-      if (files.length > 0) {
-        addFiles(files);
-      }
+      // Folder dari OS tidak muncul di dataTransfer.files — traversal entry dulu.
+      void collectDroppedFiles(e.dataTransfer).then((dropped) => {
+        if (dropped.length === 0) return;
+        const { files, isFolder } = toUploadFiles(dropped);
+        addFiles(files, isFolder);
+      });
     },
     [canEdit, addFiles]
   );

@@ -51,10 +51,14 @@ pub fn require_unauthorized(user: &AuthUser) -> ApiResult<()> {
 /// `getSetting(key)` — nilai DB; gagal/absen → DEFAULTS; tak dikenal → "".
 /// (Tanpa cache, seperti versi lama — baca selalu ke DB.)
 pub async fn get_setting(state: &AppState, key: &str) -> String {
-    let row = sqlx::query("SELECT value FROM AppSettings WHERE \"key\" = ? LIMIT 1")
-        .bind(key)
-        .fetch_optional(&state.db)
-        .await;
+    let row = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"value\" FROM \"AppSettings\" WHERE \"key\" = $1 LIMIT 1"
+    } else {
+        "SELECT value FROM AppSettings WHERE \"key\" = ? LIMIT 1"
+    })
+    .bind(key)
+    .fetch_optional(&state.db)
+    .await;
     match row {
         Ok(Some(r)) => r
             .get::<Option<String>, _>("value")
@@ -74,24 +78,35 @@ fn default_of(key: &str) -> &str {
 /// `setSetting(key, value)` — UPDATE dulu; 0 baris → INSERT (id baru);
 /// gagal → `INSERT OR IGNORE` (fallback lama).
 pub async fn set_setting(state: &AppState, key: &str, value: &str) -> ApiResult<()> {
-    let res = sqlx::query("UPDATE AppSettings SET value = ?, updatedAt = ? WHERE \"key\" = ?")
-        .bind(value)
-        .bind(crate::db::prisma_now())
-        .bind(key)
-        .execute(&state.db)
-        .await;
+    // `updatedAt`: String ISO (`prisma_now`) untuk kedua backend — SQL PG
+    // memakai cast `$2::timestamptz` (bind text + cast diterima, sama seperti
+    // endpoint lain yang sudah diverifikasi).
+    let updated_at = crate::db::prisma_now();
+    let res = sqlx::query(if cfg!(feature = "postgres") {
+        "UPDATE \"AppSettings\" SET \"value\" = $1, \"updatedAt\" = $2::timestamptz WHERE \"key\" = $3"
+    } else {
+        "UPDATE AppSettings SET value = ?, updatedAt = ? WHERE \"key\" = ?"
+    })
+    .bind(value)
+    .bind(updated_at.as_str())
+    .bind(key)
+    .execute(&state.db)
+    .await;
     match res {
         Ok(r) if r.rows_affected() > 0 => return Ok(()),
         Ok(_) => {}
         Err(e) => tracing::debug!(error = %e, "set_setting update (fallback insert)"),
     }
-    let ins = sqlx::query(
-        "INSERT OR IGNORE INTO AppSettings (id, key, value, updatedAt) VALUES (?, ?, ?, ?)",
-    )
+    let ins = sqlx::query(if cfg!(feature = "postgres") {
+        "INSERT INTO \"AppSettings\" (\"id\", \"key\", \"value\", \"updatedAt\") \
+         VALUES ($1, $2, $3, $4::timestamptz) ON CONFLICT (\"key\") DO NOTHING"
+    } else {
+        "INSERT OR IGNORE INTO AppSettings (id, key, value, updatedAt) VALUES (?, ?, ?, ?)"
+    })
     .bind(crate::util::new_id())
     .bind(key)
     .bind(value)
-    .bind(crate::db::prisma_now())
+    .bind(updated_at)
     .execute(&state.db)
     .await;
     match ins {
@@ -105,15 +120,20 @@ pub async fn set_setting(state: &AppState, key: &str, value: &str) -> ApiResult<
 
 /// `getAllSettings()` — objek flat; kunci urut DEFAULTS; nilai DB menang.
 pub async fn get_all_settings(state: &AppState) -> ApiResult<Value> {
-    let rows = sqlx::query("SELECT key, value FROM AppSettings WHERE key IN (?, ?, ?, ?, ?, ?)")
-        .bind(DEFAULT_SETTINGS[0].0)
-        .bind(DEFAULT_SETTINGS[1].0)
-        .bind(DEFAULT_SETTINGS[2].0)
-        .bind(DEFAULT_SETTINGS[3].0)
-        .bind(DEFAULT_SETTINGS[4].0)
-        .bind(DEFAULT_SETTINGS[5].0)
-        .fetch_all(&state.db)
-        .await;
+    let rows = sqlx::query(if cfg!(feature = "postgres") {
+        "SELECT \"key\", \"value\" FROM \"AppSettings\" \
+         WHERE \"key\" IN ($1, $2, $3, $4, $5, $6)"
+    } else {
+        "SELECT key, value FROM AppSettings WHERE key IN (?, ?, ?, ?, ?, ?)"
+    })
+    .bind(DEFAULT_SETTINGS[0].0)
+    .bind(DEFAULT_SETTINGS[1].0)
+    .bind(DEFAULT_SETTINGS[2].0)
+    .bind(DEFAULT_SETTINGS[3].0)
+    .bind(DEFAULT_SETTINGS[4].0)
+    .bind(DEFAULT_SETTINGS[5].0)
+    .fetch_all(&state.db)
+    .await;
     // map key → nilai DB (gagal query → semua default, ala catch lama)
     let mut db: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     if let Ok(rows) = rows {
@@ -131,95 +151,4 @@ pub async fn get_all_settings(state: &AppState) -> ApiResult<Value> {
         out.insert(k.to_string(), json!(v));
     }
     Ok(Value::Object(out))
-}
-
-/// `String(x)` ala JS — dipakai `PATCH /api/admin/settings` (koersi eksplisit).
-pub fn js_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Null => "null".to_string(),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                i.to_string()
-            } else if let Some(u) = n.as_u64() {
-                u.to_string()
-            } else {
-                let f = n.as_f64().unwrap_or(f64::NAN);
-                // JS: bilangan bulat tanpa notasi ilmiah → "5", bukan "5.0".
-                if f.fract() == 0.0 && f.abs() < 1e21 {
-                    format!("{}", f as i64)
-                } else {
-                    format!("{f}")
-                }
-            }
-        }
-        Value::Array(a) => a.iter().map(js_string).collect::<Vec<_>>().join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-/// Truthiness JS — `!x` lama (falsy: null/false/0/""/NaN).
-pub fn js_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
-        Value::String(s) => !s.is_empty(),
-        // Array/object selalu truthy (termasuk []).
-        _ => true,
-    }
-}
-
-/// `Number(x)` ala JS — untuk koersi `Math.round(...)` di routes users.
-/// `None` = NaN.
-pub fn js_number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => {
-            let t = s.trim();
-            if t.is_empty() {
-                return Some(0.0); // Number("") === 0
-            }
-            // JS Number(): desimal + notasi ilmiah; "0x.." sengaja tak
-            // didukung (tak dipakai FE lama).
-            // "+5"/"-5" sudah ditangani parse Rust; selain itu NaN.
-            t.parse::<f64>().ok()
-        }
-        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
-        Value::Null => Some(0.0), // Number(null) === 0
-        _ => None,                // array/object → NaN
-    }
-}
-
-/// `BigInt(Math.round(x))` ala JS — `Err` = pesan RangeError (→ 500).
-pub fn js_round_bigint(v: &Value) -> Result<i64, String> {
-    let n = js_number(v).ok_or_else(|| "Cannot convert NaN to a BigInt".to_string())?;
-    if n.is_nan() {
-        return Err("Cannot convert NaN to a BigInt".to_string());
-    }
-    if n.is_infinite() {
-        return Err("Cannot convert Infinity to a BigInt".to_string());
-    }
-    // Math.round = floor(x + 0.5); BigInt() membulatkan ke nol — setelah
-    // Math.round hasilnya selalu integer (kecuali di luar rentang).
-    let r = (n + 0.5).floor();
-    if r.abs() >= 9.223372036854776e18 {
-        return Err("Number is too large".to_string());
-    }
-    Ok(r as i64)
-}
-
-/// `.slice(0, n)` pada string JS = potong unit UTF-16.
-pub fn slice_utf16(s: &str, end: usize) -> String {
-    let mut out = String::new();
-    let mut units = 0usize;
-    for c in s.chars() {
-        if units >= end {
-            break;
-        }
-        out.push(c);
-        units += c.len_utf16();
-    }
-    out
 }

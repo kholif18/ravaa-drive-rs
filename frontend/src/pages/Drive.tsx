@@ -14,6 +14,7 @@ import { BulkMoveDialog } from "@/components/drive/bulk-move-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { sortItems } from "@/lib/sort";
+import { collectDroppedFiles, toUploadFiles } from "@/lib/drop";
 import { useTheme } from "@/components/providers/theme-provider";
 import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/components/providers/selection-provider";
 import { MobileActionsProvider } from "@/components/providers/mobile-actions-provider";
@@ -150,10 +151,13 @@ function DriveContent() {
     e.stopPropagation();
     setIsDraggingOver(false);
     if (isInternalItemDrag(e)) return; // handled by folder drop targets
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) {
-      addFiles(files);
-    }
+    // Folder dari OS tidak muncul di dataTransfer.files — traversal entry
+    // dulu (lib/drop) agar drop folder ikut ter-upload seperti folder picker.
+    void collectDroppedFiles(e.dataTransfer).then((dropped) => {
+      if (dropped.length === 0) return;
+      const { files, isFolder } = toUploadFiles(dropped);
+      addFiles(files, isFolder);
+    });
   }, [addFiles]);
 
   const handleUploadClick = useCallback(() => {

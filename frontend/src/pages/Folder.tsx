@@ -16,6 +16,7 @@ import { BulkMoveDialog } from "@/components/drive/bulk-move-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { sortItems } from "@/lib/sort";
+import { collectDroppedFiles, toUploadFiles } from "@/lib/drop";
 import { useTheme } from "@/components/providers/theme-provider";
 import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/components/providers/selection-provider";
 import { MobileActionsProvider } from "@/components/providers/mobile-actions-provider";
@@ -200,10 +201,12 @@ function FolderContent({ folderId }: { folderId: string }) {
     setIsDraggingOver(false);
     if (isInternalItemDrag(e)) return; // handled by folder/breadcrumb drop targets
     if (!canUpload) return; // view-only share: drop does nothing
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) {
-      addFiles(files);
-    }
+    // Folder dari OS tidak muncul di dataTransfer.files — traversal entry dulu.
+    void collectDroppedFiles(e.dataTransfer).then((dropped) => {
+      if (dropped.length === 0) return;
+      const { files, isFolder } = toUploadFiles(dropped);
+      addFiles(files, isFolder);
+    });
   }, [canUpload, addFiles]);
 
   const handleUploadClick = useCallback(() => {

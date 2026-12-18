@@ -22,11 +22,15 @@ pub async fn generate_unique_file_name(
     let mut candidate = name.to_string();
     let mut i = 1;
     loop {
-        let taken = sqlx::query(
+        let taken = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"id\" FROM \"File\" \
+             WHERE \"name\" = $1 AND \"folderId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false \
+             LIMIT 1"
+        } else {
             "SELECT id FROM File \
              WHERE name = ? AND folderId IS ? AND ownerId = ? AND isTrashed = 0 \
-             LIMIT 1",
-        )
+             LIMIT 1"
+        })
         .bind(&candidate)
         .bind(folder_id)
         .bind(owner_id)

@@ -462,7 +462,39 @@ token Android tetap `ravaa_`+SHA-256 — sesi & klien lama tetap valid.
       `useTheme`, nol cabang light berisi `text-white`. Gate: fmt/clippy
       0, 26 suite lulus, tsc/build/lint 0 (warning Notes/Todos/etc
       pre-existing).
-- [ ] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
+- [x] Cutover: repo lama (`../ravaa-drive`) diarsipkan, deploy pakai repo baru ini
+- [x] **Batch 20 — backend ganda SQLite/PostgreSQL (feature `postgres`)**.
+      Keputusan: `default = ["sqlite"]`; `postgres` = `sqlx/postgres` +
+      `deadpool-postgres` + `tokio-postgres` (ikut mengaktifkan `sqlite`
+      — tool migrasi SQLite→PG `migrate.rs` & jalur backup `VACUUM INTO`
+      butuh keduanya dalam build sama). Runtime branch `cfg!(feature =
+      "postgres")` (bukan `sqlx::Any`) — dua cabang SQL per query.
+      Aturan PG: identitas reservasi dikutip (`"File"`, `"ownerId"`),
+      placeholder `$n`, **nama kolom hasil SELECT tanpa kutip** (PG fold
+      ke lowercase → alias `AS "u_fullName"`), `DateTime<Utc>` decode
+      kolom TIMESTAMPTZ (bukan String), bind `prisma_now()` String +
+      cast `::timestamptz`, `true/false` untuk BOOLEAN (bukan `1/0`),
+      `IS NOT DISTINCT FROM`, `ILIKE`, `COALESCE(...)::bigint`,
+      `NULLS LAST`, `json_array_elements_text($1::json)` pengganti
+      `json_each(?)`. Helper: `pg_dt_str()` (`files/serialize.rs`)
+      konversi TIMESTAMPTZ → format ISO Prisma. Migrasi skema:
+      `migrations_postgres/0001_init.sql` + `0002_calendar.sql`
+      (kalender TEXT agar bind String aman; modul `calendar.rs` tetap
+      cfg-SQLite dengan kembar `calendar_postgres.rs`). Backup PG =
+      `pg_dump --no-owner --no-privileges` → `ravaa.sql` (retensi
+      bersama). Bug yang ditemukan & diperbaiki saat port: 4 query bind
+      String→TIMESTAMPTZ tanpa cast (ApiToken lastUsed/revoked,
+      UserPlugin), `INSERT INTO "User"` hardcoded SQLite, literal
+      `enabled = 1` (boolean), alias `u_fullName` tanpa kutip, decode
+      String `DateTime` (groups/tokens/shared), ~20 query hardcoded `?`
+      (shared.rs, storage.rs, content_index.rs, user.rs). Verifikasi:
+      fmt/clippy 0 (SQLite & PG), test **83/83** (SQLite), build
+      PG-only lulus, live curl (auth, files, upload/chunk/versions,
+      share resolve, comments, tokens, groups, admin users+plugins,
+      storage, WebDAV, backup, content index) + E2E browser Playwright
+      11/11 (klik kanan, drag-drop folder, copy/download/delete).
+      Belum: test suite otomatis mode PG (setup test masih SQLite),
+      tool migrasi SQLite→PG diuji end-to-end.
 
 ## Konvensi
 - Endpoint mempertahankan path & bentuk JSON lama agar frontend port minimal.
