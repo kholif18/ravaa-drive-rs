@@ -36,6 +36,7 @@ model User {
   apiTokens    ApiToken[]
   calendars            Calendar[]
   calendarConnections  CalendarConnection[]
+  contacts             Contact[]
 
   @@index([role])
 }
@@ -447,6 +448,28 @@ model CalendarConnection {
   updatedAt    DateTime @updatedAt
 
   @@unique([ownerId, provider])
+  @@index([ownerId])
+}
+
+model Contact {
+  id           String   @id @default(cuid())
+  ownerId      String
+  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  uid          String
+  firstName    String?
+  lastName     String?
+  displayName  String
+  email        String?
+  phone        String?
+  organization String?
+  title        String?
+  note         String?
+  vcard        String
+  etag         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([ownerId, uid])
   @@index([ownerId])
 }
 

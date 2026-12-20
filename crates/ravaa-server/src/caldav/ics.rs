@@ -33,7 +33,9 @@ pub struct VEvent {
 const PRODID: &str = "-//ravaa-drive//CalDAV 0.1//ID";
 
 /// Escape teks ICS (RFC 5545 §3.3.11): backslash, titik-koma, koma, newline.
-fn ics_escape(s: &str) -> String {
+/// Escape vCard (RFC 6352 §3.4) memakai aturan yang sama — dipakai juga
+/// oleh `carddav::vcard`.
+pub fn ics_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace(';', "\\;")
         .replace(',', "\\,")
@@ -41,8 +43,8 @@ fn ics_escape(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
-/// Balik escape ICS.
-fn ics_unescape(s: &str) -> String {
+/// Balik escape ICS / vCard.
+pub fn ics_unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -60,7 +62,8 @@ fn ics_unescape(s: &str) -> String {
 }
 
 /// Fold baris panjang >75 oktet (RFC 5545 §3.1): lanjutan diawali spasi.
-fn fold(line: String) -> String {
+/// Berlaku juga untuk vCard.
+pub fn fold(line: String) -> String {
     if line.len() <= 75 {
         return line;
     }
@@ -182,7 +185,7 @@ pub fn wrap_calendar_data(vevent: &str) -> String {
 }
 
 /// Un-fold baris (lanjutan diawali spasi/kramat).
-fn unfold(body: &str) -> String {
+pub fn unfold(body: &str) -> String {
     body.replace("\r\n ", "")
         .replace("\n ", "")
         .replace("\r ", "")

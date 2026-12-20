@@ -6,7 +6,7 @@
 > Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
 > ada di kode ditandai; sisa pekerjaan diverifikasi masih kosong. Gate terakhir
 > lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
-> · `cargo test` **93 passed / 0 failed** (29 suite) · `npm run build` ✓ ·
+> · `cargo test` **99 passed / 0 failed** (31 suite) · `npm run build` ✓ ·
 > `cargo clippy/test --features postgres` ✓ · **CI GitHub Actions aktif**.
 
 ---
@@ -22,7 +22,7 @@
 - [x] Activity log, profile/avatar, WOPI office integration
 - [x] Backup subcommand, cron trash purge
 - [x] Docker Compose, systemd units, .opencode setup
-- [x] 28 integration test suites passing (83 test, 0 failed)
+- [x] 31 integration test suites passing (99 test, 0 failed)
 - [x] Frontend Vite SPA (21 pages, 100+ components)
 - [x] Light/dark theme, PWA, Ctrl+K command palette
 
@@ -109,9 +109,36 @@
   - Test: 8 unit (ics/xml) + `tests/caldav_smoke.rs` (18 langkah
     discovery → MKCALENDAR → PUT/GET → query in/out range → sync token →
     DELETE) — **lulus**.
-- [ ] Uji dengan klien nyata: GNOME Calendar, Thunderbird, Apple Calendar,
-  DAVx5, Evolution (butuh mesin/klien sungguhan — belum ada di lingkungan dev)
-- [ ] Implementasi CardDAV `/carddav/` bila data kontak ditambah
+- [x] Uji dengan klien nyata — **WebDAV via KDE KIO/Dolphin** (20 Des 2026):
+  `kioclient5 ls webdav://127.0.0.1:2713/webdav/` menampilkan isi root;
+  auth tersimpan di KDE Wallet, dialog login Dolphin sukses.
+  (CalDAV/CardDAV via Thunderbird/DAVx5 menyusul — klien belum ada di
+  lingkungan dev)
+- [x] Implementasi CardDAV `/carddav/` + tabel `Contact` + API `/api/contacts`
+  - **Selesai 20 Des 2026**: skema `Contact` (migrasi `0003_contacts.sql`
+    SQLite + PostgreSQL + Prisma `Contact`; kolom terurai + `vcard` utuh
+    sebagai sumber kebenaran sync) — query ganda `q::` cfg per backend.
+  - API `/api/contacts` (GET list / POST create / PATCH update / DELETE):
+    dummy kontak dibuat via POST; response `{success, data}`; session cookie;
+    `displayName` dihitung otomatis dari nama/email bila tidak diisi.
+  - Modul `src/carddav/`: `vcard.rs` (parser/generator vCard 3.0 —
+    escape/fold/unfold reuse `caldav::ics`, cakup UID/FN/N/EMAIL/TEL/ORG/
+    TITLE/NOTE/REV) + `routes.rs` (PROPFIND root→principal→home→buku
+    virtual `contacts` per user, REPORT `addressbook-query` (filter
+    `text-match` substring case-insensitive), `sync-collection`,
+    `addressbook-multiget` 404, GET/PUT/DELETE `.vcf` — PUT unique-violation
+    uid → overwrite baris lain agar klien tidak menggantung).
+  - Discovery `/.well-known/carddav` → 301; OPTIONS `DAV: 1, 2, addressbook,
+    sync-collection`; isolation `user.id` (404 untuk user lain).
+  - Test: 4 unit (`vcard.rs` roundtrip/escape/fold) + `contacts_smoke.rs`
+    (POST dummy → GET → PATCH → DELETE, 400 tanpa nama, 401 tanpa cookie)
+    + `carddav_smoke.rs` (18 langkah discovery → PUT/GET → query text-match
+    in/out → sync token → multiget → DELETE) — **lulus**; uji manual curl
+    di server dev: well-known 301 → OPTIONS → PROPFIND home (buku
+    `<C:addressbook/>`) → GET `.vcf` round-trip dari kontak API → REPORT
+    query — **lulus**.
+  - Sisa: UI halaman Kontak (menyusul), parser RRULE, multi-buku alamat
+    (tabel `AddressBook`) bila dibutuhkan.
 
 **Effort**: Medium-High (3-4 weeks)  
 **Risk**: Data model design - iCal format flexible but complex, need robust parser.

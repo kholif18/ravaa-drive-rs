@@ -10,7 +10,9 @@ pub mod caldav;
 pub mod calendar;
 #[cfg(feature = "postgres")]
 pub mod calendar_postgres;
+pub mod carddav;
 pub mod config;
+pub mod contacts;
 pub mod db;
 pub mod docs;
 pub mod error;
@@ -210,6 +212,14 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/api/calendar-events/{id}",
             patch(calendar::events_patch).delete(calendar::events_delete),
+        )
+        .route(
+            "/api/contacts",
+            get(contacts::contacts_get).post(contacts::contacts_post),
+        )
+        .route(
+            "/api/contacts/{id}",
+            patch(contacts::contacts_patch).delete(contacts::contacts_delete),
         );
 
     #[cfg(feature = "postgres")]
@@ -229,6 +239,14 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/api/calendar-events/{id}",
             patch(calendar_postgres::events_patch).delete(calendar_postgres::events_delete),
+        )
+        .route(
+            "/api/contacts",
+            get(contacts::contacts_get).post(contacts::contacts_post),
+        )
+        .route(
+            "/api/contacts/{id}",
+            patch(contacts::contacts_patch).delete(contacts::contacts_delete),
         );
 
     // /api/files & /api/folders yang butuh sesi (guard) — mirror rute lama
@@ -453,6 +471,28 @@ pub fn build_app(state: AppState) -> Router {
             any(caldav::routes::dispatch).options(caldav::routes::handle_options),
         );
 
+    // CardDAV — sinkronisasi buku alamat (RFC 6352) untuk Thunderbird,
+    // GNOME Contacts, DAVx5, Apple Contacts. Satu buku virtual `contacts`
+    // per user di tabel `Contact`; berbagi auth & pola dengan CalDAV.
+    let carddav = Router::new()
+        // Discovery RFC 6764: klien menembak well-known dulu.
+        .route(
+            "/.well-known/carddav",
+            any(carddav::routes::well_known).options(carddav::routes::handle_options),
+        )
+        .route(
+            "/carddav",
+            any(carddav::routes::dispatch_root).options(carddav::routes::handle_options),
+        )
+        .route(
+            "/carddav/",
+            any(carddav::routes::dispatch_root).options(carddav::routes::handle_options),
+        )
+        .route(
+            "/carddav/{*path}",
+            any(carddav::routes::dispatch).options(carddav::routes::handle_options),
+        );
+
     let max_body_size = state.config.max_body_size;
     let static_dir = state.config.static_dir.clone();
     let cors = cors_layer(&state.config.cors_origins);
@@ -478,6 +518,7 @@ pub fn build_app(state: AppState) -> Router {
     non_webdav
         .merge(webdav)
         .merge(caldav)
+        .merge(carddav)
         // Selain itu → SPA React (fallback index.html).
         .fallback_service(web::spa_service(static_dir))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(max_body_size))

@@ -241,7 +241,7 @@ async fn fetch_calendar(
 // ── Util ──────────────────────────────────────────────────────────────────
 
 /// ETag kuasi-unik dari seed apa pun (sha256 dipotong).
-fn make_etag(seed: &str) -> String {
+pub(crate) fn make_etag(seed: &str) -> String {
     let mut h = Sha256::new();
     h.update(seed.as_bytes());
     let d = h.finalize();
@@ -250,7 +250,7 @@ fn make_etag(seed: &str) -> String {
 
 /// Token sinkronisasi = hash terurut `id:etag` semua event (RFC 6578
 /// tidak menentukan format token — bebas selama opaque & stabil).
-fn sync_token(etags: &[(String, Option<String>)]) -> String {
+pub(crate) fn sync_token(etags: &[(String, Option<String>)]) -> String {
     let mut items: Vec<String> = etags
         .iter()
         .map(|(id, e)| format!("{id}:{}", e.as_deref().unwrap_or("")))
@@ -262,7 +262,7 @@ fn sync_token(etags: &[(String, Option<String>)]) -> String {
     format!("data:,{}", hex::encode(&d[..12]))
 }
 
-fn xml_response(status: StatusCode, body: String) -> Response {
+pub(crate) fn xml_response(status: StatusCode, body: String) -> Response {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
@@ -270,12 +270,12 @@ fn xml_response(status: StatusCode, body: String) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn empty(status: StatusCode) -> Response {
+pub(crate) fn empty(status: StatusCode) -> Response {
     status.into_response()
 }
 
 /// Segmen path yang diizinkan sebagai id (cegah path traversal aneh).
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.chars()
