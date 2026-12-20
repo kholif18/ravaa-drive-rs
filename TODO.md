@@ -1,7 +1,12 @@
 # Ravaa-Drive Rust — TODO & Roadmap
 
-**Last updated**: 18 Des 2026  
+**Last updated**: 20 Des 2026  
 **Status**: Production-ready (feature parity with Next.js version achieved)
+
+> Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
+> ada di kode ditandai; sisa pekerjaan diverifikasi masih kosong. Gate terakhir
+> lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
+> · `cargo test` **83 passed / 0 failed** (28 suite) · `npm run build` ✓.
 
 ---
 
@@ -16,8 +21,8 @@
 - [x] Activity log, profile/avatar, WOPI office integration
 - [x] Backup subcommand, cron trash purge
 - [x] Docker Compose, systemd units, .opencode setup
-- [x] 26 integration test suites passing
-- [x] Frontend Vite SPA (19+ pages, 100+ components)
+- [x] 28 integration test suites passing (83 test, 0 failed)
+- [x] Frontend Vite SPA (21 pages, 100+ components)
 - [x] Light/dark theme, PWA, Ctrl+K command palette
 
 ---
@@ -40,6 +45,8 @@
 - [x] Core methods: PROPFIND (list), GET (download), PUT (upload), DELETE, MKCOL (mkdir), MOVE, COPY (+ HEAD, OPTIONS)
 - [x] Locks (optional): LOCK/UNLOCK for concurrent editing safety — token palsu (fire-and-forget, cukup utk kompatibilitas klien)
 - [x] Test: `tests/webdav_smoke.rs` (21 langkah: OPTIONS → PROPFIND → MKCOL → PUT → GET → MOVE → DELETE → LOCK)
+
+**Status 20 Des 2026 — implementasi + tes otomatis selesai; sisa 2 item manual di bawah.**
 - [ ] Test dengan: macOS Finder, Windows Explorer, davfs2 (Linux), Cyberduck
 - [ ] Document client setup guide (similar to OxiCloud's WebDAV guide)
 
@@ -58,14 +65,18 @@
 - [x] UI month-grid, navigasi bulan, modal create event
 - [x] Field sync siap pakai: `uid`, `ics`, `etag`, `remoteHref`, `syncToken`, `ctag`
 - [ ] Week/day view + edit/delete detail panel + reminders UI
+  - *Terverifikasi 20 Des 2026: `Calendar.tsx` (343 baris) hanya punya month-grid;
+    kolom `alarms` sudah ada di API tapi belum ada UI reminders.*
 
-**Fase 2 — Google Calendar via CalDAV + OAuth2:**
-- [ ] Google OAuth2 (offline refresh token, scope `https://www.googleapis.com/auth/calendar`)
-- [ ] Cadangan aman untuk Testing/Production: refresh token & revocation handling
-- [ ] CalDAV client: discovery, `sync-collection` RFC 6578, `PUT/DELETE/If-Match`
-- [ ] iCalendar RFC 5545 parsing: `ical-rs` / `icalendar`, recurrence, alarm `VALARM`
-- [ ] UI Connect Google + pilih kalender + tombol Sync Now
-- [ ] Uji: create/update/delete event, reminder, recurring event, conflict/ETag
+**Fase 2 — Google Calendar (20 Des 2026 — mayoritas selesai via REST API):**
+- [x] Google OAuth2 (offline refresh token, PKCE, scope `.../auth/calendar`) — `src/google_calendar.rs` (694 baris)
+- [x] Refresh token & revocation handling (`refresh_access_token` + `google_disconnect` hapus `CalendarConnection`)
+- [x] Sinkronisasi kalender & event via **Google Calendar REST API** (`calendarList` + `events`), id ter-isolasi per user
+- [x] UI Connect Google + tombol **Sync Now** + status di `Calendar.tsx`
+- [x] Unit test `isolated_calendar_id` / `isolated_event_id` + `GET /api/calendar/google/status` di `calendar_smoke`
+- [ ] **Keputusan**: CalDAV client (`sync-collection` RFC 6578, `PUT/DELETE/If-Match`) — saat ini TIDAK dipakai, sinkron memakai REST API. Buat hanya bila butuh sync dua arah penuh / live update.
+- [ ] iCalendar RFC 5545 parsing eksternal (`ical-rs`/`icalendar`, recurrence, `VALARM`) — field `ics`/`rrule` masih disimpan apa adanya
+- [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
 
 **Fase 3 — CalDAV/CardDAV server:**
 - [ ] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)
@@ -101,17 +112,18 @@
 - Replication, backups via pg_dump/pg_basebackup
 - JSON operators for flexible queries
 
-**Migration path**:
-- [ ] Add feature flag `--features postgres` in Cargo.toml
-- [ ] Abstract DB layer: trait `DatabaseBackend { query(), execute(), transaction() }`
-  - Implementations: `SqliteBackend`, `PostgresBackend`
-- [ ] Schema: port prisma/schema.prisma → PostgreSQL types (BigInt → BIGINT, TEXT → VARCHAR, etc.)
-- [ ] Migration tool: `ravaa-drive migrate-to-postgres --sqlite-path --postgres-url`
-  - Export SQLite → SQL dump → import to PostgreSQL
-  - Or: row-by-row copy with progress bar
-- [ ] Update config: `DATABASE_BACKEND=postgres` env var, `DATABASE_URL=postgresql://...`
-- [ ] Test: run all 26 test suites against PostgreSQL backend
-- [ ] Docs: deployment guide for PostgreSQL setup (Docker Compose with postgres service)
+**Migration path (status 20 Des 2026 — hampir selesai):**
+- [x] Feature flag `--features postgres` di `Cargo.toml` (`postgres = ["sqlite", …]`)
+- [x] Lapisan DB ganda — **bukan `trait DatabaseBackend`**, tapi `#[cfg]` per query
+      + `state::DbPool` yang memilih tipe pool (PG menang bila dua fitur aktif)
+- [x] Schema port: `migrations_postgres/0001_init.sql` + `0002_calendar.sql`
+- [x] Migration tool: subcommand `ravaa-drive migrate-to-postgres` (`src/migrate.rs`, row-by-row)
+- [x] Config: `DATABASE_URL=postgresql://…` (tanpa `DATABASE_BACKEND`; fitur = pilihan compile)
+- [x] Test: `tests/pg_smoke.rs` (E2E router penuh; **auto-skip** bila server PG mati)
+- [ ] Docs: panduan deploy PostgreSQL di `DEPLOYMENT.md`
+      — sudah ada `docker-compose.postgres.yml` (PG di :5433, db `ravaa_test`,
+      suite **meng-DROP schema** → jangan arahkan ke produksi)
+- [ ] Jalankan `pg_smoke` penuh lawan server PG sungguhan (belum pernah di mesin ini)
 
 **Effort**: High (4-6 weeks)  
 **Trade-off**: Loses simplicity of single-file SQLite, adds PostgreSQL dependency (more RAM, complexity)
@@ -166,7 +178,7 @@
 
 **Implementation**:
 - [x] Add `utoipa` crate (OpenAPI 3.1 annotations)
-- [x] Annotate all API routes with `#[utoipa::path]` — 71 path, 10 tag
+- [x] Annotate all API routes with `#[utoipa::path]` — 83 path unik, 11 tag
 - [x] Generate `/api/docs/openapi.json` endpoint
 - [x] Serve Swagger UI at `/api/docs` (CDN — tanpa dependensi build, build tetap offline-safe)
 - [x] Test: `tests/docs_smoke.rs` — validasi semua path `lib.rs` ada di spesifikasi (guard regresi)
@@ -187,7 +199,7 @@
 ### Expanded Test Coverage (4,500+ tests like OxiCloud)
 **Goal**: Catch regressions earlier, improve stability.
 
-**Gaps** (current 26 integration suites):
+**Gaps** (current 28 integration suites):
 - Frontend unit tests (components, hooks, utils)
 - E2E browser tests (Playwright: login flow, upload, share, search)
 - WebDAV compliance tests (litmus test suite)
@@ -294,16 +306,30 @@
 
 ## 🐛 Known Issues / Tech Debt
 
-- [ ] Frontend warnings: ineffective dynamic imports (share-dialog, bulk-move-dialog, versions-dialog)
+*Status diverifikasi 20 Des 2026 (build + kode dicek langsung).*
+
+- [ ] Frontend warnings: ineffective dynamic imports — **masih muncul** saat
+  `npm run build` untuk `share-dialog.tsx` dan `bulk-move-dialog.tsx`
+  (`versions-dialog` sudah tidak memunculkan warning)
   - Fix: lazy load only in routes, not in components (or accept static bundle)
 - [ ] SQLite `:memory:` in tests: each test suite spawns new DB (slow)
   - Fix: shared test DB fixture with rollback per test
-- [ ] No rate limiting on login endpoint (brute-force vulnerability)
-  - Fix: add `tower-governor` or similar (IP-based rate limit)
+- [ ] Rate limit login: **lockout per-EMAIL sudah ada** (`LoginAttempts` in-memory,
+  `MAX_LOGIN_ATTEMPTS`/`LOGIN_LOCKOUT_MINUTES` → 429); yang belum:
+  limit per-**IP**, dan state hilang saat restart proses
+  - Fix: add `tower-governor` (IP-based) atau simpan hitung ke `AppSettings`
 - [ ] Upload chunk cleanup: orphaned chunks if client disconnects mid-upload
+  (cron `/api/cron/trash` hanya purge trash, belum menyentuh `.chunks`)
   - Fix: cron job to clean chunks older than 24h
-- [ ] Avatar image not resized/optimized on upload
+- [ ] Avatar image not resized/optimized on upload (`src/profile.rs` menyimpan
+  file apa adanya)
   - Fix: auto-resize to 256x256 with `image` crate
+- [ ] **Baru**: 3 dependensi tak terpakai → warning `cargo build`/`clippy`:
+  `async-trait`, `clap`, `ctor` di `crates/ravaa-server/Cargo.toml`
+  - Fix: konfirmasi tidak dipakai lalu hapus dari `[dependencies]`
+- [ ] **Baru**: belum ada CI — `.github/workflows` tidak ada, sehingga
+  `cargo fmt --check` / `clippy -D warnings` / `cargo test` hanya jalan manual
+  - Fix: workflow GitHub Actions (fmt + clippy + test + `npm run build`)
 
 ---
 
