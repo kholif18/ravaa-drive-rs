@@ -150,6 +150,13 @@ pub fn parse_dt(s: &str) -> Option<DateTime<Utc>> {
     None
 }
 
+/// Backward-compatible connect function for tests.
+/// Delegates to sqlite::connect when sqlite feature is enabled.
+#[cfg(feature = "sqlite")]
+pub async fn connect(path: &Path) -> anyhow::Result<sqlx::SqlitePool> {
+    sqlite::connect(path).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,11 +174,4 @@ mod tests {
         let s = prisma_now();
         assert!(DateTime::parse_from_rfc3339(&s).is_ok(), "{s}");
     }
-}
-
-/// Backward-compatible connect function for tests.
-/// Delegates to sqlite::connect when sqlite feature is enabled.
-#[cfg(feature = "sqlite")]
-pub async fn connect(path: &Path) -> anyhow::Result<sqlx::SqlitePool> {
-    sqlite::connect(path).await
 }
