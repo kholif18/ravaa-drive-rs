@@ -6,6 +6,7 @@ pub mod activity;
 pub mod admin;
 pub mod auth;
 pub mod backup;
+pub mod caldav;
 pub mod calendar;
 #[cfg(feature = "postgres")]
 pub mod calendar_postgres;
@@ -429,6 +430,29 @@ pub fn build_app(state: AppState) -> Router {
             any(webdav::routes::dispatch).options(webdav::routes::handle_options),
         );
 
+    // CalDAV — sinkronisasi kalender (RFC 4791) untuk klien Thunderbird,
+    // GNOME Calendar, DAVx5, Apple Calendar, Outlook. Berbagi auth Basic/
+    // Bearer dan pola dispatch dengan WebDAV; tanpa CORS layer agar header
+    // DAV di respons OPTIONS tidak ditimpa.
+    let caldav = Router::new()
+        // Discovery RFC 6764: klien menembak well-known dulu.
+        .route(
+            "/.well-known/caldav",
+            any(caldav::routes::well_known).options(caldav::routes::handle_options),
+        )
+        .route(
+            "/caldav",
+            any(caldav::routes::dispatch_root).options(caldav::routes::handle_options),
+        )
+        .route(
+            "/caldav/",
+            any(caldav::routes::dispatch_root).options(caldav::routes::handle_options),
+        )
+        .route(
+            "/caldav/{*path}",
+            any(caldav::routes::dispatch).options(caldav::routes::handle_options),
+        );
+
     let max_body_size = state.config.max_body_size;
     let static_dir = state.config.static_dir.clone();
     let cors = cors_layer(&state.config.cors_origins);
@@ -453,6 +477,7 @@ pub fn build_app(state: AppState) -> Router {
 
     non_webdav
         .merge(webdav)
+        .merge(caldav)
         // Selain itu → SPA React (fallback index.html).
         .fallback_service(web::spa_service(static_dir))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(max_body_size))

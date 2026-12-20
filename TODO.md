@@ -6,7 +6,7 @@
 > Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
 > ada di kode ditandai; sisa pekerjaan diverifikasi masih kosong. Gate terakhir
 > lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
-> · `cargo test` **83 passed / 0 failed** (28 suite) · `npm run build` ✓ ·
+> · `cargo test` **93 passed / 0 failed** (29 suite) · `npm run build` ✓ ·
 > `cargo clippy/test --features postgres` ✓ · **CI GitHub Actions aktif**.
 
 ---
@@ -93,10 +93,25 @@
 - [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
 
 **Fase 3 — CalDAV/CardDAV server:**
-- [ ] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)
+- [x] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)
+  - **Selesai 20 Des 2026**: modul `src/caldav/` (`ics.rs` parser/generator
+    iCalendar ringan tanpa crate — VEVENT, TZID WIB/WITA/WIT, all-day,
+    DURATION, VALARM → offset menit, fold 75 oktet; `xml.rs` generator +
+    parser string; `routes.rs` dispatch).
+  - Discovery `/.well-known/caldav` → 301; PROPFIND root → principal →
+    calendar-home → collection → event; `MKCALENDAR`; `PUT` (create 201 /
+    update 204 + ETag), `GET`/`HEAD` `.ics`, `DELETE` event & kalender.
+  - `REPORT`: `calendar-query` (filter `time-range` dihitung di Rust agar
+    satu jalur untuk SQLite & PostgreSQL), `sync-collection` (token =
+    hash terurut `id:etag` — tanpa perubahan respons hanya berisi token;
+    token tak dikenal → delta penuh), `calendar-multiget` (404 per href).
+  - Isolation ketat: semua path dikunci ke `user.id` (404 untuk user lain).
+  - Test: 8 unit (ics/xml) + `tests/caldav_smoke.rs` (18 langkah
+    discovery → MKCALENDAR → PUT/GET → query in/out range → sync token →
+    DELETE) — **lulus**.
+- [ ] Uji dengan klien nyata: GNOME Calendar, Thunderbird, Apple Calendar,
+  DAVx5, Evolution (butuh mesin/klien sungguhan — belum ada di lingkungan dev)
 - [ ] Implementasi CardDAV `/carddav/` bila data kontak ditambah
-- [ ] Sync token support (ctag/etag) untuk sync efisien
-- [ ] Uji: GNOME Calendar, Thunderbird, Apple Calendar/Contacts, DAVx5, Evolution
 
 **Effort**: Medium-High (3-4 weeks)  
 **Risk**: Data model design - iCal format flexible but complex, need robust parser.
