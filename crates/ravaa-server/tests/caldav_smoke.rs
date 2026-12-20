@@ -521,3 +521,149 @@ async fn caldav_flow() {
         "kalender terhapus: {xml}"
     );
 }
+
+/// Ekspansi recurrence untuk time-range: event berulang dengan `DTSTART`
+/// di luar jendela tetap harus match bila ada occurrence di dalamnya
+/// (RFC 4791), dan berhenti setelah `COUNT` habis.
+#[tokio::test]
+async fn caldav_recurring_time_range() {
+    let db_path = std::env::temp_dir().join(format!(
+        "ravaa-drive-test-caldav-recur-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&db_path);
+    let pool = db::sqlite::connect(&db_path).await.expect("buka db");
+
+    let hash = bcrypt::hash("secret123", 4).unwrap();
+    sqlx::query(
+        "INSERT INTO User (id, email, password, fullName, role, storageLimit, storageUsed, isActive, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind("caldav-user-recur")
+    .bind("caldav-recur@test.local")
+    .bind(&hash)
+    .bind("Recur Tester")
+    .bind("user")
+    .bind(5_368_709_120i64)
+    .bind(0i64)
+    .bind(true)
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert user");
+
+    let app = build_app(AppState::new(Arc::new(test_config(db_path.clone())), pool));
+    let auth = basic_auth("caldav-recur@test.local", "secret123");
+    let cal_id = "cal-recur-1";
+    let base = format!("/caldav/calendars/caldav-user-recur/{cal_id}");
+
+    // MKCALENDAR
+    let mkcal = r#"<?xml version="1.0" encoding="utf-8"?>
+<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:set><D:prop><D:displayname>Rekurensi</D:displayname></D:prop></D:set>
+</C:mkcalendar>"#;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("MKCALENDAR")
+                .uri(format!("{base}/"))
+                .header(header::AUTHORIZATION, &auth)
+                .body(Body::from(mkcal))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    // PUT event berulang: Senin+Rabu, mulai 5 Jan 2026, COUNT=10 →
+    // 5,7,12,14,19,21,26,28 Jan + 2,4 Feb 2026.
+    let ics = [
+        "BEGIN:VCALENDAR",
+        "PRODID:-//ravaa-drive//recur//EN",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:evt-recur-1",
+        "DTSTAMP:20260101T000000Z",
+        "DTSTART:20260105T090000Z",
+        "DTEND:20260105T100000Z",
+        "SUMMARY:Rapat mingguan",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10",
+        "END:VEVENT",
+        "END:VCALENDAR",
+        "",
+    ]
+    .join("\r\n");
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("{base}/evt-recur-1.ics"))
+                .header(header::AUTHORIZATION, &auth)
+                .header(header::CONTENT_TYPE, "text/calendar; charset=utf-8")
+                .body(Body::from(ics))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    // Helper calendar-query dengan time-range tertentu.
+    let query = |start: &str, end: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><D:getetag/><C:calendar-data/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">
+    <C:time-range start="{start}" end="{end}"/>
+  </C:comp-filter></C:comp-filter></C:filter>
+</C:calendar-query>"#
+        )
+    };
+    let report = |body: String| {
+        let app = app.clone();
+        let auth = auth.clone();
+        let base = base.clone();
+        async move {
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method("REPORT")
+                        .uri(format!("{base}/"))
+                        .header(header::AUTHORIZATION, &auth)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::MULTI_STATUS);
+            body_string(res).await
+        }
+    };
+
+    // 1. Jendela berisi occurrence pertama (5 Jan) → match
+    let xml = report(query("20260105T000000Z", "20260106T000000Z")).await;
+    assert!(xml.contains("evt-recur-1.ics"), "5 Jan: {xml}");
+
+    // 2. Jendela Februari — DTSTART (5 Jan) DI LUAR, occurrence 2 & 4 Feb
+    //    di dalam → tetap match (inti ekspansi recurrence)
+    let xml = report(query("20260201T000000Z", "20260210T000000Z")).await;
+    assert!(
+        xml.contains("evt-recur-1.ics"),
+        "Feb (dtstart di luar): {xml}"
+    );
+
+    // 3. Jendela Maret — COUNT=10 habis 4 Feb → tidak ada lagi
+    let xml = report(query("20260301T000000Z", "20260401T000000Z")).await;
+    assert!(!xml.contains("evt-recur-1.ics"), "kuota habis: {xml}");
+
+    // 4. Jendela sebelum DTSTART → tidak match
+    let xml = report(query("20251201T000000Z", "20260101T000000Z")).await;
+    assert!(!xml.contains("evt-recur-1.ics"), "sebelum dtstart: {xml}");
+
+    // 5. Jendela Jan 19–23 → occurrence 19 & 21 Jan di dalam
+    let xml = report(query("20260119T000000Z", "20260123T000000Z")).await;
+    assert!(xml.contains("evt-recur-1.ics"), "19-23 Jan: {xml}");
+}

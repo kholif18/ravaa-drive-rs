@@ -6,7 +6,7 @@
 > Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
 > ada di kode ditandai; sisa pekerjaan diverifikasi masih kosong. Gate terakhir
 > lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
-> · `cargo test` **99 passed / 0 failed** (31 suite) · `npm run build` ✓ ·
+> · `cargo test` **114 passed / 0 failed** (34 suite) · `npm run build` ✓ ·
 > `cargo clippy/test --features postgres` ✓ · **CI GitHub Actions aktif**.
 
 ---
@@ -22,7 +22,7 @@
 - [x] Activity log, profile/avatar, WOPI office integration
 - [x] Backup subcommand, cron trash purge
 - [x] Docker Compose, systemd units, .opencode setup
-- [x] 31 integration test suites passing (99 test, 0 failed)
+- [x] 31 integration test suites passing (53 test, 0 failed)
 - [x] Frontend Vite SPA (21 pages, 100+ components)
 - [x] Light/dark theme, PWA, Ctrl+K command palette
 
@@ -89,7 +89,25 @@
 - [x] UI Connect Google + tombol **Sync Now** + status di `Calendar.tsx`
 - [x] Unit test `isolated_calendar_id` / `isolated_event_id` + `GET /api/calendar/google/status` di `calendar_smoke`
 - [ ] **Keputusan**: CalDAV client (`sync-collection` RFC 6578, `PUT/DELETE/If-Match`) — saat ini TIDAK dipakai, sinkron memakai REST API. Buat hanya bila butuh sync dua arah penuh / live update.
-- [ ] iCalendar RFC 5545 parsing eksternal (`ical-rs`/`icalendar`, recurrence, `VALARM`) — field `ics`/`rrule` masih disimpan apa adanya
+- [x] Parser iCalendar/RRULE sendiri tanpa crate eksternal (recurrence + VALARM)
+  - **Selesai 20 Des 2026**: parser VEVENT+VALARM sudah ada di
+    `caldav/ics.rs`; ekspansi recurrence ditambah di `caldav/rrule.rs` —
+    `FREQ` DAILY/WEEKLY/MONTHLY/YEARLY + `INTERVAL`/`COUNT`/`UNTIL`
+    (datetime UTC & date-only) / `BYDAY` (ordinal `2TU`/`-1FR`) /
+    `BYMONTHDAY` (negatif) / `BYMONTH` / `WKST`.
+  - Bagian belum didukung (`EXDATE`/`RDATE`/`BYSETPOS`/`BYWEEKNO`/…) →
+    `parse` menolak → event jatuh ke perilaku lama (non-berulang),
+    bukan ekspansi yang salah.
+  - Terpasang di filter **time-range `calendar-query`** CalDAV (RFC 4791
+    mewajibkan ekspansi): event berulang match bila ada occurrence di
+    rentang walau `DTSTART` di luar; `COUNT` dihitung sejak `DTSTART`.
+  - Test: 14 unit (interval/byday ordinal/skip bulan pendek/29 Feb
+    kabisat/UNTIL/overlap) + `caldav_recurring_time_range` (5 langkah) —
+    lulus; uji manual curl: PUT `RRULE` → REPORT Feb (DTSTART di luar)
+    match, Mar (kuota habis) kosong ✓.
+  - Sisa: `EXDATE`/`RDATE` (perlu parse di `ics.rs` dulu), ekspansi per-
+    occurrence di UI web (frontend kini menampilkan per `DTSTART`),
+    `ical-rs` bila suatu saat butuh cakupan penuh.
 - [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
 
 **Fase 3 — CalDAV/CardDAV server:**

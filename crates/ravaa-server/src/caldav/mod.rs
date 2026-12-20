@@ -16,4 +16,5 @@
 
 pub mod ics;
 pub mod routes;
+pub mod rrule;
 pub mod xml;

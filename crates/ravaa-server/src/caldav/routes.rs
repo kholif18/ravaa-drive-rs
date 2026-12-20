@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use crate::auth::AuthUser;
-use crate::caldav::{ics, xml};
+use crate::caldav::{ics, rrule, xml};
 use crate::db;
 use crate::state::AppState;
 use crate::webdav::auth;
@@ -668,17 +668,30 @@ fn parse_ics_dt(s: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Event overlap dengan rentang filter (None = tanpa batas).
+///
+/// Event berulang (`rrule` valid) dicocokkan lewat ekspansi occurrence
+/// ([`rrule::overlaps`]) — RFC 4791 mewajibkan time-range memperhitungkan
+/// recurrence, jadi event dengan `DTSTART` di luar jendela tetap match
+/// bila ada occurrence di dalamnya. RRULE tak dikenal → perlakukan
+/// non-berulang (perilaku lama).
 fn in_range(e: &EventRow, start: &Option<DateTime<Utc>>, end: &Option<DateTime<Utc>>) -> bool {
-    let Ok(s) = DateTime::parse_from_rfc3339(&e.start_at) else {
+    let Ok(s_off) = DateTime::parse_from_rfc3339(&e.start_at) else {
         return false;
     };
-    let s = s.with_timezone(&Utc);
+    let s = s_off.with_timezone(&Utc);
     let en = e
         .end_at
         .as_deref()
         .and_then(|x| DateTime::parse_from_rfc3339(x).ok())
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or(s);
+
+    if let Some(rr) = e.rrule.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        if let Some(rule) = rrule::parse(rr) {
+            return rrule::overlaps(&rule, s_off, en - s, *start, *end);
+        }
+    }
+
     let from = start.unwrap_or(DateTime::<Utc>::MIN_UTC);
     let to = end.unwrap_or(DateTime::<Utc>::MAX_UTC);
     s < to && en > from
