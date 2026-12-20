@@ -338,9 +338,13 @@
 - [ ] Avatar image not resized/optimized on upload (`src/profile.rs` menyimpan
   file apa adanya)
   - Fix: auto-resize to 256x256 with `image` crate
-- [ ] **Baru**: 3 dependensi tak terpakai → warning `cargo build`/`clippy`:
-  `async-trait`, `clap`, `ctor` di `crates/ravaa-server/Cargo.toml`
-  - Fix: konfirmasi tidak dipakai lalu hapus dari `[dependencies]`
+- [x] ~~**Baru**: 3 dependensi tak terpakai~~ → **dibereskan 20 Des 2026**:
+  `async-trait` & `ctor` dihapus (tidak dipakai — `db/backend.rs` ternyata
+  file mati/tidak dimodulkan); `deadpool-postgres` & `tokio-postgres` juga
+  dihapus (diaktifkan feature `postgres` tapi tidak dipakai kode — sqlx
+  membawa driver sendiri). **`clap` dipertahankan**: dipakai
+  `src/migrate.rs` di jalur `--features postgres` (warning "unused" saat
+  build default memang terjadi — sudah diberi komentar di Cargo.toml).
 - [x] ~~**Baru**: belum ada CI~~ → **selesai 20 Des 2026**: `.github/workflows/ci.yml`
   dengan 3 job — `backend` (fmt + clippy `-D warnings` + test), `backend-postgres`
   (clippy & test `--features postgres`; `pg_smoke` auto-skip tanpa server PG),
