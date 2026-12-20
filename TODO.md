@@ -6,7 +6,8 @@
 > Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
 > ada di kode ditandai; sisa pekerjaan diverifikasi masih kosong. Gate terakhir
 > lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
-> · `cargo test` **83 passed / 0 failed** (28 suite) · `npm run build` ✓.
+> · `cargo test` **83 passed / 0 failed** (28 suite) · `npm run build` ✓ ·
+> `cargo clippy/test --features postgres` ✓ · **CI GitHub Actions aktif**.
 
 ---
 
@@ -327,9 +328,12 @@
 - [ ] **Baru**: 3 dependensi tak terpakai → warning `cargo build`/`clippy`:
   `async-trait`, `clap`, `ctor` di `crates/ravaa-server/Cargo.toml`
   - Fix: konfirmasi tidak dipakai lalu hapus dari `[dependencies]`
-- [ ] **Baru**: belum ada CI — `.github/workflows` tidak ada, sehingga
-  `cargo fmt --check` / `clippy -D warnings` / `cargo test` hanya jalan manual
-  - Fix: workflow GitHub Actions (fmt + clippy + test + `npm run build`)
+- [x] ~~**Baru**: belum ada CI~~ → **selesai 20 Des 2026**: `.github/workflows/ci.yml`
+  dengan 3 job — `backend` (fmt + clippy `-D warnings` + test), `backend-postgres`
+  (clippy & test `--features postgres`; `pg_smoke` auto-skip tanpa server PG),
+  `frontend` (npm ci + build). Trigger: push `main`, PR, `workflow_dispatch`.
+  - Sisa: tambah service PostgreSQL sungguhan ke job `backend-postgres`
+    setelah `pg_smoke` pernah lulus penuh di mesin lokal
 
 ---
 

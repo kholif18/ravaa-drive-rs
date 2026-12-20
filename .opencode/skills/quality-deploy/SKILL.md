@@ -7,42 +7,49 @@ description: Quality gate, toolchain mesin ini (rust/gcc/node user-space tanpa s
 
 ## 0. Toolchain mesin ini (PENTING — tanpa sudo)
 
-Mesin dev ini **tidak punya `cargo`, `gcc`/`cc`, `node`, dan tidak ada sudo
-passwordless**. Semua dipasang user-space. Bila `/tmp` habis (reboot), ulangi
-resep ini.
+Mesin dev ini **tidak punya `gcc`/`cc`, `node`, dan tidak ada sudo
+passwordless** (Rust sudah ada via rustup user-space di `~/.cargo`).
+Semua dipasang di `~/.local` supaya **tahan reboot**.
+
+> ⚠️ Jangan simpan toolchain di `/tmp` — pernah terhapus saat `/tmp`
+> dibersihkan/reboot (20 Des 2026) dan semua build gagal `cc: command not found`.
+
+```bash
+# Sudah terpasang permanen (verifikasi 20 Des 2026):
+#   ~/.local/bin/cc, gcc        → gcc 15.2.0 (ekstrak deb ke ~/.local/opt/gcc15)
+#   ~/.local/bin/node, npm      → node v26.15.1 (ekstrak tarball ke ~/.local/opt/node)
+#   ~/.local/bin/rclone         → rclone 1.76.1 (uji klien WebDAV)
+#   ~/.cargo/bin/cargo, rustfmt, clippy → rustup user-space
+export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH
+command -v cc node cargo rclone
+```
+
+Resep memasang ulang bila hilang (mis. home dibersihkan):
 
 ```bash
 # Rust + rustfmt + clippy
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-export PATH=$HOME/.cargo/bin:$PATH
-rustup component add rustfmt clippy
+export PATH=$HOME/.cargo/bin:$PATH && rustup component add rustfmt clippy
 
-# C compiler (wajib: libsqlite3-sys, mimalloc, ring butuh cc)
-mkdir -p /tmp/opencode/debs /tmp/opencode/gccprefix /tmp/opencode/bin
-(cd /tmp/opencode/debs && apt-get download gcc-15-x86-64-linux-gnu libgcc-15-dev gcc-15)
-for f in /tmp/opencode/debs/*.deb; do dpkg -x "$f" /tmp/opencode/gccprefix; done
-ln -sf x86_64-linux-gnu-gcc-15 /tmp/opencode/gccprefix/usr/bin/gcc
-ln -sf x86_64-linux-gnu-gcc-15 /tmp/opencode/gccprefix/usr/bin/cc
-# cc1 datang dari paket cpp-15 yang sudah terpasang di sistem — hubungkan supaya
-# driver gcc menemukannya (error: cannot execute 'cc1')
-ln -sf /usr/libexec/gcc/x86_64-linux-gnu/15/cc1 \
-       /tmp/opencode/gccprefix/usr/libexec/gcc/x86_64-linux-gnu/15/cc1
-ln -sf /tmp/opencode/gccprefix/usr/bin/gcc /tmp/opencode/bin/cc
-ln -sf /tmp/opencode/gccprefix/usr/bin/gcc /tmp/opencode/bin/gcc
+# C compiler (wajib: libsqlite3-sys, mimalloc, ring butuh cc) — tanpa sudo
+OPT=$HOME/.local/opt; mkdir -p "$OPT" "$HOME/.local/bin" /tmp/gccdl && cd /tmp/gccdl
+apt-get download gcc-15-x86-64-linux-gnu libgcc-15-dev gcc-15   # versi bisa berubah
+mkdir -p "$OPT/gcc15" && for f in *.deb; do dpkg -x "$f" "$OPT/gcc15"; done
+ln -sf x86_64-linux-gnu-gcc-15 "$OPT/gcc15/usr/bin/gcc"
+ln -sf x86_64-linux-gnu-gcc-15 "$OPT/gcc15/usr/bin/cc"
+# cc1 datang dari paket cpp-15 yang sudah terpasang di sistem (tanpa ini:
+# error "cannot execute 'cc1'")
+ln -sf /usr/libexec/gcc/x86_64-linux-gnu/15/cc1 "$OPT/gcc15/usr/libexec/gcc/x86_64-linux-gnu/15/cc1"
+ln -sf "$OPT/gcc15/usr/bin/gcc" "$HOME/.local/bin/cc"
+ln -sf "$OPT/gcc15/usr/bin/gcc" "$HOME/.local/bin/gcc"
 
 # Node (untuk frontend)
-curl -sL -o /tmp/opencode/node.tar.xz \
-  https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz
-mkdir -p /tmp/opencode/node
-tar -xf /tmp/opencode/node.tar.xz -C /tmp/opencode/node --strip-components=1
+curl -sL -o /tmp/node.tar.xz https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz
+mkdir -p "$OPT/node" && tar -xf /tmp/node.tar.xz -C "$OPT/node" --strip-components=1
+for b in node npm npx corepack; do ln -sf "$OPT/node/bin/$b" "$HOME/.local/bin/$b"; done
 
-# → jalankan SEMUA perintah dengan:
-export PATH=/tmp/opencode/bin:$HOME/.cargo/bin:$PATH   # gcc + cargo
-export PATH=/tmp/opencode/node/bin:$PATH               # node + npm (tambah terakhir)
+# Cek cepat: echo 'int main(){return 0;}' > /tmp/t.c && cc /tmp/t.c -o /tmp/t && /tmp/t
 ```
-
-Versi paket bisa berubah — cek dulu: `apt-cache policy gcc-15-x86-64-linux-gnu`,
-`ls /usr/libexec/gcc/x86_64-linux-gnu/`.
 
 ## 1. Quality gate (WAJIB lulus sebelum bilang selesai)
 

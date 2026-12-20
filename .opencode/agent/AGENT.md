@@ -204,9 +204,9 @@ Aturan:
 ## Perintah
 
 ```bash
-# ⚠️ Lingkungan mesin ini: tambahkan toolchain dulu (rustup user-space + gcc
-#    ekstrak di /tmp/opencode — lihat skill `quality-deploy` bila PATH kosong)
-export PATH=/tmp/opencode/bin:$HOME/.cargo/bin:$PATH
+# ⚠️ Lingkungan mesin ini: toolchain dipasang user-space di ~/
+#    (~/.local/opt + symlink ~/.local/bin — lihat skill `quality-deploy` bila PATH kosong)
+export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH
 
 cargo run                                    # server dev di :2713
 cargo build && cargo build --release          # debug / release

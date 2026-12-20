@@ -14,7 +14,7 @@ Skill tugas spesifik ada di `.opencode/skills/` (`ravaa-drive-rs`, `api-route`,
 - **Verifikasi sebelum bilang selesai** (semua harus lulus):
 
 ```bash
-export PATH=/tmp/opencode/bin:$HOME/.cargo/bin:$PATH   # toolchain mesin ini
+export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH   # toolchain mesin ini (lihat skill quality-deploy)
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
