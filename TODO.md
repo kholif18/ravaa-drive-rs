@@ -73,9 +73,14 @@
 - [x] API CRUD kalender & event + owner isolation + range query
 - [x] UI month-grid, navigasi bulan, modal create event
 - [x] Field sync siap pakai: `uid`, `ics`, `etag`, `remoteHref`, `syncToken`, `ctag`
-- [ ] Week/day view + edit/delete detail panel + reminders UI
-  - *Terverifikasi 20 Des 2026: `Calendar.tsx` (343 baris) hanya punya month-grid;
-    kolom `alarms` sudah ada di API tapi belum ada UI reminders.*
+- [x] Week/day view + edit/delete detail panel + reminders UI
+  - **Selesai 20 Des 2026**: segmented control Bulan/Minggu/Hari; time grid
+    24 jam (`components/calendar/time-grid.tsx`) dengan layout kolom event
+    tumpang-tindih, baris all-day, garis jam "sekarang", klik area kosong →
+    buat event pada jam itu; panel detail (klik chip) berisi lokasi, deskripsi,
+    daftar pengingat + tombol Edit/Hapus; form create/edit bertambah field
+    Deskripsi + chip Pengingat (Tepat waktu … 1 hari) yang tersimpan ke
+    `alarms` `[{minutes, action:"DISPLAY"}]` — round-trip API terverifikasi.
 
 **Fase 2 — Google Calendar (20 Des 2026 — mayoritas selesai via REST API):**
 - [x] Google OAuth2 (offline refresh token, PKCE, scope `.../auth/calendar`) — `src/google_calendar.rs` (694 baris)

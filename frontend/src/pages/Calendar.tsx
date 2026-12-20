@@ -1,15 +1,56 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Plus, Clock, MapPin, X, Cloud, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Clock, MapPin, X, Cloud, RefreshCw, Bell, Pencil, Trash2 } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
+import { EventTimeGrid } from "@/components/calendar/time-grid";
 import { cn } from "@/lib/utils";
 
 interface CalendarInfo { id: string; name: string; color: string; timezone: string; isVisible: boolean }
-interface CalendarEvent { id: string; calendarId: string; title: string; startAt: string; endAt: string | null; allDay: boolean; location: string | null; description: string | null }
+interface CalendarEvent {
+  id: string; calendarId: string; title: string; startAt: string; endAt: string | null;
+  allDay: boolean; location: string | null; description: string | null;
+  alarms?: Array<{ minutes: number; action: string }>;
+}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dateKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+
+type ViewMode = "month" | "week" | "day";
+
+/// Preset pengingat (menit sebelum event) — dipetakan ke {minutes, action}
+/// saat menyimpan; sama seperti format API (`calendar_smoke`).
+const ALARM_PRESETS = [
+  { m: 0, label: "Tepat waktu" },
+  { m: 5, label: "5 mnt" },
+  { m: 10, label: "10 mnt" },
+  { m: 15, label: "15 mnt" },
+  { m: 30, label: "30 mnt" },
+  { m: 60, label: "1 jam" },
+  { m: 1440, label: "1 hari" },
+];
+
+function alarmLabel(m: number): string {
+  if (m === 0) return "Tepat waktu";
+  if (m < 60) return `${m} menit sebelum`;
+  if (m < 1440) return `${m / 60} jam sebelum`;
+  return `${m / 1440} hari sebelum`;
+}
+
+/// Label waktu lengkap untuk panel detail (id-ID).
+function eventTimeLabel(ev: CalendarEvent): string {
+  const s = new Date(ev.startAt);
+  const e = ev.endAt ? new Date(ev.endAt) : null;
+  const day = (d: Date) => d.toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = (d: Date) => d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  if (ev.allDay) {
+    return e && dateKey(e) !== dateKey(s) ? `Sepanjang hari: ${day(s)} – ${day(e)}` : `Sepanjang hari, ${day(s)}`;
+  }
+  if (!e || dateKey(e) === dateKey(s)) {
+    return `${day(s)}, ${time(s)}${e ? `–${time(e)}` : ""}`;
+  }
+  return `${day(s)}, ${time(s)} – ${day(e)}, ${time(e)}`;
+}
 
 export default function CalendarPage() {
   const [searchParams] = useSearchParams();
@@ -18,11 +59,13 @@ export default function CalendarPage() {
   const initialDate = requested && !Number.isNaN(requested.getTime()) ? requested : new Date();
   const { theme } = useTheme();
   const isDark = theme === "dark";
-  const [month, setMonth] = useState(() => new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
+  const [anchor, setAnchor] = useState(() => initialDate);
+  const [view, setView] = useState<ViewMode>("month");
   const [miniMonth, setMiniMonth] = useState(() => new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [selectedDay, setSelectedDay] = useState<string | null>(requestedDate);
+  const [detail, setDetail] = useState<CalendarEvent | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState(dateKey(new Date()));
@@ -36,6 +79,11 @@ export default function CalendarPage() {
   const [googleStatus, setGoogleStatus] = useState<{ configured: boolean; connected: boolean; accountEmail?: string | null } | null>(null);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [location, setLocation] = useState("");
+  const [desc, setDesc] = useState("");
+  const [alarmMinutes, setAlarmMinutes] = useState<number[]>([]);
+
+  // Bulan yang sedang tampil diturunkan dari anchor (hari acak di bulan tsb)
+  const month = useMemo(() => new Date(anchor.getFullYear(), anchor.getMonth(), 1), [anchor]);
 
   async function load() {
     const [cRes, eRes, gRes] = await Promise.all([
@@ -48,7 +96,7 @@ export default function CalendarPage() {
     if (gRes.success) setGoogleStatus(gRes.data);
   }
   useEffect(() => { load(); }, []);
-  useEffect(() => { setMiniMonth(new Date(month.getFullYear(), month.getMonth(), 1)); }, [month]);
+  useEffect(() => { setMiniMonth(new Date(anchor.getFullYear(), anchor.getMonth(), 1)); }, [anchor]);
   useEffect(() => {
     if (searchParams.get("googleConnected") === "1") {
       setGoogleNotice("Google Calendar berhasil terhubung.");
@@ -63,7 +111,7 @@ export default function CalendarPage() {
     load();
   }
 
-  function openCreate(day = selectedDay || dateKey(new Date())) {
+  function openCreate(day = selectedDay || dateKey(new Date()), time?: string) {
     setEditingEvent(null);
     setSaveError("");
     setSaving(false);
@@ -72,8 +120,15 @@ export default function CalendarPage() {
     setEndDate(day);
     setTitle("");
     setLocation("");
-    setStartTime("09:00");
-    setEndTime("10:00");
+    setDesc("");
+    setAlarmMinutes([]);
+    setStartTime(time || "09:00");
+    if (time) {
+      const h = parseInt(time, 10);
+      setEndTime(h >= 23 ? "23:59" : `${pad(h + 1)}:00`);
+    } else {
+      setEndTime("10:00");
+    }
     setShowCreate(true);
   }
 
@@ -85,6 +140,8 @@ export default function CalendarPage() {
     setSaving(false);
     setTitle(event.title);
     setLocation(event.location || "");
+    setDesc(event.description || "");
+    setAlarmMinutes((event.alarms || []).map(a => a.minutes));
     setStartDate(dateKey(start));
     setEndDate(dateKey(end));
     setStartTime(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
@@ -154,10 +211,13 @@ export default function CalendarPage() {
     const body = JSON.stringify({
       ...(editingEvent ? {} : { calendarId }),
       title: title.trim(),
+      // String kosong (bukan null) saat edit — backend memakai COALESCE,
+      // null berarti "biarkan nilai lama" sehingga hapus deskripsi tidak terpakai.
+      description: desc.trim(),
       location: location.trim() || null,
       startAt,
       endAt,
-      alarms: [],
+      alarms: alarmMinutes.map(m => ({ minutes: m, action: "DISPLAY" })),
       attendees: [],
     });
 
@@ -182,10 +242,9 @@ export default function CalendarPage() {
     await load();
   }
 
-  async function deleteEvent() {
-    if (!editingEvent) return;
-    await fetch(`/api/calendar-events/${editingEvent.id}`, { method: "DELETE", credentials: "include" });
-    setShowCreate(false); setEditingEvent(null); await load();
+  async function deleteEvent(id: string) {
+    await fetch(`/api/calendar-events/${id}`, { method: "DELETE", credentials: "include" });
+    setShowCreate(false); setEditingEvent(null); setDetail(null); await load();
   }
 
 
@@ -218,7 +277,47 @@ export default function CalendarPage() {
     return map;
   }, [events]);
 
-  const monthName = month.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  const weekStart = useMemo(() => {
+    const d = new Date(anchor);
+    d.setDate(d.getDate() - d.getDay());
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, [anchor]);
+  const weekDays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => { const d = new Date(weekStart); d.setDate(weekStart.getDate() + i); return d; }),
+    [weekStart],
+  );
+
+  /// Event + warna kalender untuk time grid (minggu/hari)
+  const gridEvents = useMemo(
+    () => events.map(e => ({ ...e, color: calendars.find(c => c.id === e.calendarId)?.color || "#3b82f6" })),
+    [events, calendars],
+  );
+
+  /// Navigasi prev/next menyesuaikan tampilan aktif.
+  function nav(dir: 1 | -1) {
+    if (view === "month") {
+      setAnchor(new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1));
+    } else {
+      const d = new Date(anchor);
+      d.setDate(d.getDate() + dir * (view === "week" ? 7 : 1));
+      setAnchor(d);
+    }
+  }
+
+  /// Judul header: nama bulan / rentang minggu / tanggal hari.
+  function rangeTitle(): string {
+    if (view === "month") return month.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+    if (view === "week") {
+      const a = weekDays[0];
+      const b = weekDays[6];
+      const sameMonth = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+      return sameMonth
+        ? `${a.getDate()}–${b.getDate()} ${b.toLocaleDateString("id-ID", { month: "long", year: "numeric" })}`
+        : `${a.getDate()} ${a.toLocaleDateString("id-ID", { month: "short" })} – ${b.getDate()} ${b.toLocaleDateString("id-ID", { month: "short", year: "numeric" })}`;
+    }
+    return anchor.toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  }
 
   return <div className={cn("h-screen flex flex-col", isDark ? "bg-[#0A0A0A] text-white" : "bg-[#f8fafc] text-slate-900")}>
     <Header title="Calendar" showActions={false} />
@@ -229,10 +328,10 @@ export default function CalendarPage() {
 
         <div className={cn("mt-4 rounded-xl border p-2", isDark ? "border-white/[0.07] bg-white/[0.02]" : "border-slate-200 bg-slate-50/70")}> 
           <div className="flex items-center justify-between px-1 pb-1.5">
-            <button type="button" onClick={() => setMonth(new Date(miniMonth.getFullYear(), miniMonth.getMonth(), 1))} className={cn("text-xs font-semibold", isDark ? "text-zinc-200" : "text-slate-800")}>{miniMonth.toLocaleDateString("id-ID", { month: "long", year: "numeric" })}</button>
+            <button type="button" onClick={() => setAnchor(new Date(miniMonth.getFullYear(), miniMonth.getMonth(), 1))} className={cn("text-xs font-semibold", isDark ? "text-zinc-200" : "text-slate-800")}>{miniMonth.toLocaleDateString("id-ID", { month: "long", year: "numeric" })}</button>
             <div className="flex items-center gap-0.5">
-              <button type="button" aria-label="Bulan sebelumnya" onClick={() => { const next = new Date(miniMonth.getFullYear(), miniMonth.getMonth() - 1, 1); setMiniMonth(next); setMonth(next); }} className={cn("w-7 h-7 rounded-md flex items-center justify-center", isDark ? "text-zinc-400 hover:bg-white/10 hover:text-white" : "text-slate-500 hover:bg-slate-200 hover:text-slate-900")}><ChevronLeft className="w-3.5 h-3.5"/></button>
-              <button type="button" aria-label="Bulan berikutnya" onClick={() => { const next = new Date(miniMonth.getFullYear(), miniMonth.getMonth() + 1, 1); setMiniMonth(next); setMonth(next); }} className={cn("w-7 h-7 rounded-md flex items-center justify-center", isDark ? "text-zinc-400 hover:bg-white/10 hover:text-white" : "text-slate-500 hover:bg-slate-200 hover:text-slate-900")}><ChevronRight className="w-3.5 h-3.5"/></button>
+              <button type="button" aria-label="Bulan sebelumnya" onClick={() => { const next = new Date(miniMonth.getFullYear(), miniMonth.getMonth() - 1, 1); setMiniMonth(next); setAnchor(next); }} className={cn("w-7 h-7 rounded-md flex items-center justify-center", isDark ? "text-zinc-400 hover:bg-white/10 hover:text-white" : "text-slate-500 hover:bg-slate-200 hover:text-slate-900")}><ChevronLeft className="w-3.5 h-3.5"/></button>
+              <button type="button" aria-label="Bulan berikutnya" onClick={() => { const next = new Date(miniMonth.getFullYear(), miniMonth.getMonth() + 1, 1); setMiniMonth(next); setAnchor(next); }} className={cn("w-7 h-7 rounded-md flex items-center justify-center", isDark ? "text-zinc-400 hover:bg-white/10 hover:text-white" : "text-slate-500 hover:bg-slate-200 hover:text-slate-900")}><ChevronRight className="w-3.5 h-3.5"/></button>
             </div>
           </div>
           <div className="grid grid-cols-7 text-[9px] uppercase text-center opacity-50 pb-1">{["M","S","S","R","K","J","S"].map((d,i)=><span key={i}>{d}</span>)}</div>
@@ -245,7 +344,7 @@ export default function CalendarPage() {
                 const d = new Date(start); d.setDate(start.getDate() + i);
                 const key = dateKey(d);
                 const inMonth = d.getMonth() === miniMonth.getMonth();
-                return <button key={key} type="button" onClick={() => { setMonth(new Date(d.getFullYear(), d.getMonth(), 1)); setSelectedDay(key); openCreate(key); }} className={cn("mx-auto w-7 h-7 text-[10px] rounded-full flex items-center justify-center transition-colors", !inMonth && "opacity-30", key === today ? "bg-blue-600 text-white font-bold" : isDark ? "text-zinc-300 hover:bg-white/10 hover:text-white" : "text-slate-700 hover:bg-slate-200")}>{d.getDate()}</button>;
+                return <button key={key} type="button" onClick={() => { setAnchor(new Date(d.getFullYear(), d.getMonth(), d.getDate())); setSelectedDay(key); openCreate(key); }} className={cn("mx-auto w-7 h-7 text-[10px] rounded-full flex items-center justify-center transition-colors", !inMonth && "opacity-30", key === today ? "bg-blue-600 text-white font-bold" : isDark ? "text-zinc-300 hover:bg-white/10 hover:text-white" : "text-slate-700 hover:bg-slate-200")}>{d.getDate()}</button>;
               });
             })()}
           </div>
@@ -279,17 +378,27 @@ export default function CalendarPage() {
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col">
-        <div className={cn("h-16 px-4 md:px-6 flex items-center justify-between border-b", isDark ? "border-white/[0.06]" : "border-slate-200")}>
-          <div className="flex items-center gap-2">
-            <button onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth()-1, 1))} className="w-9 h-9 rounded-lg border flex items-center justify-center"><ChevronLeft className="w-4 h-4"/></button>
-            <button onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth()+1, 1))} className="w-9 h-9 rounded-lg border flex items-center justify-center"><ChevronRight className="w-4 h-4"/></button>
-            <button onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))} className="h-9 px-3 rounded-lg border text-xs font-medium">Hari ini</button>
+        <div className={cn("h-16 px-3 md:px-6 flex items-center justify-between gap-2 border-b", isDark ? "border-white/[0.06]" : "border-slate-200")}>
+          <div className="flex shrink-0 items-center gap-2">
+            <button onClick={() => nav(-1)} aria-label="Sebelumnya" className="w-9 h-9 rounded-lg border flex items-center justify-center"><ChevronLeft className="w-4 h-4"/></button>
+            <button onClick={() => nav(1)} aria-label="Berikutnya" className="w-9 h-9 rounded-lg border flex items-center justify-center"><ChevronRight className="w-4 h-4"/></button>
+            <button onClick={() => setAnchor(new Date())} className="hidden sm:block h-9 px-3 rounded-lg border text-xs font-medium">Hari ini</button>
           </div>
-          <h1 className="text-lg md:text-xl font-semibold capitalize tracking-tight">{monthName}</h1>
-          <button onClick={() => { openCreate(dateKey(new Date())); }} className="md:hidden w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center"><Plus className="w-5 h-5"/></button>
-          <div className="hidden md:block w-24" />
+          <h1 className="min-w-0 flex-1 truncate text-center text-sm md:text-xl font-semibold capitalize tracking-tight">{rangeTitle()}</h1>
+          <div className="flex shrink-0 items-center gap-2">
+            <div className={cn("flex overflow-hidden rounded-lg border text-xs font-medium", isDark ? "border-white/[0.08]" : "border-slate-200")}>
+              {(["month", "week", "day"] as const).map(v => (
+                <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v}
+                  className={cn("h-8 px-2 sm:px-3 transition-colors", view === v ? "bg-blue-600 text-white" : isDark ? "text-zinc-400 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100")}>
+                  {{ month: "Bulan", week: "Minggu", day: "Hari" }[v]}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => { openCreate(dateKey(new Date())); }} className="md:hidden w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center"><Plus className="w-5 h-5"/></button>
+          </div>
         </div>
 
+        {view === "month" && <>
         <div className="grid grid-cols-7 min-h-[28px] border-b text-[11px] uppercase tracking-widest opacity-60">
           {["Min","Sen","Sel","Rab","Kam","Jum","Sab"].map(d => <div key={d} className="text-center py-2">{d}</div>)}
         </div>
@@ -309,13 +418,23 @@ export default function CalendarPage() {
                   const label = e.segment === "start" || e.segment === "single"
                     ? `${new Date(e.startAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} ${e.title}`
                     : e.segment === "end" ? `↳ ${e.title}` : e.title;
-                  return <button key={`${e.id}-${key}`} type="button" title={e.title} onClick={(ev) => { ev.stopPropagation(); openEdit(e); }} className={`w-full truncate text-left text-[10px] md:text-xs px-1.5 py-1 text-white font-medium ${rounded}`} style={{ background: cal?.color || "#3b82f6" }}>{label}</button>;
+                  return <button key={`${e.id}-${key}`} type="button" title={e.title} onClick={(ev) => { ev.stopPropagation(); setDetail(e); }} className={`w-full truncate text-left text-[10px] md:text-xs px-1.5 py-1 text-white font-medium ${rounded}`} style={{ background: cal?.color || "#3b82f6" }}>{label}</button>;
                 })}
                 {dayEvents.length > 3 && <div className="text-[10px] opacity-60 px-1">+{dayEvents.length-3} lagi</div>}
               </div>
             </div>;
           })}
         </div>
+        </>}
+        {view !== "month" && (
+          <EventTimeGrid
+            days={view === "week" ? weekDays : [anchor]}
+            events={gridEvents}
+            isDark={isDark}
+            onSelect={(e) => setDetail(events.find(x => x.id === e.id) ?? null)}
+            onCreateAt={(d, h) => openCreate(dateKey(d), `${pad(h)}:00`)}
+          />
+        )}
       </main>
     </div>
 
@@ -332,12 +451,57 @@ export default function CalendarPage() {
           <label className="text-xs opacity-60">Jam selesai<div className="mt-1 flex items-center gap-2"><Clock className="w-4 h-4 opacity-70"/><input type="time" value={endTime} onChange={e=>setEndTime(e.target.value)} className={cn("h-10 flex-1 rounded-lg border px-2", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></div></label></div>
           {saveError && <div role="alert" className="text-xs rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-red-500">{saveError}</div>}
           <label className="text-xs opacity-60">Lokasi<div className="mt-1 flex items-center gap-2"><MapPin className="w-4 h-4 opacity-70"/><input value={location} onChange={e=>setLocation(e.target.value)} placeholder="Rapat, Zoom, alamat…" className={cn("h-10 flex-1 rounded-lg border px-3 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></div></label>
+          <label className="text-xs opacity-60">Deskripsi<textarea value={desc} onChange={e=>setDesc(e.target.value)} rows={2} placeholder="Catatan, agenda, tautan…" className={cn("mt-1 w-full resize-none rounded-xl border px-3 py-2 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></label>
+          <div className="text-xs opacity-60">
+            <span className="flex items-center gap-1.5"><Bell className="w-3.5 h-3.5 opacity-70"/>Pengingat</span>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {ALARM_PRESETS.map(p => {
+                const on = alarmMinutes.includes(p.m);
+                return <button key={p.m} type="button" aria-pressed={on}
+                  onClick={() => setAlarmMinutes(prev => on ? prev.filter(x => x !== p.m) : [...prev, p.m].sort((a, b) => a - b))}
+                  className={cn("h-7 rounded-full border px-2.5 text-[11px] font-medium transition-colors",
+                    on ? "border-blue-500 bg-blue-500/15 text-blue-500"
+                       : isDark ? "border-white/[0.1] text-zinc-400 hover:border-white/25" : "border-slate-200 text-slate-600 hover:border-slate-300")}>
+                  {p.label}
+                </button>;
+              })}
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-3">
-            {editingEvent && <button onClick={deleteEvent} className="h-11 mt-2 rounded-xl border border-red-500/30 text-red-500 hover:bg-red-500/10 font-medium">Hapus</button>}
+            {editingEvent && <button onClick={() => deleteEvent(editingEvent.id)} className="h-11 mt-2 rounded-xl border border-red-500/30 text-red-500 hover:bg-red-500/10 font-medium">Hapus</button>}
             <button type="button" onClick={saveEvent} disabled={!title.trim() || saving} className={cn("h-11 mt-2 rounded-xl bg-blue-600 disabled:opacity-40 hover:bg-blue-700 text-white font-medium", !editingEvent && "col-span-2")}>{saving ? "Menyimpan…" : "Simpan event"}</button>
           </div>
         </div>
       </div>
     </div>}
+
+    {detail && (() => {
+      const cal = calendars.find(c => c.id === detail.calendarId);
+      const alarmList = (detail.alarms || []).map(a => a.minutes);
+      return (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-modal-overlay="true" onMouseDown={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
+          <div className={cn("w-full max-w-md rounded-2xl border p-5 shadow-2xl", isDark ? "bg-[#141414] border-white/[0.08]" : "bg-white border-slate-200")}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0 text-xs">
+                <span className="w-3 h-3 shrink-0 rounded-full" style={{ background: cal?.color || "#3b82f6" }} />
+                <span className="truncate opacity-70">{cal?.name || "Kalender"}</span>
+              </div>
+              <button onClick={() => setDetail(null)} aria-label="Tutup" className="-mt-1 -mr-1 w-8 h-8 shrink-0 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100"><X className="w-4 h-4"/></button>
+            </div>
+            <h2 className="mt-2 text-lg font-semibold leading-snug">{detail.title}</h2>
+            <div className="mt-3 space-y-2 text-sm">
+              <div className="flex items-start gap-2.5"><Clock className="w-4 h-4 mt-0.5 shrink-0 opacity-70"/><span>{eventTimeLabel(detail)}</span></div>
+              {detail.location && <div className="flex items-start gap-2.5"><MapPin className="w-4 h-4 mt-0.5 shrink-0 opacity-70"/><span>{detail.location}</span></div>}
+              {alarmList.length > 0 && <div className="flex items-start gap-2.5"><Bell className="w-4 h-4 mt-0.5 shrink-0 opacity-70"/><span>Pengingat: {alarmList.map(alarmLabel).join(", ")}</span></div>}
+              {detail.description && <p className="whitespace-pre-wrap opacity-80" style={{ paddingLeft: "1.625rem" }}>{detail.description}</p>}
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button onClick={() => { const ev = detail; setDetail(null); openEdit(ev); }} className="flex-1 h-10 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 hover:bg-white/5 dark:hover:bg-white/10"><Pencil className="w-4 h-4"/>Edit</button>
+              <button onClick={async () => { if (window.confirm("Hapus event ini?")) await deleteEvent(detail.id); }} className="h-10 px-4 rounded-xl border border-red-500/30 text-red-500 text-sm font-medium hover:bg-red-500/10 flex items-center gap-2"><Trash2 className="w-4 h-4"/>Hapus</button>
+            </div>
+          </div>
+        </div>
+      );
+    })()}
   </div>;
 }
