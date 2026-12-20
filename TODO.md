@@ -49,7 +49,15 @@
 
 **Status 20 Des 2026 — implementasi + tes otomatis selesai; sisa 2 item manual di bawah.**
 - [ ] Test dengan: macOS Finder, Windows Explorer, davfs2 (Linux), Cyberduck
-- [ ] Document client setup guide (similar to OxiCloud's WebDAV guide)
+  - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
+    GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
+    Sisa klien GUI butuh mesin masing-masing.
+- [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
+  rclone, Finder, Explorer, Cyberduck, Nautilus, davfs2, troubleshooting,
+  batasan)
+- [x] Fix regresi trailing slash (20 Des 2026): `/webdav/` sempat jatuh ke
+      fallback SPA → PROPFIND 405; route `/webdav/` ditambahkan + test
+      `webdav_trailing_slash`
 
 **Effort**: Medium (2-3 weeks)  
 **Risk**: SQLite WAL mode handles concurrent reads well, but heavy multi-user writes may hit contention (see Phase 3).
