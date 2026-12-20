@@ -145,6 +145,75 @@ cp /old/data/ravaa.db /opt/ravaa-drive/data/
 
 ---
 
+## PostgreSQL Deployment (Opsional)
+
+Untuk 10+ user concurrent tanpa write contention (fitur `postgres`).
+SQLite tetap default — build tanpa `--features postgres` = perilaku lama.
+
+### 1. Jalankan PostgreSQL
+
+```bash
+# Docker (port 5433, credential di docker-compose.postgres.yml)
+docker compose -f docker-compose.postgres.yml up -d postgres
+
+# Verifikasi
+docker exec ravaa-postgres pg_isready -U ravaa -d ravaa
+```
+
+Skema **dibuat otomatis** saat server start (`migrations_postgres/`
+dijalankan via `sqlx::migrate`) — tidak perlu migrate manual.
+
+### 2. Migrasi data SQLite → PostgreSQL (sekali jalan)
+
+```bash
+# Build dengan fitur postgres
+cargo build --release --features postgres
+
+# Pindahkan data (row-by-row; ON CONFLICT DO NOTHING = aman diulang)
+./target/release/ravaa-drive migrate-to-postgres \
+  --sqlite-path /opt/ravaa-drive/data/ravaa.db \
+  --postgres-url "postgresql://user:password@localhost:5433/ravaa"
+
+# Verifikasi: bandingkan jumlah baris per tabel
+```
+
+- Tabel ikut `MIGRATION_ORDER` di `src/migrate.rs` (urut dependency —
+  **tabel baru wajib ditambahkan ke daftar itu**).
+- Tipe nilai bind mengikuti `information_schema` PostgreSQL
+  (boolean/bigint/timestamptz/bytea/text) — bukan daftar nama kolom.
+- Setelah data cocok, backup SQLite lama jangan dihapus dulu.
+
+### 3. Jalankan server dengan PostgreSQL
+
+```bash
+# .env
+DATABASE_URL=postgresql://user:password@localhost:5433/ravaa
+# (build harus --features postgres; bila kedua fitur aktif, PostgreSQL
+#  diprioritaskan)
+
+cargo run --features postgres   # atau systemd unit yang sudah di-update
+```
+
+### 4. Backup
+
+```bash
+# PG: gunakan pg_dump (bukan tool `backup` SQLite)
+docker exec ravaa-postgres pg_dump -U ravaa ravaa > /opt/ravaa-drive/data/backups/ravaa-$(date +%F).sql
+
+# Upload tetap di UPLOAD_DIR — backup terpisah seperti biasa
+```
+
+### 5. Uji regresi PG
+
+```bash
+# pg_smoke auto-skip bila server tak terjangkau; sediakan db test dulu:
+#   CREATE DATABASE ravaa_test;
+PG_TEST_URL=postgresql://ravaa:ravaa123@localhost:5433/ravaa_test \
+  cargo test --features postgres --test pg_smoke
+```
+
+---
+
 ## Maintenance
 
 ### Manual backup anytime

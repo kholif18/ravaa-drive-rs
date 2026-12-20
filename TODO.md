@@ -186,7 +186,7 @@
 - Replication, backups via pg_dump/pg_basebackup
 - JSON operators for flexible queries
 
-**Migration path (status 20 Des 2026 — hampir selesai):**
+**Migration path (status 20 Des 2026 — SELESAI):**
 - [x] Feature flag `--features postgres` di `Cargo.toml` (`postgres = ["sqlite", …]`)
 - [x] Lapisan DB ganda — **bukan `trait DatabaseBackend`**, tapi `#[cfg]` per query
       + `state::DbPool` yang memilih tipe pool (PG menang bila dua fitur aktif)
@@ -194,10 +194,19 @@
 - [x] Migration tool: subcommand `ravaa-drive migrate-to-postgres` (`src/migrate.rs`, row-by-row)
 - [x] Config: `DATABASE_URL=postgresql://…` (tanpa `DATABASE_BACKEND`; fitur = pilihan compile)
 - [x] Test: `tests/pg_smoke.rs` (E2E router penuh; **auto-skip** bila server PG mati)
-- [ ] Docs: panduan deploy PostgreSQL di `DEPLOYMENT.md`
+- [x] Docs: panduan deploy PostgreSQL di `DEPLOYMENT.md`
       — sudah ada `docker-compose.postgres.yml` (PG di :5433, db `ravaa_test`,
       suite **meng-DROP schema** → jangan arahkan ke produksi)
-- [ ] Jalankan `pg_smoke` penuh lawan server PG sungguhan (belum pernah di mesin ini)
+- [x] Jalankan `pg_smoke` penuh lawan server PG sungguhan (20 Des 2026:
+      container `ravaa-postgres` hidup, **`pg_flow` RUN tanpa SKIP** —
+      27 tabel tercipta termasuk `Contact`, seed user OK)
+- [x] Tool `migrate-to-postgres` diuji end-to-end (20 Des 2026) — 2 bug
+      diperbaiki: (1) datetime Prisma SQLite `2026-12-19T15:23:48.902344`
+      (naive, fraksi 6 digit) gagal parse → NULL melanggar NOT NULL →
+      parse `%.f` fraksi variable; (2) bind tipe hard-coded nama kolom →
+      baca `information_schema` PG (boolean/bigint/timestamptz/bytea) +
+      `MIGRATION_ORDER` dilengkapi `Calendar`/`CalendarConnection`/
+      `CalendarEvent`/`Contact`. Hasil: **26/26 tabel cocok 0 beda**
 
 **Effort**: High (4-6 weeks)  
 **Trade-off**: Loses simplicity of single-file SQLite, adds PostgreSQL dependency (more RAM, complexity)

@@ -47,6 +47,10 @@ struct MigrateArgs {
 #[cfg(feature = "postgres")]
 const MIGRATION_ORDER: &[&str] = &[
     "User",
+    "Calendar",
+    "CalendarConnection",
+    "CalendarEvent",
+    "Contact",
     "Group",
     "GroupMember",
     "Folder",
@@ -181,6 +185,9 @@ async fn migrate_table(
 
     info!("  {} rows: {}", table, count);
 
+    // Tipe kolom target (information_schema) — menentukan cara bind nilai.
+    let pg_types = get_pg_column_types(pg_pool, table).await?;
+
     // Build insert query - quote column names to preserve case for PostgreSQL
     let column_list = columns
         .iter()
@@ -220,7 +227,7 @@ async fn migrate_table(
         for (row_idx, row) in rows.iter().enumerate() {
             let mut query = sqlx::query(&insert_sql);
             for col in columns.iter() {
-                query = bind_value_from_sqlite_row(query, row, col)?;
+                query = bind_value_from_sqlite_row(query, row, col, &pg_types)?;
             }
             if let Err(e) = query.execute(&mut *tx).await {
                 eprintln!(
@@ -260,54 +267,51 @@ async fn get_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
     Ok(columns)
 }
 
+/// Ambil tipe kolom target dari `information_schema` PostgreSQL.
+///
+/// Tipe (bukan nama kolom) yang menentukan cara bind — daftar hard-coded
+/// nama kolom rapuh (tabel baru selalu menambah kolom boolean/datetime
+/// yang terlewat, contoh bug: `Calendar.isVisible`).
+#[cfg(feature = "postgres")]
+async fn get_pg_column_types(
+    pool: &PgPool,
+    table: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let rows = sqlx::query(
+        r#"SELECT column_name, data_type FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = $1"#,
+    )
+    .bind(table)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let name: String = r.get("column_name");
+            let ty: String = r.get("data_type");
+            (name, ty)
+        })
+        .collect())
+}
+
 #[cfg(feature = "postgres")]
 fn bind_value_from_sqlite_row<'q>(
     query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
     row: &sqlx::sqlite::SqliteRow,
     column: &str,
+    pg_types: &std::collections::HashMap<String, String>,
 ) -> Result<sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>> {
-    // Known boolean columns (SQLite stores as INTEGER 0/1)
-    const BOOL_COLUMNS: &[&str] = &[
-        "isActive",
-        "isStarred",
-        "isTrashed",
-        "isDefault",
-        "enabled",
-        "isCompleted",
-        "allowDownload",
-        "isPinned",
-        "isStarred",
-    ];
-
-    // Known datetime columns (SQLite stores as TEXT)
-    const DATETIME_COLUMNS: &[&str] = &[
-        "createdAt",
-        "updatedAt",
-        "lastUsedAt",
-        "expiresAt",
-        "revokedAt",
-        "dueAt",
-        "recipientRemovedAt",
-        "dueDate",
-    ];
-
-    // Known BIGINT columns (SQLite stores as INTEGER)
-    const BIGINT_COLUMNS: &[&str] = &[
-        "position",
-        "maxViews",
-        "viewCount",
-        "fileSize",
-        "storageLimit",
-        "storageUsed",
-    ];
+    // Dispatch berdasarkan tipe kolom di PostgreSQL (fallback: text).
+    let pg_type = pg_types.get(column).map(String::as_str).unwrap_or("text");
 
     // Known ID columns (ends with Id, or is "id") - TEXT in PostgreSQL (CUID)
     fn is_id_column(col: &str) -> bool {
         col == "id" || col.ends_with("Id") || col.ends_with("id")
     }
 
-    // Try boolean first for known boolean columns
-    if BOOL_COLUMNS.contains(&column) {
+    // Tipe `boolean` (SQLite menyimpan INTEGER 0/1)
+    if pg_type == "boolean" {
         if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
             let b = v.map(|n| n != 0);
             return Ok(query.bind(b));
@@ -319,27 +323,30 @@ fn bind_value_from_sqlite_row<'q>(
         return Ok(query.bind(Option::<bool>::None));
     }
 
-    // Try datetime for known datetime columns
-    if DATETIME_COLUMNS.contains(&column) {
+    // Tipe `timestamp with time zone` (SQLite menyimpan TEXT ISO 8601)
+    if pg_type == "timestamp with time zone" {
         // Try as String first (ISO 8601 format)
         if let Ok(v) = row.try_get::<Option<String>, _>(column) {
             if let Some(s) = v {
                 if !s.is_empty() {
-                    // Parse various datetime formats
+                    // Parse various datetime formats.
                     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s) {
                         return Ok(query.bind(dt.with_timezone(&chrono::Utc)));
                     }
-                    // Try without timezone
-                    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S") {
-                        return Ok(query.bind(dt.and_utc()));
-                    }
-                    if let Ok(dt) =
-                        chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S%.3f")
-                    {
-                        return Ok(query.bind(dt.and_utc()));
-                    }
-                    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S") {
-                        return Ok(query.bind(dt.and_utc()));
+                    // Naive (Prisma SQLite menyimpan `2026-12-19T15:23:48.902344`
+                    // — tanpa zona, fraksi variable 0-9 digit). `%.f` mengonsumsi
+                    // titik + fraksi berapa pun panjangnya; format tanpa fraksi
+                    // ditangani entri terakhir.
+                    const NAIVE_FORMATS: &[&str] = &[
+                        "%Y-%m-%dT%H:%M:%S%.f",
+                        "%Y-%m-%d %H:%M:%S%.f",
+                        "%Y-%m-%dT%H:%M:%S",
+                        "%Y-%m-%d %H:%M:%S",
+                    ];
+                    for fmt in NAIVE_FORMATS {
+                        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, fmt) {
+                            return Ok(query.bind(dt.and_utc()));
+                        }
                     }
                 }
             }
@@ -360,8 +367,8 @@ fn bind_value_from_sqlite_row<'q>(
         return Ok(query.bind(Option::<chrono::DateTime<chrono::Utc>>::None));
     }
 
-    // Try BIGINT for known bigint columns
-    if BIGINT_COLUMNS.contains(&column) {
+    // Tipe `bigint` (SQLite menyimpan INTEGER)
+    if pg_type == "bigint" {
         if let Ok(v) = row.try_get::<Option<i64>, _>(column) {
             return Ok(query.bind(v));
         }
@@ -375,6 +382,14 @@ fn bind_value_from_sqlite_row<'q>(
             return Ok(query.bind(Option::<i64>::None));
         }
         return Ok(query.bind(Option::<i64>::None));
+    }
+
+    // Tipe `bytea` (SQLite menyimpan BLOB)
+    if pg_type == "bytea" {
+        if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(column) {
+            return Ok(query.bind(v));
+        }
+        return Ok(query.bind(Option::<Vec<u8>>::None));
     }
 
     // For ID columns (ends with Id), try String first to preserve CUID format
