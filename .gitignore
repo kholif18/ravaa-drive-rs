@@ -9,5 +9,4 @@
 /frontend/node_modules
 .env
 .env.postgres
-.opencode/
 *.log
