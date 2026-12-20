@@ -416,6 +416,14 @@ pub fn build_app(state: AppState) -> Router {
             "/webdav",
             any(webdav::routes::dispatch_root).options(webdav::routes::handle_options),
         )
+        // Trailing slash: klien WebDAV (rclone, Finder, dsb.) selalu mengakses
+        // `/webdav/` — tanpa route ini path jatuh ke fallback SPA dan PROPFIND
+        // dibalas 405 (Allow: GET, HEAD). Matchit memperlakukan `/webdav` dan
+        // `/webdav/` sebagai path berbeda.
+        .route(
+            "/webdav/",
+            any(webdav::routes::dispatch_root).options(webdav::routes::handle_options),
+        )
         .route(
             "/webdav/{*path}",
             any(webdav::routes::dispatch).options(webdav::routes::handle_options),

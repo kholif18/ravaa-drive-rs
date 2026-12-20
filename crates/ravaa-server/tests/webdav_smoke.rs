@@ -672,3 +672,113 @@ async fn webdav_copy_range_bearer() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+/// Regresi trailing slash: klien WebDAV (rclone, Finder, Explorer) selalu
+/// mengakses `/webdav/` — sebelumnya path ini jatuh ke fallback SPA dan
+/// PROPFIND dibalas 405 (Allow: GET, HEAD).
+#[tokio::test]
+async fn webdav_trailing_slash() {
+    let db_path = std::env::temp_dir().join(format!(
+        "ravaa-drive-test-webdav3-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&db_path);
+    let pool = db::sqlite::connect(&db_path).await.expect("buka db");
+
+    let hash = bcrypt::hash("secret123", 4).unwrap();
+    sqlx::query(
+        "INSERT INTO User (id, email, password, fullName, role, storageLimit, storageUsed, isActive, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind("dav-user-3")
+    .bind("dav3@test.local")
+    .bind(&hash)
+    .bind("DAV Tester 3")
+    .bind("user")
+    .bind(5_368_709_120i64)
+    .bind(0i64)
+    .bind(true)
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert user");
+
+    let app = build_app(AppState::new(Arc::new(test_config(db_path.clone())), pool));
+    let auth = basic_auth("dav3@test.local", "secret123");
+
+    // 1. PROPFIND `/webdav/` → 207 Multi-Status (bukan 405 dari fallback SPA)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PROPFIND")
+                .uri("/webdav/")
+                .header(header::AUTHORIZATION, &auth)
+                .header("Depth", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::MULTI_STATUS,
+        "PROPFIND /webdav/ harus 207"
+    );
+
+    // 2. OPTIONS `/webdav/` → 200 + header DAV
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/webdav/")
+                .header(header::AUTHORIZATION, &auth)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers().get("DAV").is_some(),
+        "OPTIONS /webdav/ harus mengirim header DAV"
+    );
+
+    // 3. MKCOL `/webdav/baru/` (trailing slash — gaya klien) lalu PROPFIND
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("MKCOL")
+                .uri("/webdav/baru/")
+                .header(header::AUTHORIZATION, &auth)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        res.status() == StatusCode::CREATED || res.status() == StatusCode::OK,
+        "MKCOL /webdav/baru/ harus 201/200, dapat {}",
+        res.status()
+    );
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PROPFIND")
+                .uri("/webdav/baru/")
+                .header(header::AUTHORIZATION, &auth)
+                .header("Depth", "0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::MULTI_STATUS);
+
+    let _ = std::fs::remove_file(&db_path);
+}
