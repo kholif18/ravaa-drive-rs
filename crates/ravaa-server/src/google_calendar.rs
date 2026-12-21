@@ -462,9 +462,25 @@ pub async fn google_sync(
         .map_err(|e| ApiError::internal_leaky(format!("Google calendarList gagal: {e}")))?;
 
     if !list_res.status().is_success() {
-        return Err(ApiError::bad_request(
-            "Google menolak akses kalender; sambungkan ulang akun",
-        ));
+        let status = list_res.status();
+        let body = list_res.text().await.unwrap_or_default();
+        // Pesan error Google (mis. "Google Calendar API has not been
+        // used in project ..." saat API belum di-enable) jauh lebih
+        // berguna daripada pesan generik — tampilkan ringkasnya.
+        let detail = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| {
+                v.get("error")?
+                    .get("message")?
+                    .as_str()
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| body.chars().take(200).collect());
+        tracing::warn!(status = %status, detail = %detail, "google calendarList ditolak");
+        return Err(ApiError::bad_request(format!(
+            "Google menolak akses kalender ({status}): {detail}"
+        )));
     }
 
     let list_text = list_res
