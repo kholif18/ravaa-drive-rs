@@ -26,6 +26,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
+use std::collections::HashMap;
 
 use crate::auth::AuthUser;
 use crate::db;
@@ -107,6 +108,140 @@ async fn attach_users(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
             s.as_object_mut()
                 .expect("share object")
                 .insert("sharedWith".into(), lookup(with));
+            s
+        })
+        .collect())
+}
+
+/// `attachItems` — resolve nama item (`item`) + nama grup (`group`) per
+/// share untuk halaman My Shares. Aditif: kunci baru di akhir objek,
+/// `null` bila item sudah terhapus permanen / share bukan ke grup.
+/// Item file membawa `mimeType` + `fileSize` (string) untuk ikon UI.
+async fn attach_items(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Value>> {
+    let pg = cfg!(feature = "postgres");
+    let mut file_ids: Vec<String> = Vec::new();
+    let mut folder_ids: Vec<String> = Vec::new();
+    let mut group_ids: Vec<String> = Vec::new();
+    for s in &shares {
+        match s.get("shareableType").and_then(|v| v.as_str()) {
+            Some("file") => {
+                if let Some(id) = s.get("shareableId").and_then(|v| v.as_str()) {
+                    if !file_ids.iter().any(|i| i == id) {
+                        file_ids.push(id.to_string());
+                    }
+                }
+            }
+            Some("folder") => {
+                if let Some(id) = s.get("shareableId").and_then(|v| v.as_str()) {
+                    if !folder_ids.iter().any(|i| i == id) {
+                        folder_ids.push(id.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(gid) = s.get("sharedWithGroupId").and_then(|v| v.as_str()) {
+            if !group_ids.iter().any(|i| i == gid) {
+                group_ids.push(gid.to_string());
+            }
+        }
+    }
+
+    let mut items: HashMap<String, Value> = HashMap::new();
+    for id in &file_ids {
+        let row = sqlx::query(if pg {
+            "SELECT \"id\", \"name\", \"ownerId\", \"mimeType\", \"fileSize\" FROM \"File\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, name, ownerId, mimeType, fileSize FROM File WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+        if let Some(r) = row {
+            items.insert(
+                id.clone(),
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "name": r.get::<String, _>("name"),
+                    "type": "file",
+                    "ownerId": r.get::<String, _>("ownerId"),
+                    "mimeType": r.get::<String, _>("mimeType"),
+                    "fileSize": r.get::<i64, _>("fileSize").to_string(),
+                }),
+            );
+        }
+    }
+    for id in &folder_ids {
+        let row = sqlx::query(if pg {
+            "SELECT \"id\", \"name\", \"ownerId\" FROM \"Folder\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, name, ownerId FROM Folder WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+        if let Some(r) = row {
+            items.insert(
+                id.clone(),
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "name": r.get::<String, _>("name"),
+                    "type": "folder",
+                    "ownerId": r.get::<String, _>("ownerId"),
+                }),
+            );
+        }
+    }
+
+    let mut groups: HashMap<String, Value> = HashMap::new();
+    for id in &group_ids {
+        let row = sqlx::query(if pg {
+            "SELECT \"id\", \"name\" FROM \"Group\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, name FROM \"Group\" WHERE id = ?"
+        })
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+        if let Some(r) = row {
+            groups.insert(
+                id.clone(),
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "name": r.get::<String, _>("name"),
+                }),
+            );
+        }
+    }
+
+    Ok(shares
+        .into_iter()
+        .map(|mut s| {
+            let item_id = s
+                .get("shareableId")
+                .and_then(|v| v.as_str())
+                .map(|v| v.to_string());
+            let item = item_id
+                .as_ref()
+                .and_then(|id| items.get(id))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let group_id = s
+                .get("sharedWithGroupId")
+                .and_then(|v| v.as_str())
+                .map(|v| v.to_string());
+            let group = group_id
+                .as_ref()
+                .and_then(|id| groups.get(id))
+                .cloned()
+                .unwrap_or(Value::Null);
+            if let Some(o) = s.as_object_mut() {
+                o.insert("item".into(), item);
+                o.insert("group".into(), group);
+            }
             s
         })
         .collect())
@@ -267,17 +402,48 @@ pub async fn list(
         ));
     }
 
-    // WHERE (sharedById = user) OR (sharedWithId = user AND recipientRemovedAt IS NULL)
+    // Arah list (ekstensi My Shares, kompatibel): tanpa `scope` perilaku
+    // lama dipertahankan — (sharedById = user) OR (sharedWithId = user AND
+    // recipientRemovedAt IS NULL) — dipakai share-dialog per item.
+    // `scope=mine` → hanya yang saya bagikan (sharedById = user);
+    // `scope=with-me` → hanya yang dibagikan ke saya.
     let pg = cfg!(feature = "postgres");
-    let mut sql = String::from(if pg {
-        "SELECT * FROM \"Share\" WHERE \
-         (\"sharedById\" = $1 OR (\"sharedWithId\" = $2 AND \"recipientRemovedAt\" IS NULL))"
+    let scope = q.scope.as_deref().unwrap_or("");
+    let mut binds: Vec<String> = Vec::new();
+    let mut sql = String::from("SELECT * FROM ");
+    sql.push_str(if pg {
+        "\"Share\" WHERE "
     } else {
-        "SELECT * FROM Share WHERE \
-         (sharedById = ? OR (sharedWithId = ? AND recipientRemovedAt IS NULL))"
+        "Share WHERE "
     });
-    let mut binds: Vec<String> = vec![user.id.clone(), user.id.clone()];
-    let mut n = 2usize;
+    match scope {
+        "mine" => {
+            binds.push(user.id.clone());
+            sql.push_str(if pg {
+                "\"sharedById\" = $1"
+            } else {
+                "sharedById = ?"
+            });
+        }
+        "with-me" => {
+            binds.push(user.id.clone());
+            sql.push_str(if pg {
+                "\"sharedWithId\" = $1 AND \"recipientRemovedAt\" IS NULL"
+            } else {
+                "sharedWithId = ? AND recipientRemovedAt IS NULL"
+            });
+        }
+        _ => {
+            binds.push(user.id.clone());
+            binds.push(user.id.clone());
+            sql.push_str(if pg {
+                "(\"sharedById\" = $1 OR (\"sharedWithId\" = $2 AND \"recipientRemovedAt\" IS NULL))"
+            } else {
+                "(sharedById = ? OR (sharedWithId = ? AND recipientRemovedAt IS NULL))"
+            });
+        }
+    }
+    let mut n = binds.len();
     if let Some(fid) = q.file_id.filter(|s| !s.is_empty()) {
         n += 1;
         sql.push_str(&if pg {
@@ -309,6 +475,9 @@ pub async fn list(
 
     let shares: Vec<Value> = rows.iter().map(share_json).collect();
     let shares = attach_users(&state, shares).await?;
+    // Enrichment aditif untuk halaman My Shares: nama item + nama grup.
+    // share-dialog mengabaikan kunci baru ini.
+    let shares = attach_items(&state, shares).await?;
     Ok(Json(
         json!({ "success": true, "data": { "shares": shares } }),
     ))
@@ -323,6 +492,8 @@ pub struct ListQuery {
     folder_id: Option<String>,
     #[serde(rename = "noteId")]
     note_id: Option<String>,
+    /// Arah list: `mine` | `with-me` (kosong = perilaku lama campuran).
+    scope: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -685,6 +856,151 @@ pub async fn remove(
     Ok(Json(json!({ "success": true })))
 }
 
+// Body dibaca sebagai `Value` supaya `expiresAt` bisa dibedakan tiga
+// keadaan: kunci absen (biarkan), `null` (hapus expiry), string (set) —
+// `Option<Option<String>>` serde tidak membedakan null vs absen.
+
+/// Normalisasi `expiresAt` dari client (RFC3339 atau tanggal `YYYY-MM-DD`
+/// dari `<input type="date">` → akhir hari UTC) ke format Prisma.
+fn normalize_expires(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(dt) = db::parse_dt(raw) {
+        return Some(dt.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string());
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        let dt = d.and_hms_opt(23, 59, 59)?;
+        return Some(
+            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(dt, chrono::Utc)
+                .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
+                .to_string(),
+        );
+    }
+    None
+}
+
+/// `PATCH /api/share/{shareId}` — ubah permission & masa berlaku share.
+/// Ekstensi baru untuk halaman My Shares (route lama tidak punya PATCH):
+/// hanya pemilik (`sharedById`) yang boleh; share yang sudah direvoke
+/// (link) ditolak 409. Field absen dibiarkan, `expiresAt: null` menghapus.
+#[utoipa::path(
+    patch,
+    path = "/api/share/{shareId}",
+    tag = "share",
+    security(("ravaa_session" = [])),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Share diperbarui", body = Value),
+        (status = 400, description = "Tidak ada field yang diubah / nilai tidak valid", body = Value),
+        (status = 401, description = "Tidak terautentikasi", body = Value),
+        (status = 403, description = "Bukan pemilik share", body = Value),
+        (status = 404, description = "Share tidak ditemukan", body = Value),
+        (status = 409, description = "Share sudah direvoke", body = Value),
+    )
+)]
+pub async fn update(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Path(share_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let permission: Option<String> = body
+        .get("permission")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let has_expires_key = body
+        .as_object()
+        .map(|o| o.contains_key("expiresAt"))
+        .unwrap_or(false);
+    if permission.is_none() && !has_expires_key {
+        return Err(ApiError::bad_request("Nothing to update"));
+    }
+    if let Some(p) = &permission {
+        if !["view", "comment", "edit"].contains(&p.as_str()) {
+            return Err(ApiError::bad_request(
+                "Invalid permission — must be view, comment, or edit",
+            ));
+        }
+    }
+    // expiresAt: kunci absen = biarkan, null = hapus, string = set.
+    let (exp_present, exp_value): (bool, Option<String>) = match body.get("expiresAt") {
+        None => (false, None),
+        Some(Value::Null) => (true, None),
+        Some(v) => {
+            let s = v
+                .as_str()
+                .ok_or_else(|| ApiError::bad_request("Invalid expiresAt"))?;
+            let v =
+                normalize_expires(s).ok_or_else(|| ApiError::bad_request("Invalid expiresAt"))?;
+            (true, Some(v))
+        }
+    };
+
+    let pg = cfg!(feature = "postgres");
+    let row = sqlx::query(if pg {
+        "SELECT \"sharedById\", \"revokedAt\" FROM \"Share\" WHERE \"id\" = $1"
+    } else {
+        "SELECT sharedById, revokedAt FROM Share WHERE id = ?"
+    })
+    .bind(&share_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    let Some(row) = row else {
+        return Err(ApiError::not_found("Share not found"));
+    };
+    if row.get::<String, _>("sharedById") != user.id {
+        return Err(ApiError::forbidden("Access denied"));
+    }
+    let revoked = if pg {
+        row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("revokedAt")
+            .map(|v| v.is_some())
+            .unwrap_or(false)
+    } else {
+        row.try_get::<Option<String>, _>("revokedAt")
+            .map(|v| v.is_some())
+            .unwrap_or(false)
+    };
+    if revoked {
+        return Err(ApiError::conflict("Share already revoked"));
+    }
+
+    let now = db::prisma_now();
+    if pg {
+        sqlx::query(
+            "UPDATE \"Share\" SET \"permission\" = COALESCE($1, \"permission\"), \
+             \"expiresAt\" = CASE WHEN $2 THEN $3::timestamptz ELSE \"expiresAt\" END, \
+             \"updatedAt\" = $4::timestamptz WHERE \"id\" = $5",
+        )
+        .bind(permission.clone())
+        .bind(exp_present)
+        .bind(exp_value)
+        .bind(&now)
+        .bind(&share_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+    } else {
+        sqlx::query(
+            "UPDATE Share SET permission = COALESCE(?, permission), \
+             expiresAt = CASE WHEN ? = 1 THEN ? ELSE expiresAt END, \
+             updatedAt = ? WHERE id = ?",
+        )
+        .bind(permission.clone())
+        .bind(if exp_present { 1i64 } else { 0i64 })
+        .bind(exp_value)
+        .bind(&now)
+        .bind(&share_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+    }
+
+    finish_create(&state, &share_id).await
+}
+
 /// `POST /api/share/bulk-remove`
 #[utoipa::path(
     post,
@@ -816,24 +1132,129 @@ pub async fn shared_list(
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     let pg = cfg!(feature = "postgres");
-    let shares = sqlx::query(if pg {
-        "SELECT \"shareableType\", \"shareableId\" FROM \"Share\" \
-         WHERE \"sharedWithId\" = $1 AND \"recipientRemovedAt\" IS NULL"
+
+    // Metadata share per item (untuk enrichment "Shared with me"):
+    // pemilik, izin, dan via grup — diambil dari share LANGSUNG ke user
+    // ditambah share ke GRUP tempat user berada (paritas OxiCloud:
+    // share grup muncul di Shared with me anggota grup).
+    struct ShareMeta {
+        kind: String,
+        item_id: String,
+        share_id: String,
+        shared_by_id: String,
+        permission: String,
+        created_at: Value,
+        group_id: Option<String>,
+    }
+    let cols_pg = "\"id\", \"shareableType\", \"shareableId\", \"sharedById\", \"sharedWithGroupId\", \"permission\", \"createdAt\"";
+    let cols_lite =
+        "id, shareableType, shareableId, sharedById, sharedWithGroupId, permission, createdAt";
+
+    let direct_sql = if pg {
+        format!("SELECT {cols_pg} FROM \"Share\" WHERE \"sharedWithId\" = $1 AND \"recipientRemovedAt\" IS NULL")
     } else {
-        "SELECT shareableType, shareableId FROM Share \
-         WHERE sharedWithId = ? AND recipientRemovedAt IS NULL"
+        format!(
+            "SELECT {cols_lite} FROM Share WHERE sharedWithId = ? AND recipientRemovedAt IS NULL"
+        )
+    };
+    let mut all_rows = sqlx::query(&direct_sql)
+        .bind(&user.id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+
+    let group_rows = sqlx::query(if pg {
+        "SELECT \"groupId\" FROM \"GroupMember\" WHERE \"userId\" = $1"
+    } else {
+        "SELECT groupId FROM GroupMember WHERE userId = ?"
     })
     .bind(&user.id)
     .fetch_all(&state.db)
     .await
     .map_err(ApiError::Sqlx)?;
+    for g in &group_rows {
+        let gid = g.get::<String, _>("groupId");
+        let group_sql = if pg {
+            format!("SELECT {cols_pg} FROM \"Share\" WHERE \"sharedWithGroupId\" = $1 AND \"revokedAt\" IS NULL")
+        } else {
+            format!(
+                "SELECT {cols_lite} FROM Share WHERE sharedWithGroupId = ? AND revokedAt IS NULL"
+            )
+        };
+        let rows = sqlx::query(&group_sql)
+            .bind(&gid)
+            .fetch_all(&state.db)
+            .await
+            .map_err(ApiError::Sqlx)?;
+        all_rows.extend(rows);
+    }
+
+    let mut metas: Vec<ShareMeta> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in &all_rows {
+        let kind = s.get::<String, _>("shareableType");
+        if kind != "file" && kind != "folder" {
+            continue;
+        }
+        let item_id = s.get::<String, _>("shareableId");
+        if !seen.insert(format!("{kind}:{item_id}")) {
+            continue; // direct menang atas grup (loop direct lebih dulu)
+        }
+        metas.push(ShareMeta {
+            kind,
+            item_id,
+            share_id: s.get::<String, _>("id"),
+            shared_by_id: s.get::<String, _>("sharedById"),
+            permission: s.get::<String, _>("permission"),
+            created_at: created_at_json(s),
+            group_id: s
+                .try_get::<Option<String>, _>("sharedWithGroupId")
+                .unwrap_or(None),
+        });
+    }
+
+    // Pemilik share (sharedBy) untuk enrichment `share.sharedBy`.
+    let mut owners: HashMap<String, Value> = HashMap::new();
+    for m in &metas {
+        if owners.contains_key(&m.shared_by_id) {
+            continue;
+        }
+        let row = sqlx::query(if pg {
+            "SELECT \"id\", \"fullName\", \"email\" FROM \"User\" WHERE \"id\" = $1"
+        } else {
+            "SELECT id, fullName, email FROM User WHERE id = ?"
+        })
+        .bind(&m.shared_by_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+        if let Some(r) = row {
+            owners.insert(
+                m.shared_by_id.clone(),
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "fullName": r.get::<Option<String>, _>("fullName"),
+                    "email": r.get::<Option<String>, _>("email"),
+                }),
+            );
+        }
+    }
+    let share_value = |m: &ShareMeta| -> Value {
+        json!({
+            "id": m.share_id,
+            "permission": m.permission,
+            "createdAt": m.created_at,
+            "sharedBy": owners.get(&m.shared_by_id).cloned().unwrap_or(Value::Null),
+            "sharedWithGroupId": m.group_id,
+        })
+    };
 
     let mut file_share_ids: Vec<String> = Vec::new();
     let mut folder_share_ids: Vec<String> = Vec::new();
-    for s in &shares {
-        match s.get::<String, _>("shareableType").as_str() {
-            "file" => file_share_ids.push(s.get::<String, _>("shareableId")),
-            "folder" => folder_share_ids.push(s.get::<String, _>("shareableId")),
+    for m in &metas {
+        match m.kind.as_str() {
+            "file" => file_share_ids.push(m.item_id.clone()),
+            "folder" => folder_share_ids.push(m.item_id.clone()),
             _ => {}
         }
     }
@@ -866,7 +1287,19 @@ pub async fn shared_list(
             query = query.bind(id);
         }
         let rows = query.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
-        shared_files_raw = rows.iter().map(file_json).collect();
+        shared_files_raw = rows
+            .iter()
+            .map(|row| {
+                let mut v = file_json(row);
+                let fid: String = row.get("id");
+                if let Some(m) = metas.iter().find(|m| m.kind == "file" && m.item_id == fid) {
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("share".into(), share_value(m));
+                    }
+                }
+                v
+            })
+            .collect();
     }
 
     // Folders shared (id IN (...) AND isTrashed = false) + jumlah files
@@ -916,6 +1349,12 @@ pub async fn shared_list(
             o.insert("name".into(), json!(row.get::<String, _>("name")));
             o.insert("createdAt".into(), created_at_json(row));
             o.insert("_count".into(), json!({ "files": n, "children": 0 }));
+            if let Some(m) = metas
+                .iter()
+                .find(|m| m.kind == "folder" && m.item_id == folder_id)
+            {
+                o.insert("share".into(), share_value(m));
+            }
             shared_folders.push(Value::Object(o));
             shared_folder_ids.push(row.get::<String, _>("id"));
         }

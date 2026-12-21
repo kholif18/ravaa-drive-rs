@@ -14,7 +14,14 @@ import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/compone
 import { MobileActionsProvider } from "@/components/providers/mobile-actions-provider";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { cn } from "@/lib/utils";
+import { getJson, postJson } from "@/lib/api";
 import { Share2 } from "lucide-react";
+
+interface ShareInfo {
+  permission?: string;
+  sharedBy?: { fullName: string | null; email: string | null } | null;
+  sharedWithGroupId?: string | null;
+}
 
 interface FileItem {
   id: string;
@@ -23,6 +30,7 @@ interface FileItem {
   fileSize: bigint;
   isStarred: boolean;
   createdAt: string;
+  share?: ShareInfo;
 }
 
 interface FolderItem {
@@ -33,6 +41,7 @@ interface FolderItem {
     files: number;
     children: number;
   };
+  share?: ShareInfo;
 }
 
 interface UserInfo {
@@ -71,19 +80,17 @@ function SharedContent() {
 
   const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) {
-        setUser(data.data.user);
-      }
+      const data = await getJson<{ data: { user: UserInfo } }>("/api/auth/me");
+      if (data) setUser(data.data.user);
     } catch {}
   }, []);
 
   const fetchFiles = useCallback(async () => {
     try {
-      const response = await fetch("/api/files/shared");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { files: FileItem[]; folders: FolderItem[] } }>(
+        "/api/files/shared"
+      );
+      if (data) {
         setFiles(data.data.files || []);
         setFolders(data.data.folders || []);
       }
@@ -97,6 +104,22 @@ function SharedContent() {
   useEffect(() => {
     Promise.all([fetchUser(), fetchFiles()]);
   }, [fetchUser, fetchFiles]);
+
+  // Ringkasan pemberi share (dari enrichment backend): "Alice (2) · Bob (1…)"
+  const sharers = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const item of [...files, ...folders]) {
+      const s = item.share;
+      if (!s?.sharedBy) continue;
+      const who = s.sharedBy;
+      const key = who.email || who.fullName || "unknown";
+      const label = `${who.fullName || who.email || "Seseorang"}${s.sharedWithGroupId ? " (group)" : ""}`;
+      const cur = counts.get(key);
+      if (cur) cur.count += 1;
+      else counts.set(key, { label, count: 1 });
+    }
+    return [...counts.values()];
+  }, [files, folders]);
 
   const sortedFiles = useMemo(() => sortItems(files, sortBy, false), [files, sortBy]);
   const sortedFolders = useMemo(() => sortItems(folders, sortBy, true), [folders, sortBy]);
@@ -115,11 +138,7 @@ function SharedContent() {
     try {
       const fileIds = selected.filter((s) => s.type === "file").map((s) => s.id);
       const folderIds = selected.filter((s) => s.type === "folder").map((s) => s.id);
-      await fetch("/api/share/bulk-remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileIds, folderIds }),
-      });
+      await postJson("/api/share/bulk-remove", { fileIds, folderIds });
       clearSelection();
       fetchFiles();
     } catch (error) {
@@ -171,6 +190,11 @@ function SharedContent() {
         className={cn("flex-1 overflow-auto p-6 transition-all duration-200", selectedCount > 0 && "pb-28 md:pb-6")}
         onClick={clearSelection}
       >
+        {!isLoading && sharers.length > 0 && (
+          <p className={cn("text-xs mb-4", isDark ? "text-zinc-500" : "text-slate-500")}>
+            Shared by {sharers.map((s) => `${s.label} (${s.count})`).join(" · ")}
+          </p>
+        )}
         {isLoading ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
             {Array.from({ length: 12 }).map((_, i) => (
