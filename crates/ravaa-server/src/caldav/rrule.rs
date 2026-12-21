@@ -12,10 +12,12 @@
 //! - `BYDAY` (termasuk ordinal `2TU`, `-1FR`), `BYMONTHDAY` (negatif =
 //!   dari akhir bulan), `BYMONTH`, `WKST`
 //!
-//! Bagian yang belum didukung (`EXDATE`, `RDATE`, `BYSETPOS`, `BYWEEKNO`,
-//! `BYYEARDAY`, `BYHOUR`, `BYMINUTE`, `BYSECOND`) membuat `parse`
-//! mengembalikan `None`, dan pemanggil menjatuhkan event ke perilaku lama
+//! Bagian yang belum didukung (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`,
+//! `BYHOUR`, `BYMINUTE`, `BYSECOND`) membuat `parse` mengembalikan
+//! `None`, dan pemanggil menjatuhkan event ke perilaku lama
 //! (diperlakukan non-berulang) — aman, alih-alih mengekspansi salah.
+//! `EXDATE`/`RDATE` bukan bagian RRULE — ditangani di luar parser ini
+//! (`expand_ex`/`overlaps_ex` menerima daftarnya dari lapisan ICS).
 //!
 //! Algoritma: iterasi hari dari `DTSTART` (pada zona lokal DTSTART),
 //! tiap tanggal diuji terhadap aturan, dihentikan oleh `COUNT`/`UNTIL`/
@@ -24,6 +26,7 @@
 use chrono::{
     DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc, Weekday,
 };
+use serde_json::{json, Value};
 
 /// Batas iterasi hari (±200 tahun) supaya aturan tanpa batas tetap aman.
 const MAX_DAYS: i64 = 366 * 200;
@@ -515,6 +518,131 @@ pub fn expand_ex(
     out
 }
 
+/// Parse satu batas jendela (RFC3339 atau tanggal `YYYY-MM-DD` → tengah
+/// malam UTC) untuk ekspansi tampilan kalender web.
+fn parse_window_instant(s: &str) -> Option<DateTime<Utc>> {
+    let s = s.trim();
+    if let Ok(d) = DateTime::parse_from_rfc3339(s) {
+        return Some(d.with_timezone(&Utc));
+    }
+    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|n| n.and_utc())
+}
+
+/// Jendela `[from, to)` terurut dari dua parameter query — urutan apa
+/// pun diterima (frontend lama mengirim from/to terbalik secara historis).
+pub fn parse_window(from: &str, to: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let a = parse_window_instant(from)?;
+    let b = parse_window_instant(to)?;
+    if a == b {
+        return None;
+    }
+    Some(if a < b { (a, b) } else { (b, a) })
+}
+
+/// Ekspansi daftar event JSON (bentuk `event_json`) ke occurrence nyata
+/// dalam jendela `[from, to)` — untuk tampilan web yang hanya bisa
+/// me-render satu `startAt` per item.
+///
+/// - Event non-berulang: dipertahankan bila overlap jendela.
+/// - Event berulang valid: diganti clone per occurrence (EXDATE dari
+///   field temp `_exdates`/`_rdates` yang dilampirkan handler dari
+///   ICS tersimpan); occurrence pertama = DTSTART itu sendiri.
+/// - `recurring: true` + `occurrenceStart` disisipkan agar UI bisa
+///   menandai occurrence seri (edit tetap ke event master).
+/// - Field temp `_exdates`/`_rdates` selalu dibuang dari output.
+pub fn expand_event_values(
+    events: Vec<Value>,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Vec<Value> {
+    fn parse_instant(v: &Value) -> Option<DateTime<Utc>> {
+        v.as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc))
+    }
+    fn parse_list(ev: &Value, key: &str) -> Vec<DateTime<Utc>> {
+        ev.get(key)
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(parse_instant).collect())
+            .unwrap_or_default()
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    for mut ev in events {
+        let exdates = parse_list(&ev, "_exdates");
+        let rdates = parse_list(&ev, "_rdates");
+        if let Some(o) = ev.as_object_mut() {
+            o.remove("_exdates");
+            o.remove("_rdates");
+        }
+        let Some(start_off) = ev
+            .get("startAt")
+            .and_then(|v| v.as_str())
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        else {
+            continue;
+        };
+        let start_u = start_off.with_timezone(&Utc);
+        let end_off = ev.get("endAt").and_then(|v| {
+            v.as_str()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        });
+        let end_u = end_off.map(|d| d.with_timezone(&Utc)).unwrap_or(start_u);
+        let dur = end_u - start_u;
+
+        let rule = ev
+            .get("rrule")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .and_then(parse);
+        match rule {
+            Some(rule) => {
+                for occ in expand_ex(
+                    &rule,
+                    start_off,
+                    Some(from),
+                    Some(to),
+                    &exdates,
+                    &rdates,
+                    500,
+                ) {
+                    let mut clone = ev.clone();
+                    if let Some(o) = clone.as_object_mut() {
+                        o.insert("startAt".into(), json!(occ.to_rfc3339()));
+                        if ev.get("endAt").and_then(|v| v.as_str()).is_some() {
+                            o.insert("endAt".into(), json!((occ + dur).to_rfc3339()));
+                        }
+                        o.insert("recurring".into(), json!(true));
+                        o.insert("occurrenceStart".into(), json!(occ.to_rfc3339()));
+                    }
+                    out.push(clone);
+                }
+            }
+            None => {
+                if start_u < to && end_u >= from {
+                    out.push(ev);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        let ka = a
+            .get("startAt")
+            .and_then(parse_instant)
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        let kb = b
+            .get("startAt")
+            .and_then(parse_instant)
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        ka.cmp(&kb)
+    });
+    out
+}
+
 // ── Test ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -625,6 +753,37 @@ mod tests {
             &ex,
             &[],
         ));
+    }
+
+    #[test]
+    fn expand_event_values_recurring_window() {
+        let weekly = json!({
+            "id": "e1", "title": "Standup",
+            "startAt": "2026-01-05T10:00:00+07:00", "endAt": "2026-01-05T10:30:00+07:00",
+            "rrule": "FREQ=WEEKLY;COUNT=4",
+        });
+        let once = json!({
+            "id": "e2", "title": "Sekali",
+            "startAt": "2026-01-20T09:00:00+07:00", "endAt": null, "rrule": null,
+        });
+        let outside = json!({
+            "id": "e3", "title": "Luar jendela",
+            "startAt": "2026-03-01T09:00:00+07:00", "endAt": null, "rrule": null,
+        });
+        let (from, to) =
+            parse_window("2026-01-12T00:00:00Z", "2026-01-31T00:00:00Z").expect("window");
+        let out = expand_event_values(vec![weekly, once, outside], from, to);
+        // Occurrence Senin 12/19/26 (UTC 03:00) + event sekali 20 Jan; e3 gugur.
+        assert_eq!(out.len(), 4, "{out:?}");
+        assert_eq!(out[0]["recurring"], true);
+        assert!(out[0]["startAt"]
+            .as_str()
+            .unwrap()
+            .starts_with("2026-01-12"));
+        assert!(out.iter().all(|e| e.get("_exdates").is_none()));
+        // Urutan: 12 Jan (e1), 19 Jan (e1), 20 Jan (e2, sekali), 26 Jan (e1).
+        assert_eq!(out[2]["id"], "e2");
+        assert_eq!(out[3]["id"], "e1");
     }
 
     #[test]

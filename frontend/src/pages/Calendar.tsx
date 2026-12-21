@@ -11,6 +11,10 @@ interface CalendarEvent {
   id: string; calendarId: string; title: string; startAt: string; endAt: string | null;
   allDay: boolean; location: string | null; description: string | null;
   alarms?: Array<{ minutes: number; action: string }>;
+  rrule?: string | null;
+  /** Dari ekspansi backend: occurrence seri berulang. */
+  recurring?: boolean;
+  occurrenceStart?: string;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -81,21 +85,43 @@ export default function CalendarPage() {
   const [location, setLocation] = useState("");
   const [desc, setDesc] = useState("");
   const [alarmMinutes, setAlarmMinutes] = useState<number[]>([]);
+  const [recurFreq, setRecurFreq] = useState("");
+  const [recurCount, setRecurCount] = useState("");
+  const [recurInit, setRecurInit] = useState<{ freq: string; count: string } | null>(null);
 
   // Bulan yang sedang tampil diturunkan dari anchor (hari acak di bulan tsb)
   const month = useMemo(() => new Date(anchor.getFullYear(), anchor.getMonth(), 1), [anchor]);
 
+  // Jendela fetch event: bulan sebelumnya + bulan tampil + berikutnya —
+  // backend mengekspansi occurrence berulang hanya di dalam jendela ini.
+  function eventWindow() {
+    const y = anchor.getFullYear(), m = anchor.getMonth();
+    return {
+      from: new Date(y, m - 1, 1).toISOString(),
+      to: new Date(y, m + 2, 1).toISOString(),
+    };
+  }
+
+  async function loadEvents() {
+    const { from, to } = eventWindow();
+    const eRes = await fetch(
+      `/api/calendar-events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      { credentials: "include" }
+    ).then(r => r.json()).catch(() => ({ success: false }));
+    if (eRes.success) setEvents(eRes.data.events);
+  }
+
   async function load() {
-    const [cRes, eRes, gRes] = await Promise.all([
+    const [cRes, gRes] = await Promise.all([
       fetch("/api/calendars", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
-      fetch("/api/calendar-events", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
       fetch("/api/calendar/google/status", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
     ]);
     if (cRes.success) setCalendars(cRes.data.calendars);
-    if (eRes.success) setEvents(eRes.data.events);
     if (gRes.success) setGoogleStatus(gRes.data);
+    await loadEvents();
   }
   useEffect(() => { load(); }, []);
+  useEffect(() => { void loadEvents(); }, [month]);
   useEffect(() => { setMiniMonth(new Date(anchor.getFullYear(), anchor.getMonth(), 1)); }, [anchor]);
   useEffect(() => {
     if (searchParams.get("googleConnected") === "1") {
@@ -122,6 +148,9 @@ export default function CalendarPage() {
     setLocation("");
     setDesc("");
     setAlarmMinutes([]);
+    setRecurFreq("");
+    setRecurCount("");
+    setRecurInit(null);
     setStartTime(time || "09:00");
     if (time) {
       const h = parseInt(time, 10);
@@ -142,6 +171,11 @@ export default function CalendarPage() {
     setLocation(event.location || "");
     setDesc(event.description || "");
     setAlarmMinutes((event.alarms || []).map(a => a.minutes));
+    const freq = /FREQ=([A-Z]+)/.exec(event.rrule || "")?.[1] || "";
+    const count = /COUNT=(\d+)/.exec(event.rrule || "")?.[1] || "";
+    setRecurFreq(freq);
+    setRecurCount(count);
+    setRecurInit(freq || count ? { freq, count } : null);
     setStartDate(dateKey(start));
     setEndDate(dateKey(end));
     setStartTime(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
@@ -218,6 +252,19 @@ export default function CalendarPage() {
       startAt,
       endAt,
       alarms: alarmMinutes.map(m => ({ minutes: m, action: "DISPLAY" })),
+      // Recurrence: freq/count tak berubah saat edit → kirim rrule asli
+      // utuh (bagian kompleks seperti BYDAY tidak hilang); baru/diubah →
+      // rakit dari form; dikosongkan → "" menghapus seri (PATCH COALESCE).
+      rrule: (() => {
+        const countNum = parseInt(recurCount, 10);
+        const built = recurFreq
+          ? `FREQ=${recurFreq}${countNum > 0 ? `;COUNT=${countNum}` : ""}`
+          : null;
+        if (editingEvent && recurInit && recurFreq === recurInit.freq && recurCount === recurInit.count) {
+          return editingEvent.rrule ?? null;
+        }
+        return editingEvent ? (built ?? "") : built;
+      })(),
       attendees: [],
     });
 
@@ -452,6 +499,21 @@ export default function CalendarPage() {
           {saveError && <div role="alert" className="text-xs rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-red-500">{saveError}</div>}
           <label className="text-xs opacity-60">Lokasi<div className="mt-1 flex items-center gap-2"><MapPin className="w-4 h-4 opacity-70"/><input value={location} onChange={e=>setLocation(e.target.value)} placeholder="Rapat, Zoom, alamat…" className={cn("h-10 flex-1 rounded-lg border px-3 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></div></label>
           <label className="text-xs opacity-60">Deskripsi<textarea value={desc} onChange={e=>setDesc(e.target.value)} rows={2} placeholder="Catatan, agenda, tautan…" className={cn("mt-1 w-full resize-none rounded-xl border px-3 py-2 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></label>
+          <label className="text-xs opacity-60">Berulang
+            <div className="mt-1 flex items-center gap-2">
+              <select value={recurFreq} onChange={e=>setRecurFreq(e.target.value)} className={cn("h-10 flex-1 rounded-lg border px-3 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08] [color-scheme:dark]" : "bg-slate-50 border-slate-200")}>
+                <option value="">Tidak berulang</option>
+                <option value="DAILY">Harian</option>
+                <option value="WEEKLY">Mingguan</option>
+                <option value="MONTHLY">Bulanan</option>
+                <option value="YEARLY">Tahunan</option>
+              </select>
+              {recurFreq && (
+                <input type="number" min="1" value={recurCount} onChange={e=>setRecurCount(e.target.value)} placeholder="Tanpa batas" className={cn("h-10 w-32 rounded-lg border px-3 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")} />
+              )}
+            </div>
+            {!!recurFreq && <span className="text-[11px] opacity-50">Jumlah occurrence — kosongkan untuk tanpa batas. Mengubah satu occurrence akan mengubah seluruh seri.</span>}
+          </label>
           <div className="text-xs opacity-60">
             <span className="flex items-center gap-1.5"><Bell className="w-3.5 h-3.5 opacity-70"/>Pengingat</span>
             <div className="mt-1.5 flex flex-wrap gap-1.5">

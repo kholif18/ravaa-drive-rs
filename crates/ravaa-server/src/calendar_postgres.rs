@@ -174,17 +174,21 @@ pub async fn events_get(
         sql.push_str(&format!(" AND e.\"calendarId\"=${n}"));
         vals.push(cid.clone());
     }
-    if let Some(from) = &q.from {
-        n += 1;
-        sql.push_str(&format!(" AND e.\"startAt\" < ${n}"));
-        vals.push(from.clone());
-    }
-    if let Some(to) = &q.to {
-        n += 1;
-        sql.push_str(&format!(
-            " AND (e.\"endAt\" IS NULL OR e.\"endAt\" >= ${n})"
-        ));
-        vals.push(to.clone());
+    // Kedua parameter ada → ekspansi recurrence di Rust (lihat calendar.rs).
+    let both = q.from.is_some() && q.to.is_some();
+    if !both {
+        if let Some(from) = &q.from {
+            n += 1;
+            sql.push_str(&format!(" AND e.\"startAt\" < ${n}"));
+            vals.push(from.clone());
+        }
+        if let Some(to) = &q.to {
+            n += 1;
+            sql.push_str(&format!(
+                " AND (e.\"endAt\" IS NULL OR e.\"endAt\" >= ${n})"
+            ));
+            vals.push(to.clone());
+        }
     }
     sql.push_str(" ORDER BY e.\"startAt\" ASC");
     let mut query = sqlx::query(&sql).bind(&vals[0]);
@@ -192,9 +196,31 @@ pub async fn events_get(
         query = query.bind(v);
     }
     let rows = query.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
-    Ok(Json(
-        json!({"success":true,"data":{"events":rows.iter().map(event_json).collect::<Vec<_>>()}}),
-    ))
+    let mut events: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut v = event_json(r);
+            if let Ok(Some(ics)) = r.try_get::<Option<String>, _>("ics") {
+                if let Some(p) = crate::caldav::ics::parse_ics(&ics) {
+                    if !p.exdates.is_empty() {
+                        v["_exdates"] = json!(p.exdates);
+                    }
+                    if !p.rdates.is_empty() {
+                        v["_rdates"] = json!(p.rdates);
+                    }
+                }
+            }
+            v
+        })
+        .collect();
+    if both {
+        if let (Some(f), Some(t)) = (&q.from, &q.to) {
+            if let Some((w0, w1)) = crate::caldav::rrule::parse_window(f, t) {
+                events = crate::caldav::rrule::expand_event_values(events, w0, w1);
+            }
+        }
+    }
+    Ok(Json(json!({"success":true,"data":{"events":events}})))
 }
 
 #[utoipa::path(post,path="/api/calendar-events",tag="calendar",security(("ravaa_session"=[])),request_body=Value,responses((status=200,description="Event dibuat",body=Value),(status=400,description="Tidak valid",body=Value),(status=404,description="Kalender tidak ditemukan",body=Value)))]

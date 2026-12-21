@@ -258,13 +258,19 @@ mod calendar_impl {
             sql.push_str(" AND e.calendarId = ?");
             values.push(cid.clone());
         }
-        if let Some(from) = &q.from {
-            sql.push_str(" AND e.startAt < ?");
-            values.push(from.clone());
-        }
-        if let Some(to) = &q.to {
-            sql.push_str(" AND (e.endAt IS NULL OR e.endAt >= ?)");
-            values.push(to.clone());
+        // Kedua parameter ada → jendela ekspansi recurrence: filter
+        // rentang SQL lama dilepas, penyaringan dilakukan per-instan
+        // di Rust (`expand_event_values`). Satu parameter → perilaku lama.
+        let both = q.from.is_some() && q.to.is_some();
+        if !both {
+            if let Some(from) = &q.from {
+                sql.push_str(" AND e.startAt < ?");
+                values.push(from.clone());
+            }
+            if let Some(to) = &q.to {
+                sql.push_str(" AND (e.endAt IS NULL OR e.endAt >= ?)");
+                values.push(to.clone());
+            }
         }
         sql.push_str(" ORDER BY e.startAt ASC");
 
@@ -273,7 +279,32 @@ mod calendar_impl {
             query = query.bind(v);
         }
         let rows = query.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
-        let events: Vec<Value> = rows.iter().map(event_json).collect();
+        let mut events: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let mut v = event_json(r);
+                // EXDATE/RDATE hanya ada di ICS mentah tersimpan — lampirkan
+                // sebagai field temp untuk ekspansi, dibuang sebelum respons.
+                if let Ok(Some(ics)) = r.try_get::<Option<String>, _>("ics") {
+                    if let Some(p) = crate::caldav::ics::parse_ics(&ics) {
+                        if !p.exdates.is_empty() {
+                            v["_exdates"] = json!(p.exdates);
+                        }
+                        if !p.rdates.is_empty() {
+                            v["_rdates"] = json!(p.rdates);
+                        }
+                    }
+                }
+                v
+            })
+            .collect();
+        if both {
+            if let (Some(f), Some(t)) = (&q.from, &q.to) {
+                if let Some((w0, w1)) = crate::caldav::rrule::parse_window(f, t) {
+                    events = crate::caldav::rrule::expand_event_values(events, w0, w1);
+                }
+            }
+        }
         Ok(Json(
             json!({ "success": true, "data": { "events": events } }),
         ))

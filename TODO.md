@@ -108,8 +108,10 @@
   - `EXDATE`/`RDATE` **selesai 21 Des 2026**: parse multi-nilai di
     `ics.rs` + `overlaps_ex`/`expand_ex` di `rrule.rs` (EXDATE menang)
     + serialisasi ulang; time-range CalDAV memfilter occurrence yang
-    dikecualikan. Sisa: ekspansi per-occurrence di UI web (frontend
-    kini menampilkan per `DTSTART`), `ical-rs` bila butuh cakupan penuh.
+    dikecualikan. Ekspansi per-occurrence di UI web **selesai 21 Des
+    2026** (backend `expand_event_values` dalam jendela from/to +
+    fetch berjendela di halaman Kalender + field Berulang di form).
+    Sisa: `ical-rs` bila suatu saat butuh cakupan penuh.
 - [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
 
 **Fase 3 — CalDAV/CardDAV server:**

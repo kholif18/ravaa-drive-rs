@@ -131,7 +131,7 @@ export function EventTimeGrid({ days, events, isDark, onSelect, onCreateAt }: Pr
               .filter((e) => e.allDay && occupiesDay(e, d))
               .map((e) => (
                 <button
-                  key={e.id}
+                  key={`${e.id}-${e.startAt}`}
                   type="button"
                   title={e.title}
                   onClick={() => onSelect(e)}
@@ -208,7 +208,7 @@ export function EventTimeGrid({ days, events, isDark, onSelect, onCreateAt }: Pr
               >
                 {laid.map(({ ev, s, e, col, cols }) => (
                   <button
-                    key={ev.id}
+                    key={`${ev.id}-${ev.startAt}`}
                     type="button"
                     title={ev.title}
                     onClick={(e2) => {
