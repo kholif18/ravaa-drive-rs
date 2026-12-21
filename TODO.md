@@ -433,10 +433,27 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 **Benefits**: Scalability, durability, CDN integration
 
 **Implementation**:
-- [ ] Abstract storage layer: trait `StorageBackend { put(), get(), delete() }`
-  - Implementations: `LocalFsBackend`, `S3Backend`
-- [ ] Use `rusoto_s3` or `aws-sdk-rust`
-- [ ] Config: `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`
+- [x] Abstract storage layer: trait `StorageBackend { put_bytes,
+      put_from_path, get_bytes, get_stream, delete, copy, relocate,
+      local_path }` (`files/storage_backend.rs`) dengan semua jalur byte
+      termigrasi (upload/chunk/WebDAV/WOPI/thumbnail/ZIP/download) —
+      **selesai 21 Des 2026**
+- [x] Use `rusoto_s3` or `aws-sdk-rust` — memakai `aws-sdk-s3` (feature
+      `s3`, opsional); multipart manual untuk file > 64 MiB; checksum
+      `WhenRequired` untuk kompatibilitas S3-compatible — **selesai
+      21 Des 2026**
+- [x] Config: `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_REGION`,
+      `S3_ENDPOINT` (+ `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`
+      opsional) dengan validasi gagal-cepat saat startup — **selesai
+      21 Des 2026**
+- [x] Verifikasi lawan S3-compatible lokal (S3Mock via Docker,
+      `tests/s3_smoke.rs` ter-gate `RAVAA_S3_TEST_ENDPOINT`): put/get/
+      stream+Range/copy/relocate/delete, multipart 70 MiB, dan jalur
+      HTTP WebDAV PUT/GET/Range/DELETE — **lulus 21 Des 2026**
+  - Batasan yang disadari: hanya lokasi **default** yang ke bucket
+    (lokasi kustom terdaftar tetap disk); blob vault, subcommand
+    `backup` (menyalin pohon `uploads/`), dan relokasi antar-lokasi
+    admin tetap berbasis disk lokal.
 
 **Effort**: Medium (2-3 weeks)  
 **Value**: Medium (useful for cloud deployments, overkill for home server)

@@ -4,6 +4,19 @@ Semua perubahan penting Ravaa-Drive dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Ditambahkan
+
+- **Backend penyimpanan S3-compatible** (feature `s3`, `aws-sdk-s3`):
+  `STORAGE_BACKEND=s3` + `S3_BUCKET`/`S3_REGION`/`S3_ENDPOINT` (+
+  kredensial opsional) mengarahkan lokasi default ke bucket
+  (path-style untuk endpoint kustom seperti MinIO). Seluruh jalur byte
+  (upload single/chunked, WebDAV, WOPI, thumbnail, unduhan ZIP,
+  download + Range) melewati trait `StorageBackend`; file > 64 MiB
+  memakai multipart upload. Terverifikasi lawan S3Mock lokal
+  (`tests/s3_smoke.rs`). Lokasi storage kustom tetap disk lokal.
+
 ## [1.0.0] — 2026-12-21
 
 Rilis stabil pertama. Satu binary Rust (Axum + SQLite/PostgreSQL) menyajikan

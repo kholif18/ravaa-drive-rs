@@ -80,6 +80,10 @@ clap = { version = "4", features = ["derive", "env"], optional = true }
 # office: fetch discovery Collabora (server-side, ala fetch Next lama)
 # + parsing URL/percent-encode WOPISrc
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# s3: backend byte S3-compatible (feature `s3`; hanya lokasi default →
+# bucket, lokasi kustom tetap disk). Opsional agar build default
+# SQLite tidak menarik pohon aws-* yang besar.
+aws-sdk-s3 = { version = "1", optional = true }
 url = "2"
 
 # thumbnail (pola OxiCloud: decode image → resize cepat → WebP disk cache)
@@ -107,6 +111,5 @@ utoipa = { version = "6.0.0", default-features = false, features = ["macros", "a
 default = ["sqlite"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlite", "sqlx/postgres", "dep:clap"]
-# Backend byte S3-compatible (lokasi default → bucket). Dependensi
-# aws-sdk-s3 ditambahkan bersama implementasi S3Backend.
-s3 = []
+# Backend byte S3-compatible (lokasi default → bucket).
+s3 = ["dep:aws-sdk-s3"]
