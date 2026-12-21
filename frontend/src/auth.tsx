@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ApiError, getJson, postJson, type ApiResponse } from "@/lib/api";
 
 export interface User {
   id: string;
@@ -44,9 +45,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      setUser(data.success ? (data.data.user as User) : null);
+      // Skema respons /api/auth/me di OpenAPI masih `{}` (handler Value),
+      // jadi bentuknya ditulis lokal di sini.
+      interface MeResponse {
+        success: boolean;
+        data: { user: User };
+      }
+      const data = await getJson<MeResponse>("/api/auth/me");
+      setUser(data ? data.data.user : null);
     } catch {
       setUser(null);
     } finally {
@@ -61,22 +67,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string): Promise<LoginResult> => {
       try {
-        const res = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+        await postJson<ApiResponse<"/api/auth/login", "post">>("/api/auth/login", {
+          email: email.trim().toLowerCase(),
+          password,
         });
-        const data = await res.json();
-        if (!data.success) {
-          return {
-            ok: false,
-            error: data.error ?? "Login failed",
-            field: data.field,
-          };
-        }
         await refresh();
         return { ok: true };
-      } catch {
+      } catch (e) {
+        if (e instanceof ApiError) {
+          return { ok: false, error: e.message ?? "Login failed", field: e.field };
+        }
         return { ok: false, error: "An error occurred. Please try again." };
       }
     },
@@ -85,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await postJson("/api/auth/logout", {});
     } catch {
       // diabaikan — sesi tetap dibersihkan lokal
     }

@@ -1,5 +1,29 @@
 //! Helper fetch JSON ke API Rust — bentuk response mengikuti API lama:
 //! `{ success: boolean, error?: string, ... }`.
+//!
+//! Tipe API hasil generate dari OpenAPI (`./api-types`, dibuat
+//! `npm run gen:api`) diekspor ulang di sini agar pemanggil bisa
+//! memakai `getJson<ApiResponse<"/api/...", "get">>(...)` untuk
+//! respons yang skemanya terdefinisi di spec; endpoint yang skema
+//! responsnya masih `{}` di sisi server bertipe `unknown` di sini —
+//! pakai bentuk manual seperti sebelumnya untuk kasus itu.
+
+import type { components, paths } from "./api-types";
+
+export type { components, paths };
+
+/** Skema komponen OpenAPI (LoginBody, MobileLoginBody, …). */
+export type ApiSchemas = components["schemas"];
+
+/** Tipe body respons sukses (200) endpoint tertentu dari spec. */
+export type ApiResponse<
+  P extends keyof paths,
+  M extends keyof paths[P],
+> = paths[P][M] extends {
+  responses: { 200: { content: { "application/json": infer R } } };
+}
+  ? R
+  : never;
 
 export interface ApiEnvelope {
   success: boolean;
