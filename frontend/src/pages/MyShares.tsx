@@ -265,8 +265,10 @@ export default function MySharesPage() {
                       "flex flex-wrap items-center gap-3 p-3 rounded-xl border transition-colors",
                       isDark
                         ? "bg-[#141414] border-white/[0.06] hover:bg-[#1A1A1A]"
-                        : "bg-white border-slate-200 hover:bg-slate-50",
-                      revoked && "opacity-55"
+                        : "bg-white border-slate-200 hover:bg-slate-50"
+                      // Tanpa opacity pada baris revoked — badge "Revoked"
+                      // cukup jadi penanda; tombol aksi tetap harus
+                      // terlihat aktif (share ulang / hapus permanen).
                     )}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1 basis-56">
@@ -380,8 +382,10 @@ export default function MySharesPage() {
                             setDialogItem({ id: share.item!.id, type: share.item!.type, name: share.item!.name })
                           }
                           className={cn(
-                            "p-2 rounded-lg",
-                            isDark ? "text-zinc-400 hover:bg-[#232323]" : "text-slate-500 hover:bg-slate-100"
+                            "p-2 rounded-lg border transition-colors",
+                            isDark
+                              ? "text-zinc-100 border-white/15 bg-[#232323] hover:bg-[#2c2c2c]"
+                              : "text-slate-700 border-slate-300 bg-slate-50 hover:bg-slate-100"
                           )}
                           title={
                             revoked
@@ -395,10 +399,10 @@ export default function MySharesPage() {
                       <button
                         onClick={() => setRevokeShare(share)}
                         className={cn(
-                          "p-2 rounded-lg",
+                          "p-2 rounded-lg border transition-colors",
                           isDark
-                            ? "text-zinc-400 hover:bg-red-500/10 hover:text-red-400"
-                            : "text-slate-500 hover:bg-red-50 hover:text-red-500"
+                            ? "text-zinc-100 border-white/15 bg-[#232323] hover:bg-red-500/15 hover:text-red-400"
+                            : "text-slate-700 border-slate-300 bg-slate-50 hover:bg-red-50 hover:text-red-500"
                         )}
                         title={revoked ? "Hapus permanen dari riwayat" : "Revoke share"}
                       >
