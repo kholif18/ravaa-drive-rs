@@ -13,6 +13,11 @@ import {
   CheckSquare,
   Settings,
   StickyNote,
+  Send,
+  ShieldCheck,
+  CalendarDays,
+  ImageIcon,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/components/providers/theme-provider";
@@ -58,12 +63,19 @@ export function MobileNav({ isAdmin }: MobileNavProps) {
     setShowMore(false);
   }, [pathname]);
 
+  // Urutan mengikuti kelompok sidebar: Drive → Sharing →
+  // Workspace → Tools → User.
   const allMoreItems = [
     { label: "Recent", href: "/drive/recent", icon: Clock },
+    { label: "Photos", href: "/drive/photos", icon: ImageIcon, pluginId: "photos" },
+    { label: "My Shares", href: "/drive/my-shares", icon: Send },
+    { label: "Notes", href: "/notes", icon: StickyNote, pluginId: "notes" },
+    { label: "Tasks", href: "/todos", icon: CheckSquare, pluginId: "tasks" },
+    { label: "Calendar", href: "/calendar", icon: CalendarDays },
+    { label: "Contacts", href: "/contacts", icon: Users },
+    { label: "Vault", href: "/vault", icon: ShieldCheck },
     { label: "Storage", href: "/drive/storage", icon: ChartPie },
     { label: "Duplicates", href: "/drive/duplicates", icon: CopyX },
-    { label: "Tasks", href: "/todos", icon: CheckSquare, pluginId: "tasks" },
-    { label: "Notes", href: "/notes", icon: StickyNote, pluginId: "notes" },
     { label: "Settings", href: "/drive/profile", icon: Settings },
     ...(isAdmin ? [{ label: "Admin", href: "/admin", icon: Settings }] : []),
   ];

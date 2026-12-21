@@ -29,10 +29,13 @@ import { VideoThumb } from "./video-thumb";
 import { ItemCardMenu, type CardMenuAction } from "./item-card-menu";
 import { bulkDownload } from "./bulk-download";
 
-// Lazy-load heavy dialog components.
-const ShareDialog = lazy(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog })));
+// ShareDialog/BulkMoveDialog diimpor STATIS: halaman-halaman juga
+// mengimpornya statis, jadi lazy() di sini tidak pernah memisahkan
+// chunk (warning INEFFECTIVE_DYNAMIC_IMPORT) — bundle sama, tanpa warning.
+import { ShareDialog } from "./share-dialog";
+import { BulkMoveDialog } from "./bulk-move-dialog";
+// MoveDialog hanya dipakai dari sini → lazy tetap efektif.
 const MoveDialog = lazy(() => import("./move-dialog").then((m) => ({ default: m.MoveDialog })));
-const BulkMoveDialog = lazy(() => import("./bulk-move-dialog").then((m) => ({ default: m.BulkMoveDialog })));
 import { DetailsPanel } from "./details-panel";
 import { VersionsDialog } from "./versions-dialog";
 

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { useState, useEffect, type ElementType } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, type ElementType } from "react";
 import {
   Star,
   Share2,
@@ -16,6 +16,8 @@ import {
   CheckSquare,
   CalendarDays,
   ImageIcon,
+  Send,
+  ShieldCheck,
 } from "lucide-react";
 import { cn, formatFileSize } from "@/lib/utils";
 import { useTheme } from "@/components/providers/theme-provider";
@@ -62,23 +64,88 @@ export function Sidebar({ user }: { user: User }) {
     return enabledPlugins.includes(id);
   };
 
-  // Sections keep the sidebar tidy: Drive (browsing), Tools (utilities),
-  const driveItems = [
-    { label: "My Drive", href: "/drive", icon: HardDrive },
-    { label: "Recent", href: "/drive/recent", icon: Clock },
-    { label: "Starred", href: "/drive/starred", icon: Star },
-    { label: "Shared", href: "/drive/shared", icon: Share2 },
-    { label: "Photos", href: "/drive/photos", icon: ImageIcon, pluginId: "photos" },
-    { label: "Notes", href: "/notes", icon: FileText, pluginId: "notes" },
-    { label: "Tasks", href: "/todos", icon: CheckSquare, pluginId: "tasks" },
-    { label: "Calendar", href: "/calendar", icon: CalendarDays },
-    { label: "Activity", href: "/activity", icon: Activity },
-    { label: "Trash", href: "/drive/trash", icon: Trash2 },
-  ];
+  // Pengingat posisi scroll sidebar: simpanan per-tab (sessionStorage)
+  // dipulihkan saat sidebar terpasang lagi setelah pindah halaman, lalu
+  // menu aktif dijaga tetap terlihat di viewport nav — klik Settings
+  // (di bawah) tidak me-reset sidebar kembali ke atas.
+  const navRef = useRef<HTMLElement | null>(null);
 
-  const toolItems = [
-    { label: "Storage", href: "/drive/storage", icon: ChartPie },
-    { label: "Duplicates", href: "/drive/duplicates", icon: CopyX },
+  // Layout effect: posisi dipulihkan sebelum browser melukis frame,
+  // jadi tidak terlihat sidebar berkedip kembali ke atas.
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    try {
+      const saved = sessionStorage.getItem("ravaa-sidebar-scroll-top");
+      if (saved !== null) nav.scrollTop = Number(saved) || 0;
+    } catch {}
+  }, []);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const active = nav.querySelector<HTMLElement>('[data-active="true"]');
+    if (!active) return;
+    const navRect = nav.getBoundingClientRect();
+    const elRect = active.getBoundingClientRect();
+    if (elRect.bottom > navRect.bottom) {
+      nav.scrollTop += elRect.bottom - navRect.bottom + 8;
+    } else if (elRect.top < navRect.top) {
+      nav.scrollTop += elRect.top - navRect.top - 8;
+    }
+  }, [pathname]);
+
+  const handleNavScroll = () => {
+    const nav = navRef.current;
+    if (!nav) return;
+    try {
+      sessionStorage.setItem("ravaa-sidebar-scroll-top", String(Math.round(nav.scrollTop)));
+    } catch {}
+  };
+
+  // Sections keep the sidebar tidy:
+  // Drive (browsing) · Sharing (masuk/keluar) · Workspace (aplikasi
+  // produktivitas) · Tools (utilitas). Item plugin tetap digate
+  // `hasPlugin` per item.
+  const sections: {
+    label: string;
+    items: { label: string; href: string; icon: ElementType; pluginId?: string }[];
+  }[] = [
+    {
+      label: "Drive",
+      items: [
+        { label: "My Drive", href: "/drive", icon: HardDrive },
+        { label: "Recent", href: "/drive/recent", icon: Clock },
+        { label: "Starred", href: "/drive/starred", icon: Star },
+        { label: "Photos", href: "/drive/photos", icon: ImageIcon, pluginId: "photos" },
+        { label: "Activity", href: "/activity", icon: Activity },
+        { label: "Trash", href: "/drive/trash", icon: Trash2 },
+      ],
+    },
+    {
+      label: "Sharing",
+      items: [
+        { label: "Shared with me", href: "/drive/shared", icon: Share2 },
+        { label: "My Shares", href: "/drive/my-shares", icon: Send },
+      ],
+    },
+    {
+      label: "Workspace",
+      items: [
+        { label: "Notes", href: "/notes", icon: FileText, pluginId: "notes" },
+        { label: "Tasks", href: "/todos", icon: CheckSquare, pluginId: "tasks" },
+        { label: "Calendar", href: "/calendar", icon: CalendarDays },
+        { label: "Contacts", href: "/contacts", icon: Users },
+      ],
+    },
+    {
+      label: "Tools",
+      items: [
+        { label: "Vault", href: "/vault", icon: ShieldCheck },
+        { label: "Storage", href: "/drive/storage", icon: ChartPie },
+        { label: "Duplicates", href: "/drive/duplicates", icon: CopyX },
+      ],
+    },
   ];
 
   const userItems = [
@@ -115,6 +182,7 @@ export function Sidebar({ user }: { user: User }) {
       <Link
         key={item.href}
         to={item.href}
+        data-active={isActive ? "true" : undefined}
         title={collapsed ? item.label : undefined}
         className={cn(
           "flex items-center gap-2.5 rounded-xl transition-all duration-150 text-sm",
@@ -150,7 +218,7 @@ export function Sidebar({ user }: { user: User }) {
       {/* Logo */}
       <div
         className={cn(
-          "flex items-center border-b h-12 rounded-t-lg",
+          "flex items-center border-b h-12 shrink-0 rounded-t-lg",
           collapsed ? "justify-center px-2" : "px-4",
           theme === "dark" ? "border-white/[0.03]/50" : "border-slate-200"
         )}
@@ -179,12 +247,23 @@ export function Sidebar({ user }: { user: User }) {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-2 py-2">
-        {sectionHeader("Drive", true)}
-        {driveItems.filter(item => !(item as any).pluginId || hasPlugin((item as any).pluginId)).map((item) => navLink(item, "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20"))}
-
-        {sectionHeader("Tools")}
-        {toolItems.map((item) => navLink(item, "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20"))}
+      <nav
+        ref={navRef}
+        onScroll={handleNavScroll}
+        className="scroll-thin flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 py-2"
+      >
+        {sections.map((section, idx) => {
+          const items = section.items.filter(
+            (item) => !item.pluginId || hasPlugin(item.pluginId)
+          );
+          if (items.length === 0) return null;
+          return (
+            <div key={section.label}>
+              {sectionHeader(section.label, idx === 0)}
+              {items.map((item) => navLink(item, "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/20"))}
+            </div>
+          );
+        })}
 
         {sectionHeader("User")}
         {userItems.map((item) => navLink(item, "bg-zinc-500/10 text-zinc-400 ring-1 ring-white/10"))}
@@ -199,7 +278,7 @@ export function Sidebar({ user }: { user: User }) {
 
       {/* Storage Info */}
       {!collapsed && (
-        <div className={cn("px-3 py-3 border-t rounded-b-lg", theme === "dark" ? "border-white/[0.03]/50" : "border-slate-200")}>
+        <div className={cn("px-3 py-3 border-t rounded-b-lg shrink-0", theme === "dark" ? "border-white/[0.03]/50" : "border-slate-200")}>
           <div className="flex justify-between text-xs mb-1.5">
             <span className={theme === "dark" ? "text-zinc-500" : "text-slate-600"}>Storage</span>
             <span className={theme === "dark" ? "text-zinc-400" : "text-slate-700"}>

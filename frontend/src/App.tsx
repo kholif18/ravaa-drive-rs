@@ -12,11 +12,14 @@ import TrashPage from "@/pages/Trash";
 import RecentPage from "@/pages/Recent";
 import StarredPage from "@/pages/Starred";
 import SharedPage from "@/pages/Shared";
+import MySharesPage from "@/pages/MyShares";
+import VaultPage from "@/pages/Vault";
 import ProfilePage from "@/pages/Profile";
 import PreviewPage from "@/pages/Preview";
 import NotesPage from "@/pages/Notes";
 import TodosPage from "@/pages/Todos";
 import CalendarPage from "@/pages/Calendar";
+import ContactsPage from "@/pages/Contacts";
 import PhotosPage from "@/pages/Photos";
 import ActivityPage from "@/pages/Activity";
 import DuplicatesPage from "@/pages/Duplicates";
@@ -130,12 +133,16 @@ export default function App() {
       <Route path="/drive/recent" element={dash(<RecentPage />)} />
       <Route path="/drive/starred" element={dash(<StarredPage />)} />
       <Route path="/drive/shared" element={dash(<SharedPage />)} />
+      <Route path="/drive/my-shares" element={dash(<MySharesPage />)} />
       <Route path="/drive/photos" element={dash(<PhotosPage />)} />
       <Route path="/drive/profile" element={dash(<ProfilePage />)} />
       {/* Notes & Tasks — mirror app/(dashboard)/{notes,todos}/page.tsx. */}
       <Route path="/notes" element={dash(<NotesPage />)} />
       <Route path="/todos" element={dash(<TodosPage />)} />
       <Route path="/calendar" element={dash(<CalendarPage />)} />
+      <Route path="/contacts" element={dash(<ContactsPage />)} />
+      {/* Vault E2E opt-in — kunci hanya di memori browser (lihat lib/vault-crypto). */}
+      <Route path="/vault" element={dash(<VaultPage />)} />
       {/* Activity — mirror app/(dashboard)/activity/page.tsx. */}
       <Route path="/activity" element={dash(<ActivityPage />)} />
       {/* Duplicates — mirror app/(dashboard)/drive/duplicates/page.tsx. */}
