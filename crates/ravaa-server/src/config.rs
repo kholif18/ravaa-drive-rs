@@ -256,3 +256,226 @@ impl Config {
         return false;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEYS: &[&str] = &[
+        "JWT_SECRET",
+        "APP_ENV",
+        "DATABASE_URL",
+        "PORT",
+        "TRASH_RETENTION_DAYS",
+        "MAX_LOGIN_ATTEMPTS",
+        "LOGIN_LOCKOUT_MINUTES",
+        "ALLOWED_CORS_ORIGINS",
+        "MAX_BODY_SIZE",
+        "DB_MAX_CONNECTIONS",
+        "STORAGE_BACKEND",
+        "S3_BUCKET",
+        "S3_REGION",
+        "S3_ENDPOINT",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "UPLOAD_DIR",
+        "STATIC_DIR",
+    ];
+
+    /// Simpan env lama, terapkan `pairs` (None = hapus), kembalikan
+    /// penanda restore. Env yang sudah ter-set menang atas `.env`
+    /// (dotenvy tidak menimpa), jadi hasil deterministik di mesin dev.
+    fn apply_env(pairs: &[(&str, Option<&str>)]) -> Vec<(&'static str, Option<String>)> {
+        let mut saved: Vec<(&'static str, Option<String>)> =
+            KEYS.iter().map(|k| (*k, std::env::var(k).ok())).collect();
+        saved.dedup_by(|a, b| a.0 == b.0);
+        for (k, v) in pairs {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        saved
+    }
+
+    fn restore_env(saved: Vec<(&'static str, Option<String>)>) {
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+
+    fn base_env() -> Vec<(&'static str, Option<&'static str>)> {
+        // Nilai eksplisit (bukan hapus) agar deterministik terhadap
+        // `.env` dev yang dimuat dotenvy di dalam from_env — dotenvy
+        // tidak menimpa variabel yang sudah ter-set (termasuk kosong).
+        vec![
+            ("JWT_SECRET", Some("01234567890123456789012345678901")),
+            ("APP_ENV", Some("development")),
+            ("DATABASE_URL", Some("file:./test-config.db")),
+            ("PORT", Some("2713")),
+            ("TRASH_RETENTION_DAYS", Some("30")),
+            ("MAX_LOGIN_ATTEMPTS", Some("5")),
+            ("LOGIN_LOCKOUT_MINUTES", Some("15")),
+            ("ALLOWED_CORS_ORIGINS", Some("*")),
+            ("MAX_BODY_SIZE", Some("107374182400")),
+            ("DB_MAX_CONNECTIONS", Some("10")),
+            ("STORAGE_BACKEND", Some("local")),
+            ("S3_BUCKET", Some("")),
+            ("S3_REGION", Some("us-east-1")),
+            ("S3_ENDPOINT", Some("")),
+            ("S3_ACCESS_KEY_ID", Some("")),
+            ("S3_SECRET_ACCESS_KEY", Some("")),
+        ]
+    }
+
+    #[test]
+    fn from_env_parsing_and_validation() {
+        let saved = apply_env(&base_env());
+        let cfg = Config::from_env().expect("from_env dasar");
+        assert_eq!(cfg.port, 2713);
+        assert_eq!(cfg.trash_retention_days, 30);
+        assert_eq!(cfg.max_login_attempts, 5);
+        assert_eq!(cfg.login_lockout_minutes, 15);
+        assert_eq!(cfg.max_body_size, 107_374_182_400);
+        assert_eq!(cfg.db_max_connections, 10);
+        assert!(!cfg.is_production);
+        assert_eq!(cfg.storage_backend, StorageBackendKind::Local);
+        assert_eq!(cfg.s3_region, "us-east-1");
+        assert!(cfg.s3_bucket.is_none());
+        assert!(matches!(cfg.cors_origins, CorsOrigins::Any));
+        assert!(cfg.database_path.ends_with("test-config.db"));
+        restore_env(saved);
+
+        // CORS list + nilai numerik eksplisit + sqlite: prefix + path absolut.
+        let mut pairs = base_env();
+        pairs.push((
+            "ALLOWED_CORS_ORIGINS",
+            Some("https://a.example, https://b.example"),
+        ));
+        pairs.push(("MAX_BODY_SIZE", Some("2048")));
+        pairs.push(("DATABASE_URL", Some("sqlite:/abs/path.db")));
+        pairs.push(("PORT", Some("9999")));
+        let saved = apply_env(&pairs);
+        let cfg = Config::from_env().expect("from_env cors");
+        assert_eq!(cfg.port, 9999);
+        assert_eq!(cfg.max_body_size, 2048);
+        assert_eq!(cfg.database_path, PathBuf::from("/abs/path.db"));
+        match &cfg.cors_origins {
+            CorsOrigins::List(v) => assert_eq!(
+                v,
+                &vec![
+                    "https://a.example".to_string(),
+                    "https://b.example".to_string()
+                ]
+            ),
+            CorsOrigins::Any => panic!("harusnya List"),
+        }
+        restore_env(saved);
+
+        // CORS string kosong → Any
+        let mut pairs = base_env();
+        pairs.push(("ALLOWED_CORS_ORIGINS", Some("")));
+        let saved = apply_env(&pairs);
+        let cfg = Config::from_env().expect("from_env cors kosong");
+        assert!(matches!(cfg.cors_origins, CorsOrigins::Any));
+        restore_env(saved);
+
+        // ── Validasi (masih satu test: manipulasi env global tidak
+        // boleh balapan dengan test paralel lain) ──
+        // Production tanpa JWT_SECRET → gagal (string kosong: dotenvy
+        // di from_env tidak akan mengisinya dari `.env`).
+        let mut pairs = base_env();
+        pairs.push(("APP_ENV", Some("production")));
+        pairs.push(("JWT_SECRET", Some("")));
+        let saved = apply_env(&pairs);
+        let err = Config::from_env().expect_err("production tanpa secret harus gagal");
+        assert!(
+            format!("{err}").contains("JWT_SECRET must be set in production"),
+            "{err}"
+        );
+        restore_env(saved);
+
+        // Production dengan secret pendek → gagal
+        let mut pairs = base_env();
+        pairs.push(("APP_ENV", Some("production")));
+        pairs.push(("JWT_SECRET", Some("pendek")));
+        let saved = apply_env(&pairs);
+        let err = Config::from_env().expect_err("secret pendek harus gagal");
+        assert!(format!("{err}").contains("at least 32 characters"), "{err}");
+        restore_env(saved);
+
+        // Angka tidak valid
+        for (key, needle) in [
+            (
+                "TRASH_RETENTION_DAYS",
+                "TRASH_RETENTION_DAYS must be a number",
+            ),
+            ("MAX_LOGIN_ATTEMPTS", "must be a number"),
+            ("LOGIN_LOCKOUT_MINUTES", "must be a number"),
+            ("MAX_BODY_SIZE", "must be a number"),
+            ("DB_MAX_CONNECTIONS", "must be a number"),
+            ("PORT", "PORT must be a number"),
+        ] {
+            let leak: &'static str = Box::leak(key.to_string().into_boxed_str());
+            let mut pairs = base_env();
+            pairs.push((leak, Some("bukan-angka")));
+            let saved = apply_env(&pairs);
+            let err = Config::from_env().expect_err("angka invalid harus gagal");
+            assert!(format!("{err}").contains(needle), "{key}: {err}");
+            restore_env(saved);
+        }
+
+        // STORAGE_BACKEND tak dikenal
+        let mut pairs = base_env();
+        pairs.push(("STORAGE_BACKEND", Some("banana")));
+        let saved = apply_env(&pairs);
+        let err = Config::from_env().expect_err("backend tak dikenal harus gagal");
+        assert!(
+            format!("{err}").contains("must be 'local' or 's3'"),
+            "{err}"
+        );
+        restore_env(saved);
+
+        // STORAGE_BACKEND=s3: pesan tergantung feature build
+        let mut pairs = base_env();
+        pairs.push(("STORAGE_BACKEND", Some(" S3 ")));
+        let saved = apply_env(&pairs);
+        let err = Config::from_env().expect_err("s3 tanpa bucket/fitur harus gagal");
+        let msg = format!("{err}");
+        #[cfg(feature = "s3")]
+        assert!(msg.contains("S3_BUCKET must be set"), "{msg}");
+        #[cfg(not(feature = "s3"))]
+        assert!(msg.contains("built without the `s3` feature"), "{msg}");
+        restore_env(saved);
+    }
+
+    #[test]
+    fn cookie_secure_and_backend_flags() {
+        let mut cfg = Config::default();
+        assert!(!cfg.cookie_secure(Some("http")));
+        assert!(cfg.cookie_secure(Some("https")));
+        assert!(cfg.cookie_secure(Some("https, http")), "elemen pertama");
+        assert!(!cfg.cookie_secure(Some("HTTPSx")), "bukan https persis");
+        assert!(!cfg.cookie_secure(None), "dev tanpa header → tidak secure");
+        cfg.is_production = true;
+        assert!(cfg.cookie_secure(None), "production tanpa header → secure");
+        assert!(
+            !cfg.cookie_secure(Some("http")),
+            "header http menang atas production"
+        );
+
+        #[cfg(feature = "postgres")]
+        {
+            assert!(cfg.is_postgres());
+            assert!(cfg.is_sqlite(), "feature postgres menyertakan sqlite");
+        }
+        #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+        {
+            assert!(!cfg.is_postgres());
+            assert!(cfg.is_sqlite());
+        }
+    }
+}

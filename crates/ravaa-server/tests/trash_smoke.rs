@@ -147,9 +147,10 @@ async fn insert_folder(
     .expect("insert folder");
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn insert_file(
     pool: &sqlx::SqlitePool,
-    upload_dir: &PathBuf,
+    upload_dir: &std::path::Path,
     id: &str,
     name: &str,
     folder: Option<&str>,

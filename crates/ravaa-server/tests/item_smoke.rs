@@ -139,7 +139,7 @@ async fn insert_folder(pool: &sqlx::SqlitePool, id: &str, name: &str, owner: &st
 
 async fn insert_file(
     pool: &sqlx::SqlitePool,
-    upload_dir: &PathBuf,
+    upload_dir: &std::path::Path,
     id: &str,
     name: &str,
     folder: Option<&str>,
@@ -377,7 +377,11 @@ async fn item_flow() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(file_folder(&pool, "f1").await, None, "folderId kosong → root");
+    assert_eq!(
+        file_folder(&pool, "f1").await,
+        None,
+        "folderId kosong → root"
+    );
 
     let (st, _) = send_json(
         &app,
