@@ -140,8 +140,9 @@
   push create ✓ (uid/etag diselaraskan, reminder override popup terbaca
   di Google), push update ✓ (judul berubah di Google, etag baru),
   push delete ✓ (status `cancelled` di Google, sync tidak menghidupkan
-  lagi). Push recurring sudah diimplementasikan (field `recurrence`)
-  tapi belum diuji live dengan event berulang.
+  lagi). Push recurring terverifikasi live 21 Des 2026 setelah body
+  diselaraskan (Google mewajibkan field `timeZone` — kini selalu
+  dikirim `UTC` dengan waktu dinormalisasi ke UTC).
 
 **Fase 3 — CalDAV/CardDAV server:**
 - [x] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)

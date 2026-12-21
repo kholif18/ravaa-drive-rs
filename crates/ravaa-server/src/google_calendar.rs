@@ -467,9 +467,25 @@ fn google_event_body(fields: &GoogleEventFields) -> Value {
             });
         body["end"] = json!({ "date": end_date });
     } else {
-        body["start"] = json!({ "dateTime": fields.start_at });
+        // Google menolak event BERULANG tanpa definisi zona waktu
+        // ("Missing time zone definition for start time") walau
+        // dateTime membawa offset — selalu kirim zona eksplisit.
+        // Normalisasi ke UTC (instan sama, wall-clock mengikuti zona
+        // penonton di Google Calendar seperti biasa).
+        fn utc_rfc3339(s: &str) -> String {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .map(|d| d.with_timezone(&chrono::Utc).to_rfc3339())
+                .unwrap_or_else(|_| s.to_string())
+        }
+        body["start"] = json!({
+            "dateTime": utc_rfc3339(&fields.start_at),
+            "timeZone": "UTC",
+        });
         if let Some(e) = &fields.end_at {
-            body["end"] = json!({ "dateTime": e });
+            body["end"] = json!({
+                "dateTime": utc_rfc3339(e),
+                "timeZone": "UTC",
+            });
         }
     }
     if let Some(r) = fields
