@@ -133,6 +133,12 @@
     fetch berjendela di halaman Kalender + field Berulang di form).
     Sisa: `ical-rs` bila suatu saat butuh cakupan penuh.
 - [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
+  - Status 21 Des 2026: Client ID/Secret terisi & terbaca (`configured: true`
+    setelah fix respons settings), consent dibuka — Google memblokir dengan
+    `403 access_denied: WebApp has not completed the Google verification
+    process` karena consent screen masih Testing dan akun developer belum
+    masuk daftar Test users. Langkah: Google Cloud Console → OAuth consent
+    screen → Test users → ADD USERS (email akun sendiri); setelah itu ulangi consent.
 
 **Fase 3 — CalDAV/CardDAV server:**
 - [x] Implementasi CalDAV `/caldav/` (PROPFIND, REPORT, GET/PUT/DELETE .ics)
