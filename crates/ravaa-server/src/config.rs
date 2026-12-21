@@ -131,7 +131,7 @@ impl Config {
             ),
         };
 
-        let max_body_size = env_or("MAX_BODY_SIZE", "10737418240") // 10 GiB
+        let max_body_size = env_or("MAX_BODY_SIZE", "107374182400") // 100 GiB (safety valve per-request; batas nyata = kuota user + disk)
             .parse()
             .context("MAX_BODY_SIZE must be a number (bytes)")?;
 

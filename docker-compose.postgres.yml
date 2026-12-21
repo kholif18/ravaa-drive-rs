@@ -36,7 +36,7 @@ services:
       UPLOAD_DIR: /data/uploads
       PORT: "2713"
       APP_ENV: production
-      MAX_BODY_SIZE: "10737418240"
+      MAX_BODY_SIZE: "107374182400"
       DB_MAX_CONNECTIONS: "10"
     ports:
       - "2713:2713"
