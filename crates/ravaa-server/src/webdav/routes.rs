@@ -101,6 +101,31 @@ async fn stream_body_to_file(body: Body, path: &StdPath) -> Result<i64, std::io:
     Ok(size)
 }
 
+/// Buang (drain) body request yang belum terbaca — dipakai saat
+/// autentikasi gagal di awal dispatch. Tanpa ini respons 401 terkirim
+/// sementara klien (KIO/Dolphin) masih mengalirkan body PUT besar:
+/// koneksi di-reset di tengah jalan dan klien gagal total
+/// ("An unexpected error (0)...") alih-alih membaca 401 lalu retry
+/// dengan kredensial. File kecil tidak terpengaruh karena body-nya
+/// keburu habis terkirim ke buffer socket. Dibatasi 64 MiB supaya
+/// body raksasa tak-auth tetap diputus.
+async fn drain_body(body: Body) {
+    const DRAIN_CAP: i64 = 64 * 1024 * 1024;
+    let mut drained = 0i64;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(bytes) => {
+                drained += bytes.len() as i64;
+                if drained > DRAIN_CAP {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
 /// Pindahkan temp → tujuan; fallback copy bila lintas perangkat (EXDEV).
 async fn move_or_copy(src: &StdPath, dst: &StdPath) -> Result<(), std::io::Error> {
     if let Some(parent) = dst.parent() {
@@ -158,7 +183,12 @@ async fn dispatch_inner(
     // 1. Autentikasi (Basic atau Bearer)
     let user = match auth::authenticate(&state, &headers).await {
         Ok(u) => u,
-        Err(resp) => return resp,
+        Err(resp) => {
+            // Drain body dulu (lihat drain_body) agar PUT besar dari
+            // klien tanpa kredensial di awal bisa retry dengan auth.
+            drain_body(body).await;
+            return resp;
+        }
     };
 
     // 2. Dispatch per metode
