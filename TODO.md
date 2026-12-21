@@ -342,7 +342,11 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       ditolak/diizinkan sesuai limit, upload konkuren & chunked konkuren utuh)
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
-- [ ] Coverage target: 80%+ line coverage (current unknown, measure with `cargo tarpaulin`)
+- [ ] Coverage target: 80%+ line coverage — **baseline terukur 21 Des 2026:
+      69,65% lines** (diukur `cargo llvm-cov --tests --skip thumb_flow`;
+      tarpaulin mentok timeout 2× di mesin ini). Terendah: `google_calendar.rs`
+      15,9% (butuh OAuth nyata), `main.rs`/`migrate.rs` 0% (entrypoint/subcommand),
+      `wopi.rs` 57,9%, `share_link.rs` 52,6%. Naikkan bertahap dengan test tertarget.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
 
