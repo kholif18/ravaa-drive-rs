@@ -72,9 +72,9 @@
       Nautilus GUI) lulus siklus penuh — list/mkdir/copy/cat/info
       (ukuran benar)/move/remove — dan terverifikasi dari sisi server.
 - [ ] Sisa klien GUI (keputusan user 21 Des 2026: **Finder dilewati** —
-      tidak ada perangkat Apple; **Explorer disiapkan user nanti**):
-      Windows Explorer (butuh mesin/VM Windows) dan Cyberduck
-      (Linux via flatpak dimungkinkan, belum terpasang di mesin dev).
+      tidak ada perangkat Apple; **Cyberduck dibatalkan** — tidak
+      terpakai; **Explorer disiapkan user nanti**):
+      Windows Explorer (butuh mesin/VM Windows, disiapkan user).
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
