@@ -58,8 +58,18 @@
   `Tes dari Dolphin.txt` dibuat dari Dolphin GUI dan terverifikasi ada
   di Drive (21 byte, isi terbaca via API/WebDAV; PUT kosong pertama
   Dolphin tersimpan sebagai versi awal di `FileVersion`).
+- [x] **davfs2 teruji 21 Des 2026**: mount via fstab (grup `davfs2`) →
+  ls/stat/mkdir/tulis/timpa/rename/hapus semua jalan. Dua perbaikan
+  server dari pengujian ini: (1) respons LOCK kini menyertakan
+  `<D:lockroot>` + header `Lock-Token` (tanpanya davfs2 gagal tulis
+  dengan EIO sebelum PUT); (2) PROPFIND `Depth: 1` pada file tidak
+  lagi mengembalikan listing root (RFC 4918: Depth-1 pada file =
+  Depth-0) yang merusak atribusi ukuran di davfs2. Upload davfs2
+  terlihat di server dengan jeda ±10 dtk (cache davfs2 by design);
+  delete langsung terpropagasi. GVfs (`gio`) tidak mendukung `dav://`
+  di mesin ini (backend gvfs-dav tidak terpasang).
 - [ ] Sisa klien GUI yang butuh mesin masing-masing: macOS Finder,
-      Windows Explorer, Cyberduck; davfs2 (belum terpasang di mesin dev).
+      Windows Explorer, Cyberduck.
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,

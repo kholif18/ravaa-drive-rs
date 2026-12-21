@@ -137,10 +137,13 @@ pub fn multistatus_xml(resources: &[DavResource]) -> String {
 
 /// Generate XML respons LOCK — lock token palsu (kompatibilitas klien).
 ///
-/// Sebagian besar klien (Windows Explorer, macOS Finder) memerlukan
-/// respons LOCK yang valid untuk membuka file. Lock ini tidak disimpan
-/// di server (fire-and-forget) — cukup untuk kompatibilitas.
-pub fn lock_xml(token: &str) -> String {
+/// Sebagian besar klien (Windows Explorer, macOS Finder, davfs2)
+/// memerlukan respons LOCK yang valid untuk membuka file. Lock ini
+/// tidak disimpan di server (fire-and-forget) — cukup untuk
+/// kompatibilitas. `<D:lockroot>` wajib ada menurut RFC 4918 §9.10.6
+/// dan parser davfs2 menolak respons tanpa elemen itu (tulis via
+/// mount davfs2 gagal `Input/output error`).
+pub fn lock_xml(token: &str, lockroot_href: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <D:prop xmlns:D="DAV:">
@@ -156,9 +159,13 @@ pub fn lock_xml(token: &str) -> String {
       <D:locktoken>
         <D:href>opaquelocktoken:{token}</D:href>
       </D:locktoken>
+      <D:lockroot>
+        <D:href>{}</D:href>
+      </D:lockroot>
     </D:activelock>
   </D:lockdiscovery>
-</D:prop>"#
+</D:prop>"#,
+        escape_xml(lockroot_href)
     )
 }
 

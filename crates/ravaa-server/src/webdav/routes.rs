@@ -199,7 +199,7 @@ async fn dispatch_inner(
         "MKCOL" => handle_mkcol(&state, &user, path).await,
         "MOVE" => handle_move(&state, &user, path, &headers).await,
         "COPY" => handle_copy(&state, &user, path, &headers).await,
-        "LOCK" => handle_lock(),
+        "LOCK" => handle_lock(path),
         "UNLOCK" => handle_unlock(),
         _ => method_not_allowed(),
     }
@@ -288,12 +288,18 @@ async fn handle_propfind(
         }
     }
 
-    // Anak-anak (Depth: 1 atau infinity)
-    if depth != Depth::Zero {
+    // Anak-anak (Depth: 1 atau infinity). Untuk FILE tidak ada anak —
+    // RFC 4918: Depth 1 pada non-collection berperilaku seperti Depth 0.
+    // (Dulu folder_id=None pada file bermakna "root" sehingga Depth:1
+    // pada file mengembalikan seluruh listing root — parser davfs2
+    // tersandung pada response berlebih itu: ukuran stat rusak dan
+    // tulis via mount davfs2 gagal sebelum PUT.)
+    let is_file = matches!(target, path::PathTarget::File { .. });
+    if depth != Depth::Zero && !is_file {
         let folder_id = match &target {
             path::PathTarget::Root => None,
             path::PathTarget::Folder { id, .. } => Some(id.as_str()),
-            _ => None, // File tidak punya anak
+            _ => None, // tidak tercapai — file sudah disaring di atas
         };
 
         if depth == Depth::One {
@@ -663,7 +669,17 @@ async fn handle_put(state: &AppState, user: &AuthUser, path_str: &str, body: Bod
             },
         );
 
-        return no_content(); // 204 — overwrite
+        // 204 — overwrite (+ETag: davfs2/neon membutuhkannya untuk
+        // memperbarui cache lokal; tanpa itu close() dilaporkan EIO
+        // walau isi sukses tertulis — RFC 4918 §9.7.1 SHOULD).
+        let mut resp = Response::new(Body::empty());
+        *resp.status_mut() = StatusCode::NO_CONTENT;
+        resp.headers_mut().insert(
+            header::ETAG,
+            HeaderValue::from_str(&make_etag(&file_id, Some(size)))
+                .unwrap_or_else(|_| HeaderValue::from_static("\"\"")),
+        );
+        return resp;
     }
 
     // 7b. File baru
@@ -708,13 +724,18 @@ async fn handle_put(state: &AppState, user: &AuthUser, path_str: &str, body: Bod
         },
     );
 
-    // 201 Created
+    // 201 Created (+ETag — lihat catatan 204 di atas)
     let mut resp = Response::new(Body::empty());
     *resp.status_mut() = StatusCode::CREATED;
     resp.headers_mut().insert(
         header::LOCATION,
         HeaderValue::from_str(&format!("/webdav/{path_str}"))
             .unwrap_or_else(|_| HeaderValue::from_static("/")),
+    );
+    resp.headers_mut().insert(
+        header::ETAG,
+        HeaderValue::from_str(&make_etag(&id, Some(size)))
+            .unwrap_or_else(|_| HeaderValue::from_static("\"\"")),
     );
     resp
 }
@@ -1216,7 +1237,7 @@ async fn handle_copy(
 
 /// LOCK — return lock token palsu (kompatibilitas klien).
 /// Lock tidak disimpan; cukup untuk membuat Finder/Explorer senang.
-fn handle_lock() -> Response {
+fn handle_lock(path: &str) -> Response {
     let token = format!(
         "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
         rand::random::<u32>(),
@@ -1225,7 +1246,22 @@ fn handle_lock() -> Response {
         rand::random::<u16>(),
         rand::random::<u64>() & 0xffff_ffff_ffff,
     );
-    xml_response(StatusCode::OK, xml::lock_xml(&token))
+    let lockroot = if path.is_empty() {
+        "/webdav".to_string()
+    } else {
+        format!("/webdav/{path}")
+    };
+    let mut resp = xml_response(StatusCode::OK, xml::lock_xml(&token, &lockroot));
+    // RFC 4918 §9.10.4: respons LOCK wajib menyertakan header Lock-Token
+    // — parser davfs2/neon menentukannya dari header ini; tanpa itu
+    // davfs2 menganggap LOCK gagal dan tulis via mount mati dengan
+    // EIO sebelum PUT sempat terkirim.
+    resp.headers_mut().insert(
+        "Lock-Token",
+        HeaderValue::from_str(&format!("<opaquelocktoken:{token}>"))
+            .unwrap_or_else(|_| HeaderValue::from_static("<opaquelocktoken:0>")),
+    );
+    resp
 }
 
 /// UNLOCK — selalu 204 (lock tidak pernah disimpan).
