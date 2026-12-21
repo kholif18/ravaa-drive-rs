@@ -337,7 +337,9 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       (`frontend/e2e/`: login, sidebar, buat folder, navigasi,
       vault full-cycle setup→upload→lock→unlock→unduh terdekripsi);
       job CI `e2e` menjalankannya
-- [ ] Backend: expand integration tests to cover edge cases (quota exceeded, concurrent uploads, etc.)
+- [x] Backend: expand integration tests to cover edge cases — **selesai 21 Des
+      2026**: `edge_cases_smoke` (kuota upload multipart + WebDAV PUT
+      ditolak/diizinkan sesuai limit, upload konkuren & chunked konkuren utuh)
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
 - [ ] Coverage target: 80%+ line coverage (current unknown, measure with `cargo tarpaulin`)
