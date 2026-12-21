@@ -373,7 +373,7 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
 - [ ] Coverage target: 80%+ line coverage — **baseline terukur 21 Des 2026:
-      69,3% lines** (`cargo llvm-cov --tests -- --skip thumb_flow`;
+      74,61% lines** (`cargo llvm-cov --tests -- --skip thumb_flow`;
       tarpaulin mentok timeout 2× di mesin ini). Batch test tertarget
       21 Des 2026 menaikkan `wopi.rs` (token kedaluwarsa) dan jalur
       password/`maxViews`/revoke `share_link.rs` (handler unduhan kini
