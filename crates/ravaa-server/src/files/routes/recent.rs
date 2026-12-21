@@ -135,6 +135,8 @@ pub async fn recent(
         ApiError::internal_leaky("Internal server error")
     })?;
 
-    let files: Vec<Value> = rows.iter().map(file_json).collect();
+    let mut files: Vec<Value> = rows.iter().map(file_json).collect();
+    crate::files::routes::share::attach_share_marks(&state, &user.id, &mut files, &mut Vec::new())
+        .await?;
     Ok(Json(json!({ "success": true, "data": { "files": files } })))
 }

@@ -419,7 +419,16 @@ pub async fn list(
         ));
     }
 
-    let files_out: Vec<Value> = file_rows.iter().map(serialize::file_json).collect();
+    let mut files_out: Vec<Value> = file_rows.iter().map(serialize::file_json).collect();
+
+    // Penanda visual shared/starred untuk badge di grid & list.
+    crate::files::routes::share::attach_share_marks(
+        &state,
+        &user.id,
+        &mut files_out,
+        &mut folders_out,
+    )
+    .await?;
 
     // 7. nextCursor — files dulu, lalu folders; kosong → null.
     let next_cursor = if files_out.len() as i64 == limit || folders_out.len() as i64 == limit {

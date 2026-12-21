@@ -7,7 +7,6 @@ import {
   Share2,
   Pencil,
   FileText,
-  Cloud,
   History,
   Copy,
   FolderInput,
@@ -28,6 +27,7 @@ import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 import { VideoThumb } from "./video-thumb";
 import { ItemCardMenu, type CardMenuAction } from "./item-card-menu";
 import { bulkDownload } from "./bulk-download";
+import { SharedBadge, StarBadge, shareBadgeTitle } from "./shared-badge";
 
 // ShareDialog/BulkMoveDialog diimpor STATIS: halaman-halaman juga
 // mengimpornya statis, jadi lazy() di sini tidak pernah memisahkan
@@ -49,6 +49,11 @@ interface FileItem {
   _count?: {
     shares: number;
   };
+  /** Penanda backend (attach_share_marks). */
+  shared?: boolean;
+  shareTypes?: string[];
+  /** Enrichment khusus halaman Shared (/api/files/shared). */
+  share?: { permission?: string } | null;
 }
 
 interface FolderItem {
@@ -60,6 +65,9 @@ interface FolderItem {
     children: number;
     shares?: number;
   };
+  shared?: boolean;
+  shareTypes?: string[];
+  share?: { permission?: string } | null;
 }
 
 interface FileListProps {
@@ -487,8 +495,8 @@ const FolderRow = memo(function FolderRow({
               )}
             >
               <span className="truncate">{optimisticName}</span>
-              {(folder._count.shares ?? 0) > 0 && (
-                <Cloud className="w-3 h-3 text-blue-400 shrink-0" aria-label="Shared" />
+              {(folder.shared === true || (folder._count?.shares ?? 0) > 0 || !!folder.share) && (
+                <SharedBadge className="shrink-0" title={shareBadgeTitle(folder.shareTypes)} />
               )}
             </p>
           )}
@@ -567,7 +575,7 @@ const FileRow = memo(function FileRow({
   const [newName, setNewName] = useState(file.name);
   const [isDragging, setIsDragging] = useState(false);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
-  const isShared = (file._count?.shares ?? 0) > 0;
+  const isShared = file.shared === true || (file._count?.shares ?? 0) > 0 || !!file.share;
   const isMobileView = useIsMobileView();
 
   // Optimistic star: update UI instantly, reconcile with server in background.
@@ -959,7 +967,10 @@ const FileRow = memo(function FileRow({
               )}
             >
               <span className="truncate">{optimisticName}</span>
-              {isShared && <Cloud className="w-3 h-3 text-blue-400 shrink-0" aria-label="Shared" />}
+              {isShared && (
+                <SharedBadge className="shrink-0" title={shareBadgeTitle(file.shareTypes)} />
+              )}
+              {optimisticStarred && <StarBadge className="shrink-0" />}
             </p>
           )}
         </div>

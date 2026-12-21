@@ -247,6 +247,178 @@ async fn attach_items(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
         .collect())
 }
 
+/// Penanda visual shared untuk listing file/folder: sisipkan
+/// `"shared": true` + `"shareTypes": [...]` (`link`/`user`/`group`) ke
+/// item yang punya share AKTIF dan melibatkan pengguna sesi ini
+/// (dibuat olehnya, dikirim ke dia, atau ke grupnya). Satu query batch
+/// untuk seluruh halaman (hindari N+1). Item tanpa share tidak diubah.
+pub(crate) async fn attach_share_marks(
+    state: &AppState,
+    user_id: &str,
+    files: &mut [Value],
+    folders: &mut [Value],
+) -> ApiResult<()> {
+    let mut keys: Vec<(String, String)> = Vec::new();
+    {
+        let mut push_ids = |kind: &str, items: &[Value]| {
+            for item in items.iter() {
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    let key = (kind.to_string(), id.to_string());
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+        };
+        push_ids("file", files);
+        push_ids("folder", folders);
+    }
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let pg = cfg!(feature = "postgres");
+
+    let group_rows = sqlx::query(if pg {
+        "SELECT \"groupId\" FROM \"GroupMember\" WHERE \"userId\" = $1"
+    } else {
+        "SELECT groupId FROM GroupMember WHERE userId = ?"
+    })
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(ApiError::Sqlx)?;
+    let my_groups: Vec<String> = group_rows
+        .iter()
+        .map(|r| r.get::<String, _>("groupId"))
+        .collect();
+
+    let ids: Vec<String> = keys.iter().map(|(_, id)| id.clone()).collect();
+    let placeholders = if pg {
+        (1..=ids.len())
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        vec!["?"; ids.len()].join(", ")
+    };
+    let sql = if pg {
+        format!(
+            "SELECT \"shareableType\", \"shareableId\", \"sharedById\", \"sharedWithId\", \
+             \"sharedWithGroupId\", \"shareToken\", \"revokedAt\", \"expiresAt\", \"recipientRemovedAt\" \
+             FROM \"Share\" WHERE \"shareableId\" IN ({placeholders})"
+        )
+    } else {
+        format!(
+            "SELECT shareableType, shareableId, sharedById, sharedWithId, \
+             sharedWithGroupId, shareToken, revokedAt, expiresAt, recipientRemovedAt \
+             FROM Share WHERE shareableId IN ({placeholders})"
+        )
+    };
+    let mut query = sqlx::query(&sql);
+    for id in &ids {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(&state.db).await.map_err(ApiError::Sqlx)?;
+
+    let now = chrono::Utc::now();
+    let mut marks: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for r in &rows {
+        let kind_of = |col: &str| -> String {
+            // string biasa (bukan datetime)
+            r.try_get::<Option<String>, _>(col)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
+        let dt_of = |col: &str| -> Option<chrono::DateTime<chrono::Utc>> {
+            if pg {
+                r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(col)
+                    .ok()
+                    .flatten()
+            } else {
+                r.try_get::<Option<String>, _>(col)
+                    .ok()
+                    .flatten()
+                    .and_then(|s| crate::db::parse_dt(&s))
+            }
+        };
+        if dt_of("revokedAt").is_some() {
+            continue;
+        }
+        if let Some(exp) = dt_of("expiresAt") {
+            if exp <= now {
+                continue;
+            }
+        }
+        let shared_by = kind_of("sharedById");
+        let shared_with = r
+            .try_get::<Option<String>, _>("sharedWithId")
+            .ok()
+            .flatten();
+        let shared_group = r
+            .try_get::<Option<String>, _>("sharedWithGroupId")
+            .ok()
+            .flatten();
+        let involves = shared_by == user_id
+            || (shared_with.as_deref() == Some(user_id) && dt_of("recipientRemovedAt").is_none())
+            || shared_group
+                .as_ref()
+                .map(|g| my_groups.contains(g))
+                .unwrap_or(false);
+        if !involves {
+            continue;
+        }
+        let kind = if shared_group.is_some() {
+            "group"
+        } else if shared_with.is_none()
+            && r.try_get::<Option<String>, _>("shareToken")
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            "link"
+        } else {
+            "user"
+        };
+        let key = (
+            r.get::<String, _>("shareableType"),
+            r.get::<String, _>("shareableId"),
+        );
+        let entry = marks.entry(key).or_default();
+        if !entry.iter().any(|k| k == kind) {
+            entry.push(kind.to_string());
+        }
+    }
+    if marks.is_empty() {
+        return Ok(());
+    }
+
+    let apply =
+        |items: &mut [Value], kind: &str, marks: &HashMap<(String, String), Vec<String>>| {
+            for item in items.iter_mut() {
+                let Some(id) = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                else {
+                    continue;
+                };
+                let Some(types) = marks.get(&(kind.to_string(), id)) else {
+                    continue;
+                };
+                let mut sorted = types.clone();
+                sorted.sort();
+                if let Some(o) = item.as_object_mut() {
+                    o.insert("shared".into(), json!(true));
+                    o.insert("shareTypes".into(), json!(sorted));
+                }
+            }
+        };
+    apply(files, "file", &marks);
+    apply(folders, "folder", &marks);
+    Ok(())
+}
+
 /// Baris Share → JSON dengan urutan kolom schema.prisma (+ `sharedBy`/
 /// `sharedWith` di akhir — hasil spread `{...s, sharedBy, sharedWith}`).
 /// Share columns: 0=id, 1=shareableType, 2=shareableId, 3=sharedById, 4=sharedWithId,

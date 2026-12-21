@@ -48,7 +48,7 @@ pub async fn list(
 
     // Urutan kunci JSON = urutan `select` Prisma lama; fileSize BigInt →
     // string (sanitizeBigInt).
-    let files: Vec<Value> = rows
+    let mut files: Vec<Value> = rows
         .iter()
         .map(|r| {
             // createdAt: TEXT di SQLite (via dt_to_iso), TIMESTAMPTZ di
@@ -71,6 +71,8 @@ pub async fn list(
             })
         })
         .collect();
+    crate::files::routes::share::attach_share_marks(&state, &user.id, &mut files, &mut Vec::new())
+        .await?;
 
     Ok(Json(json!({ "success": true, "data": { "files": files } })))
 }

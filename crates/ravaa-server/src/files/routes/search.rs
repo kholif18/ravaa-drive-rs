@@ -275,7 +275,7 @@ pub async fn search(
         }
     }
 
-    let files: Vec<Value> = merged
+    let mut files: Vec<Value> = merged
         .into_iter()
         .map(|mut e| {
             let location = match e.value.get("folderId").and_then(Value::as_str) {
@@ -292,7 +292,9 @@ pub async fn search(
         })
         .collect();
 
-    let folders: Vec<Value> = folder_rows.iter().map(folder_json).collect();
+    let mut folders: Vec<Value> = folder_rows.iter().map(folder_json).collect();
+    crate::files::routes::share::attach_share_marks(&state, &_user.id, &mut files, &mut folders)
+        .await?;
 
     Ok(Json(
         json!({ "success": true, "data": { "files": files, "folders": folders } }),

@@ -338,18 +338,20 @@
 ---
 
 ### Penanda visual Shared & Starred
-- [ ] Badge pada file/folder yang **aktif dibagikan** di grid & list:
-      ikon share kecil + tooltip jenis share (user/grup/link publik)
-      dan penerimanya; bedakan visualnya per jenis bila memungkinkan
-- [ ] Penanda **star** yang konsisten di semua tampilan (Drive, Folder,
-      Recent, Shared, Photos): bintang terisi untuk item `isStarred`,
-      bukan hanya terasa di halaman Starred
-- [ ] Backend: field ringkas pada serialisasi list file/folder
-      (mis. `shared`/`shareCount` + jenis share terakhir) lewat satu
-      query batch ke tabel `Share` (hindari N+1); `isStarred` sudah
-      tersedia di payload file
-- [ ] Aksesibilitas: penanda tidak hanya mengandalkan warna — ikon +
-      tooltip/label, tetap terbaca di mode terang/gelap
+- [x] Badge pada file/folder yang **aktif dibagikan** di grid & list
+      (**selesai 21 Des 2026**): `SharedBadge` + tooltip per jenis
+      (`shareBadgeTitle`: link publik/grup/user); backend mengirim
+      `shared` + `shareTypes` via satu query batch `attach_share_marks`
+      di list/recent/starred/photos/search (share revoked/kedaluwarsa
+      dan yang tidak melibatkan user sesi tidak ikut)
+- [x] Penanda **star** yang konsisten (**selesai 21 Des 2026**):
+      `StarBadge` bintang terisi di kartu grid (pojok kanan atas) dan
+      baris list untuk file `isStarred` — mengikuti state optimistic
+      toggle; folder memang tidak punya field star
+- [x] Backend: field ringkas `shared`/`shareTypes` pada payload listing
+      (satu query batch ke tabel `Share`, hindari N+1)
+- [x] Aksesibilitas: ikon + `title`/`aria-label` ("Shared via public
+      link" dst., "Starred"), bukan warna saja; terbaca terang/gelap
 - [ ] (Opsional) filter cepat di header: "Shared only" / "Starred only"
 
 ---

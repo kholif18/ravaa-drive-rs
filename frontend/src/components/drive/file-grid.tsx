@@ -25,7 +25,7 @@ import { useLongPress } from "@/hooks/use-long-press";
 import { useDropTarget, RAVAA_DRAG_MIME, moveItemsToFolder } from "@/hooks/use-item-drag";
 import { KoraFolderIcon, KoraFileIcon, getKoraFileAccent } from "./kora-icon";
 import { VideoThumb } from "./video-thumb";
-import { SharedBadge } from "./shared-badge";
+import { SharedBadge, StarBadge, shareBadgeTitle } from "./shared-badge";
 import { ItemCardMenu, type CardMenuAction } from "./item-card-menu";
 import { bulkDownload } from "./bulk-download";
 
@@ -49,6 +49,11 @@ interface FileItem {
   _count?: {
     shares: number;
   };
+  /** Penanda backend (attach_share_marks). */
+  shared?: boolean;
+  shareTypes?: string[];
+  /** Enrichment khusus halaman Shared (/api/files/shared). */
+  share?: { permission?: string } | null;
 }
 
 interface FolderItem {
@@ -60,6 +65,9 @@ interface FolderItem {
     children: number;
     shares?: number;
   };
+  shared?: boolean;
+  shareTypes?: string[];
+  share?: { permission?: string } | null;
 }
 
 interface FileGridProps {
@@ -490,8 +498,8 @@ const FolderCard = memo(function FolderCard({
         <div className="flex flex-col items-center justify-center py-2 mb-1">
           <KoraFolderIcon className="w-12 h-12" />
         </div>
-        {(folder._count.shares ?? 0) > 0 && (
-          <SharedBadge className="absolute top-2 left-2" />
+        {(folder.shared === true || (folder._count?.shares ?? 0) > 0 || !!folder.share) && (
+          <SharedBadge className="absolute top-2 left-2" title={shareBadgeTitle(folder.shareTypes)} />
         )}
         {isRenaming ? (
           <input
@@ -594,7 +602,7 @@ const FileCard = memo(function FileCard({
   const [newName, setNewName] = useState(file.name);
   const [isDragging, setIsDragging] = useState(false);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
-  const isShared = (file._count?.shares ?? 0) > 0;
+  const isShared = file.shared === true || (file._count?.shares ?? 0) > 0 || !!file.share;
   const isMobileView = useIsMobileView();
 
   // Optimistic star: update UI instantly, reconcile with server in background.
@@ -961,7 +969,10 @@ const FileCard = memo(function FileCard({
       >
         <div className="relative mb-2.5">
           <FileThumbnail file={file} selectionOnly={selectionOnly} />
-          {isShared && <SharedBadge className="absolute top-1.5 left-1.5 z-10" />}
+          {isShared && (
+            <SharedBadge className="absolute top-1.5 left-1.5 z-10" title={shareBadgeTitle(file.shareTypes)} />
+          )}
+          {optimisticStarred && <StarBadge className="absolute top-1.5 right-1.5 z-10" />}
         </div>
 
         <div className="flex items-center gap-2">

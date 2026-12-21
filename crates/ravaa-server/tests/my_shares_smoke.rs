@@ -198,6 +198,22 @@ async fn my_shares_flow() {
     .execute(&pool)
     .await
     .expect("insert folder");
+    // File kedua: starred, tanpa share apa pun (kontrol penanda).
+    sqlx::query(
+        "INSERT INTO File (id, name, filePath, fileSize, mimeType, ownerId, isStarred, isTrashed, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?)",
+    )
+    .bind("file-2")
+    .bind("polos.txt")
+    .bind("polos.txt")
+    .bind(4i64)
+    .bind("text/plain")
+    .bind("owner-1")
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert file-2");
 
     let state = AppState::new(Arc::new(test_config(db_path)), pool);
     let app = build_app(state);
@@ -391,4 +407,88 @@ async fn my_shares_flow() {
     assert_eq!(folders[0]["id"], "folder-1");
     assert_eq!(folders[0]["share"]["permission"], "edit");
     assert_eq!(folders[0]["share"]["sharedWithGroupId"], "group-1");
+
+    // ── Penanda visual shared/starred di listing ──────────────────────
+    // Link file-1 sudah direvoke di atas → jenisnya tersisa ["user"] saja.
+    let (st, v) = get_json(&app, "/api/files", &t_owner).await;
+    assert_eq!(st, StatusCode::OK, "list files: {v}");
+    let listed = v["data"]["files"].as_array().expect("files list");
+    let f1 = listed
+        .iter()
+        .find(|f| f["id"] == "file-1")
+        .expect("file-1 terdaftar");
+    assert_eq!(f1["shared"], true);
+    let f1_types: Vec<&str> = f1["shareTypes"]
+        .as_array()
+        .expect("shareTypes")
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
+    assert_eq!(
+        f1_types,
+        vec!["user"],
+        "link yang direvoke tidak ikut: {f1}"
+    );
+    let f2 = listed
+        .iter()
+        .find(|f| f["id"] == "file-2")
+        .expect("file-2 terdaftar");
+    assert!(
+        f2.get("shared").is_none(),
+        "file tanpa share tidak ditandai: {f2}"
+    );
+
+    let listed_folders = v["data"]["folders"].as_array().expect("folders list");
+    let d1 = listed_folders
+        .iter()
+        .find(|f| f["id"] == "folder-1")
+        .expect("folder-1 terdaftar");
+    assert_eq!(d1["shared"], true);
+    let d1_types: Vec<&str> = d1["shareTypes"]
+        .as_array()
+        .expect("shareTypes")
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
+    assert_eq!(d1_types, vec!["group"]);
+
+    // Recent ikut tertandai; starred memuat file-2 (belum ada share).
+    let (st, v) = get_json(&app, "/api/files/recent", &t_owner).await;
+    assert_eq!(st, StatusCode::OK, "recent: {v}");
+    let rec = v["data"]["files"].as_array().expect("recent files");
+    let rec_f1 = rec
+        .iter()
+        .find(|f| f["id"] == "file-1")
+        .expect("file-1 di recent");
+    assert_eq!(rec_f1["shared"], true);
+    let (st, v) = get_json(&app, "/api/files/starred", &t_owner).await;
+    assert_eq!(st, StatusCode::OK, "starred: {v}");
+    let starred = v["data"]["files"].as_array().expect("starred files");
+    assert!(starred.iter().any(|f| f["id"] == "file-2"));
+
+    // Link baru di file-2 (starred) → penanda muncul juga di starred.
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/share",
+        &t_owner,
+        serde_json::json!({ "fileId": "file-2" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "link file-2: {v}");
+    let (st, v) = get_json(&app, "/api/files/starred", &t_owner).await;
+    assert_eq!(st, StatusCode::OK);
+    let starred = v["data"]["files"].as_array().expect("starred files");
+    let sf2 = starred
+        .iter()
+        .find(|f| f["id"] == "file-2")
+        .expect("file-2 di starred");
+    assert_eq!(sf2["shared"], true);
+    let sf2_types: Vec<&str> = sf2["shareTypes"]
+        .as_array()
+        .expect("shareTypes")
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
+    assert_eq!(sf2_types, vec!["link"]);
 }
