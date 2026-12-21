@@ -105,9 +105,11 @@
     kabisat/UNTIL/overlap) + `caldav_recurring_time_range` (5 langkah) —
     lulus; uji manual curl: PUT `RRULE` → REPORT Feb (DTSTART di luar)
     match, Mar (kuota habis) kosong ✓.
-  - Sisa: `EXDATE`/`RDATE` (perlu parse di `ics.rs` dulu), ekspansi per-
-    occurrence di UI web (frontend kini menampilkan per `DTSTART`),
-    `ical-rs` bila suatu saat butuh cakupan penuh.
+  - `EXDATE`/`RDATE` **selesai 21 Des 2026**: parse multi-nilai di
+    `ics.rs` + `overlaps_ex`/`expand_ex` di `rrule.rs` (EXDATE menang)
+    + serialisasi ulang; time-range CalDAV memfilter occurrence yang
+    dikecualikan. Sisa: ekspansi per-occurrence di UI web (frontend
+    kini menampilkan per `DTSTART`), `ical-rs` bila butuh cakupan penuh.
 - [ ] Uji end-to-end OAuth nyata: create/update/delete event, reminder, recurring, conflict/ETag (butuh kredensial Google)
 
 **Fase 3 — CalDAV/CardDAV server:**
@@ -155,8 +157,9 @@
     di server dev: well-known 301 → OPTIONS → PROPFIND home (buku
     `<C:addressbook/>`) → GET `.vcf` round-trip dari kontak API → REPORT
     query — **lulus**.
-  - Sisa: UI halaman Kontak (menyusul), parser RRULE, multi-buku alamat
-    (tabel `AddressBook`) bila dibutuhkan.
+  - UI halaman Kontak **selesai 21 Des 2026** (`/contacts`: list, cari,
+    buat/ubah/hapus via modal — sinkron dengan `/carddav/`). Sisa:
+    multi-buku alamat (tabel `AddressBook`) bila dibutuhkan.
 
 **Effort**: Medium-High (3-4 weeks)  
 **Risk**: Data model design - iCal format flexible but complex, need robust parser.
@@ -247,6 +250,20 @@
 - [ ] Share: encrypt with recipient's public key or shared secret
 - [ ] UI: indicator for encrypted folders, password change = re-encrypt all keys
 
+**Status Fase 1 — Vault opt-in pribadi (21 Des 2026, SELESAI):**
+- [x] Vault terpisah dari Drive: file dienkripsi client-side (WebCrypto
+      AES-GCM per file + kunci vault dibungkus PBKDF2 password, 600rb iterasi)
+- [x] Backend zero-knowledge: hanya salt/wrapped-key + metadata terenkripsi
+      + blob ciphertext di disk (`uploads/vault/{userId}/{id}.bin`)
+- [x] Tanpa recovery key — lupa password vault = hilang permanen (disengaja)
+- [x] Halaman `/vault`: setup → unlock → enkripsi & upload → download/dekripsi
+      → hapus; ganti password (rewrap); kunci hanya di memori tab
+- [x] My Shares (`/drive/my-shares`, `GET /api/share?scope=mine` +
+      `PATCH /api/share/{shareId}`) & Shared with me ditingkatkan
+      (enrichment pemilik/izin + share grup) — pola OxiCloud
+- [ ] Sisa E2E: berbagi file vault antar-user (key wrapping per penerima),
+      enkripsi untuk file Drive reguler, preview/search WebDAV untuk vault
+
 **Effort**: Very High (6-8 weeks)  
 **Risk**: Key recovery - lost password = lost data (need backup key mechanism)
 
@@ -317,6 +334,23 @@
 **Custom app needed only if**: Better UX than web + DAVx5 combo.
 
 **Effort**: Very High (12+ weeks - Flutter or Rust + tauri-mobile)
+
+---
+
+### Penanda visual Shared & Starred
+- [ ] Badge pada file/folder yang **aktif dibagikan** di grid & list:
+      ikon share kecil + tooltip jenis share (user/grup/link publik)
+      dan penerimanya; bedakan visualnya per jenis bila memungkinkan
+- [ ] Penanda **star** yang konsisten di semua tampilan (Drive, Folder,
+      Recent, Shared, Photos): bintang terisi untuk item `isStarred`,
+      bukan hanya terasa di halaman Starred
+- [ ] Backend: field ringkas pada serialisasi list file/folder
+      (mis. `shared`/`shareCount` + jenis share terakhir) lewat satu
+      query batch ke tabel `Share` (hindari N+1); `isStarred` sudah
+      tersedia di payload file
+- [ ] Aksesibilitas: penanda tidak hanya mengandalkan warna — ikon +
+      tooltip/label, tetap terbaca di mode terang/gelap
+- [ ] (Opsional) filter cepat di header: "Shared only" / "Starred only"
 
 ---
 
@@ -391,22 +425,25 @@
 
 *Status diverifikasi 20 Des 2026 (build + kode dicek langsung).*
 
-- [ ] Frontend warnings: ineffective dynamic imports — **masih muncul** saat
-  `npm run build` untuk `share-dialog.tsx` dan `bulk-move-dialog.tsx`
-  (`versions-dialog` sudah tidak memunculkan warning)
-  - Fix: lazy load only in routes, not in components (or accept static bundle)
+- [x] ~~Frontend warnings: ineffective dynamic imports~~ → **selesai 21 Des
+  2026**: `ShareDialog`/`BulkMoveDialog` kini diimpor statis di
+  `file-grid`/`file-list` (halaman-halaman memang sudah statis, jadi
+  lazy() tidak pernah memisahkan chunk). `npm run build` bebas warning
+  `INEFFECTIVE_DYNAMIC_IMPORT`; `MoveDialog` tetap lazy (efektif).
 - [ ] SQLite `:memory:` in tests: each test suite spawns new DB (slow)
   - Fix: shared test DB fixture with rollback per test
-- [ ] Rate limit login: **lockout per-EMAIL sudah ada** (`LoginAttempts` in-memory,
-  `MAX_LOGIN_ATTEMPTS`/`LOGIN_LOCKOUT_MINUTES` → 429); yang belum:
-  limit per-**IP**, dan state hilang saat restart proses
-  - Fix: add `tower-governor` (IP-based) atau simpan hitung ke `AppSettings`
-- [ ] Upload chunk cleanup: orphaned chunks if client disconnects mid-upload
-  (cron `/api/cron/trash` hanya purge trash, belum menyentuh `.chunks`)
-  - Fix: cron job to clean chunks older than 24h
-- [ ] Avatar image not resized/optimized on upload (`src/profile.rs` menyimpan
-  file apa adanya)
-  - Fix: auto-resize to 256x256 with `image` crate
+- [ ] Rate limit login: lockout per-EMAIL **dan per-IP sudah ada**
+  (21 Des 2026 — ambang IP 4× ambang email, min. 20, dari header
+  forwarded; berlaku di login web + mobile-login). Sisa: state tetap
+  in-memory → hilang saat restart proses
+  - Fix lanjutan (bila perlu): simpan hitung ke `AppSettings`/DB
+- [x] ~~Upload chunk cleanup~~ → **selesai 21 Des 2026**: cron
+  `/api/cron/trash` kini juga menghapus `.chunks/*.part` lebih tua dari
+  24 jam (`cleanup_old_chunks`, respons `data.chunksCleaned`; best-effort)
+- [x] ~~Avatar image not resized~~ → **selesai 21 Des 2026**: upload avatar
+  didecode + di-resize maks 256×256 → PNG via crate `image`
+  (`resize_avatar`); yang tidak bisa didecode (SVG/lama) disimpan apa
+  adanya; file avatar lama user dibersihkan sebelum tulis
 - [x] ~~**Baru**: 3 dependensi tak terpakai~~ → **dibereskan 20 Des 2026**:
   `async-trait` & `ctor` dihapus (tidak dipakai — `db/backend.rs` ternyata
   file mati/tidak dimodulkan); `deadpool-postgres` & `tokio-postgres` juga
@@ -418,8 +455,10 @@
   dengan 3 job — `backend` (fmt + clippy `-D warnings` + test), `backend-postgres`
   (clippy & test `--features postgres`; `pg_smoke` auto-skip tanpa server PG),
   `frontend` (npm ci + build). Trigger: push `main`, PR, `workflow_dispatch`.
-  - Sisa: tambah service PostgreSQL sungguhan ke job `backend-postgres`
-    setelah `pg_smoke` pernah lulus penuh di mesin lokal
+  - Service PostgreSQL sungguhan **ditambahkan 21 Des 2026** ke job
+    `backend-postgres` (`postgres:16-alpine`, port 5433,
+    `ravaa:ravaa123/ravaa_test` = default `pg_smoke`) sehingga
+    `pg_smoke` jalan penuh di CI, bukan lagi auto-skip
 
 ---
 
