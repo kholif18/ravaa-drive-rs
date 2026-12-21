@@ -52,6 +52,12 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState::new(config.clone(), pool);
 
+    // Pulihkan state lockout login dari restart sebelumnya (best-effort:
+    // gagal memuat tidak boleh menghalangi server menyala).
+    if let Err(e) = ravaa_server::auth::load_lockouts(&state).await {
+        tracing::warn!(error = %e, "gagal memuat state lockout login dari AppSettings");
+    }
+
     let app = build_app(state);
 
     let addr = format!("0.0.0.0:{}", config.port);

@@ -40,6 +40,14 @@ pub struct LoginBody {
     pub password: Option<String>,
 }
 
+/// Simpan snapshot lockout ke AppSettings (best-effort — kegagalan
+/// hanya dicatat, login tidak boleh gagal karenanya).
+async fn persist_attempts(state: &AppState) {
+    if let Err(e) = crate::auth::persist_lockouts(state).await {
+        tracing::warn!(error = %e, "gagal menyimpan state lockout login");
+    }
+}
+
 fn cookie_secure(state: &AppState, headers: &HeaderMap) -> bool {
     state.config.cookie_secure(
         headers
@@ -115,6 +123,7 @@ pub async fn login(
             state
                 .login_attempts
                 .record_failure(&ip_key, max_ip, window, lock);
+            persist_attempts(&state).await;
             return Ok((
                 StatusCode::UNAUTHORIZED,
                 Json(
@@ -134,6 +143,7 @@ pub async fn login(
         state
             .login_attempts
             .record_failure(&ip_key, max_ip, window, lock);
+        persist_attempts(&state).await;
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": "Akun dinonaktifkan, hubungi admin", "field": "email" })),
@@ -151,6 +161,7 @@ pub async fn login(
         state
             .login_attempts
             .record_failure(&ip_key, max_ip, window, lock);
+        persist_attempts(&state).await;
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Password salah", "field": "password" })),
@@ -159,6 +170,7 @@ pub async fn login(
     }
 
     state.login_attempts.reset(&email);
+    persist_attempts(&state).await;
 
     let id: String = row.get("id");
     let role: String = row.get("role");
@@ -432,6 +444,7 @@ pub async fn mobile_login(
             state
                 .login_attempts
                 .record_failure(&ip_key, max_ip, window, window);
+            persist_attempts(&state).await;
             return Ok(bad_credentials());
         }
     };
@@ -447,9 +460,11 @@ pub async fn mobile_login(
         state
             .login_attempts
             .record_failure(&ip_key, max_ip, window, window);
+        persist_attempts(&state).await;
         return Ok(bad_credentials());
     }
     state.login_attempts.reset(&email);
+    persist_attempts(&state).await;
 
     // ravaa_ + base64url(32 byte acak) — format identik crypto.randomBytes(32)
     let mut raw_bytes = [0u8; 32];

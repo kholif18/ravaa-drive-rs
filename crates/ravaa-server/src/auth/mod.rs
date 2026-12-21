@@ -9,7 +9,7 @@ pub mod routes;
 mod password_compat;
 
 use crate::db::{parse_dt, prisma_now};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use axum::{
     extract::{Request, State},
@@ -18,11 +18,12 @@ use axum::{
     response::Response,
 };
 use chrono::Utc;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// User ter-autentikasi — bentuk identik `AuthUser` (lib/auth.ts) lama.
 #[derive(Debug, Clone)]
@@ -36,12 +37,22 @@ pub struct AuthUser {
     pub storage_used: i64,
 }
 
-// ── Lockout brute-force (5 gagal / 15 menit, in-memory seperti lib/rate-limit) ──
+// ── Lockout brute-force (5 gagal / 15 menit, seperti lib/rate-limit lama) ──
+// State disimpan sebagai epoch detik (bukan Instant) supaya bisa
+// dipersistensikan ke AppSettings dan dipulihkan setelah restart proses
+// (load_lockouts/persist_lockouts di bawah).
 
 struct Attempt {
     fails: u32,
-    last_fail: Instant,
-    locked_until: Option<Instant>,
+    last_fail: u64,
+    locked_until: Option<u64>,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 pub struct LoginAttempts {
@@ -61,17 +72,18 @@ impl LoginAttempts {
 
     /// Apakah email ini boleh mencoba login sekarang?
     pub fn allowed(&self, key: &str, window: Duration) -> bool {
+        let now = now_unix();
         let mut map = self.lock_map();
         if let Some(a) = map.get_mut(key) {
             if let Some(until) = a.locked_until {
-                if Instant::now() < until {
+                if now < until {
                     return false;
                 }
                 // lock kedaluwarsa → reset hitungan
                 a.locked_until = None;
                 a.fails = 0;
             }
-            if a.last_fail.elapsed() > window {
+            if now.saturating_sub(a.last_fail) > window.as_secs() {
                 a.fails = 0;
             }
         }
@@ -79,25 +91,25 @@ impl LoginAttempts {
     }
 
     pub fn record_failure(&self, key: &str, max: u32, window: Duration, lock: Duration) {
+        let now = now_unix();
         let mut map = self.lock_map();
         // Kap map agar penyerang dengan banyak email tidak membesarkan memori.
         if map.len() > 10_000 {
-            map.retain(|_, a| a.locked_until.map(|t| Instant::now() < t).unwrap_or(false));
+            map.retain(|_, a| a.locked_until.map(|t| now < t).unwrap_or(false));
         }
-        let now = Instant::now();
         let e = map.entry(key.to_string()).or_insert(Attempt {
             fails: 0,
             last_fail: now,
             locked_until: None,
         });
-        if e.last_fail.elapsed() > window {
+        if now.saturating_sub(e.last_fail) > window.as_secs() {
             e.fails = 0;
             e.locked_until = None;
         }
         e.last_fail = now;
         e.fails += 1;
         if e.fails >= max {
-            e.locked_until = Some(now + lock);
+            e.locked_until = Some(now + lock.as_secs());
             tracing::warn!(email = %key, "akun dikunci sementara karena gagal login berulang");
         }
     }
@@ -105,6 +117,75 @@ impl LoginAttempts {
     pub fn reset(&self, key: &str) {
         self.lock_map().remove(key);
     }
+
+    /// Snapshot seluruh state (key, fails, last_fail_unix, locked_until_unix).
+    pub fn snapshot(&self) -> Vec<(String, u32, u64, Option<u64>)> {
+        self.lock_map()
+            .iter()
+            .map(|(k, a)| (k.clone(), a.fails, a.last_fail, a.locked_until))
+            .collect()
+    }
+
+    /// Pulihkan state dari snapshot (mis. setelah restart proses).
+    pub fn restore(&self, entries: Vec<(String, u32, u64, Option<u64>)>) {
+        let mut map = self.lock_map();
+        map.clear();
+        for (k, fails, last_fail, locked_until) in entries {
+            map.insert(
+                k,
+                Attempt {
+                    fails,
+                    last_fail,
+                    locked_until,
+                },
+            );
+        }
+    }
+}
+
+/// Kunci AppSettings tempat snapshot lockout disimpan (JSON array).
+const LOCKOUT_SETTING_KEY: &str = "login_lockouts";
+
+/// Simpan snapshot percobaan login ke AppSettings (dipanggil handler
+/// login setelah record_failure/reset yang berarti).
+pub async fn persist_lockouts(state: &AppState) -> ApiResult<()> {
+    let snap = state.login_attempts.snapshot();
+    let arr: Vec<Value> = snap
+        .iter()
+        .map(|(k, f, l, u)| json!({ "k": k, "f": f, "l": l, "u": u }))
+        .collect();
+    let raw = serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string());
+    crate::admin::set_setting(state, LOCKOUT_SETTING_KEY, &raw).await
+}
+
+/// Muat snapshot lockout dari AppSettings saat proses start. Entri yang
+/// lock-nya sudah kedaluwarsa DAN kegagalan terakhirnya di luar jendela
+/// dibuang agar tabel setting tidak menumpuk selamanya.
+pub async fn load_lockouts(state: &AppState) -> ApiResult<()> {
+    let raw = crate::admin::get_setting(state, LOCKOUT_SETTING_KEY).await;
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let arr: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+    let now = now_unix();
+    let window = state.config.login_lockout_minutes as u64 * 60;
+    let entries: Vec<(String, u32, u64, Option<u64>)> = arr
+        .iter()
+        .filter_map(|v| {
+            let k = v.get("k")?.as_str()?.to_string();
+            let f = v.get("f")?.as_u64()? as u32;
+            let l = v.get("l")?.as_u64()?;
+            let u = v.get("u").and_then(|x| x.as_u64());
+            let still_locked = u.map(|until| now < until).unwrap_or(false);
+            if still_locked || now.saturating_sub(l) <= window {
+                Some((k, f, l, u))
+            } else {
+                None
+            }
+        })
+        .collect();
+    state.login_attempts.restore(entries);
+    Ok(())
 }
 
 impl Default for LoginAttempts {
@@ -318,4 +399,34 @@ pub async fn require_auth(
         .ok_or_else(|| ApiError::unauthorized("Unauthorized"))?;
     req.extensions_mut().insert(user);
     Ok(next.run(req).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_restore_preserves_lockout() {
+        let window = Duration::from_secs(900);
+        let attempts = LoginAttempts::new();
+        for _ in 0..5 {
+            attempts.record_failure("a@b.c", 5, window, window);
+        }
+        assert!(
+            !attempts.allowed("a@b.c", window),
+            "terkunci setelah 5 gagal"
+        );
+
+        // Simulasi restart: instance baru + snapshot lama.
+        let restored = LoginAttempts::new();
+        restored.restore(attempts.snapshot());
+        assert!(
+            !restored.allowed("a@b.c", window),
+            "lockout bertahan setelah restore"
+        );
+        assert!(restored.allowed("lain@b.c", window));
+
+        restored.reset("a@b.c");
+        assert!(restored.allowed("a@b.c", window));
+    }
 }

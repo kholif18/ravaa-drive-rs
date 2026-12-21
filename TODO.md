@@ -438,11 +438,12 @@
   `INEFFECTIVE_DYNAMIC_IMPORT`; `MoveDialog` tetap lazy (efektif).
 - [ ] SQLite `:memory:` in tests: each test suite spawns new DB (slow)
   - Fix: shared test DB fixture with rollback per test
-- [ ] Rate limit login: lockout per-EMAIL **dan per-IP sudah ada**
-  (21 Des 2026 — ambang IP 4× ambang email, min. 20, dari header
-  forwarded; berlaku di login web + mobile-login). Sisa: state tetap
-  in-memory → hilang saat restart proses
-  - Fix lanjutan (bila perlu): simpan hitung ke `AppSettings`/DB
+- [x] ~~Rate limit login per-IP & persistensi~~ → **selesai 21 Des 2026**:
+  lockout per-email + per-IP (ambang IP 4× ambang email, min. 20, dari
+  header forwarded; login web + mobile-login), dan state kini
+  **dipersistensikan** sebagai snapshot JSON di `AppSettings`
+  (`login_lockouts`: disimpan setelah record/reset, dimuat saat start —
+  terkunci tidak lagi lepas hanya karena proses restart)
 - [x] ~~Upload chunk cleanup~~ → **selesai 21 Des 2026**: cron
   `/api/cron/trash` kini juga menghapus `.chunks/*.part` lebih tua dari
   24 jam (`cleanup_old_chunks`, respons `data.chunksCleaned`; best-effort)
