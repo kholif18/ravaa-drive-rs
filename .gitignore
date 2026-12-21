@@ -11,3 +11,4 @@
 .env.postgres
 *.log
 e2e-data/
+/crates/ravaa-server/data/
