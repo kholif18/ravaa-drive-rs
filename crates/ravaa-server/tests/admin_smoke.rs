@@ -384,9 +384,16 @@ async fn settings_and_stats() {
             "sync_mode",
             "sync_poll_interval",
             "file_version_retention",
+            "google_oauth_client_id",
+            "google_oauth_client_secret",
+            "google_oauth_redirect_uri",
+            "google_oauth_enabled",
+            "google_oauth_configured",
         ],
         "{v}"
     );
+    // Belum ada kredensial Google → configured false, secret kosong.
+    assert_eq!(data["google_oauth_configured"], false, "{v}");
     assert_eq!(data["maintenance_mode"], "0");
     assert_eq!(data["default_storage_limit"], "5368709120");
 
@@ -428,6 +435,41 @@ async fn settings_and_stats() {
     let (st, v) = req(&app, "GET", "/api/admin/settings", Some(&admin), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["data"]["maintenance_mode"], "1", "tersimpan: {v}");
+
+    // Kredensial Google: tersimpan, terbaca client_id-nya, secret
+    // dimasking, dan configured menjadi true (banner UI hijau).
+    let (st, v) = req(
+        &app,
+        "PATCH",
+        "/api/admin/settings",
+        Some(&admin),
+        Some(json!({
+            "google_oauth_client_id": "cid-123.apps.googleusercontent.com",
+            "google_oauth_client_secret": "shh-secret-value",
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    // Respons PATCH langsung memuat kunci Google + configured (secret dimasking).
+    assert_eq!(
+        v["data"]["google_oauth_configured"], true,
+        "patch resp: {v}"
+    );
+    assert_eq!(v["data"]["google_oauth_client_secret"], "");
+    let (st, v) = req(&app, "GET", "/api/admin/settings", Some(&admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["data"]["google_oauth_client_id"],
+        "cid-123.apps.googleusercontent.com"
+    );
+    assert_eq!(
+        v["data"]["google_oauth_client_secret"], "",
+        "secret selalu dimasking"
+    );
+    assert_eq!(
+        v["data"]["google_oauth_configured"], true,
+        "configured setelah secret terisi: {v}"
+    );
 
     // ── stats ──
     let (st, v) = req(&app, "GET", "/api/admin/stats", Some(&user), None).await;

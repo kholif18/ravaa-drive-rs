@@ -13,7 +13,7 @@ use axum::extract::{Extension, State};
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::admin::{get_all_settings, require_unauthorized, set_setting};
+use crate::admin::{get_all_settings, get_setting, require_unauthorized, set_setting};
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::js::js_string;
@@ -31,6 +31,34 @@ const ALLOWED: [&str; 10] = [
     "google_oauth_redirect_uri",
     "google_oauth_enabled",
 ];
+
+/// Sisipkan kunci Google OAuth ke objek settings + flag configured.
+/// Kunci-kunci ini TIDAK ada di DEFAULT_SETTINGS `get_all_settings`,
+/// jadi wajib ditambahkan eksplisit — tanpa ini respons tidak pernah
+/// memuat client_id/secret/configured dan banner UI selalu
+/// "Belum dikonfigurasi" walau nilai sudah tersimpan di DB.
+/// Secret selalu dimasking ("") — flag configured yang memberi tahu
+/// UI bahwa secret sudah tersimpan.
+async fn attach_google_settings(state: &AppState, settings: &mut Value) {
+    if let Some(obj) = settings.as_object_mut() {
+        let secret = get_setting(state, "google_oauth_client_secret").await;
+        let configured = !secret.is_empty();
+        obj.insert(
+            "google_oauth_client_id".to_string(),
+            json!(get_setting(state, "google_oauth_client_id").await),
+        );
+        obj.insert("google_oauth_client_secret".to_string(), json!(""));
+        obj.insert(
+            "google_oauth_redirect_uri".to_string(),
+            json!(get_setting(state, "google_oauth_redirect_uri").await),
+        );
+        obj.insert(
+            "google_oauth_enabled".to_string(),
+            json!(get_setting(state, "google_oauth_enabled").await),
+        );
+        obj.insert("google_oauth_configured".to_string(), json!(configured));
+    }
+}
 
 /// `GET /api/admin/settings`.
 #[utoipa::path(
@@ -53,13 +81,7 @@ pub async fn get(
         tracing::error!(error = %e, "admin settings get");
         ApiError::internal_leaky("Internal server error")
     })?;
-    if let Some(obj) = settings.as_object_mut() {
-        if let Some(secret) = obj.get("google_oauth_client_secret") {
-            let configured = secret.as_str().map(|v| !v.is_empty()).unwrap_or(false);
-            obj.insert("google_oauth_client_secret".to_string(), json!(""));
-            obj.insert("google_oauth_configured".to_string(), json!(configured));
-        }
-    }
+    attach_google_settings(&state, &mut settings).await;
     Ok(Json(json!({ "success": true, "data": settings })))
 }
 
@@ -124,12 +146,6 @@ pub async fn patch(
         tracing::error!(error = %e, "admin settings patch: get");
         ApiError::internal_leaky("Internal server error")
     })?;
-    if let Some(obj) = settings.as_object_mut() {
-        if let Some(secret) = obj.get("google_oauth_client_secret") {
-            let configured = secret.as_str().map(|v| !v.is_empty()).unwrap_or(false);
-            obj.insert("google_oauth_client_secret".to_string(), json!(""));
-            obj.insert("google_oauth_configured".to_string(), json!(configured));
-        }
-    }
+    attach_google_settings(&state, &mut settings).await;
     Ok(Json(json!({ "success": true, "data": settings })))
 }
