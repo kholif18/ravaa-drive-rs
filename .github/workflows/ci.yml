@@ -46,6 +46,22 @@ jobs:
   backend-postgres:
     name: Backend — feature postgres
     runs-on: ubuntu-latest
+    # pg_smoke sungguhan lawan PostgreSQL service (kredensial/port sama
+    # dengan DEFAULT_PG_URL di tests/pg_smoke.rs: ravaa:5433/ravaa_test).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ravaa
+          POSTGRES_PASSWORD: ravaa123
+          POSTGRES_DB: ravaa_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ravaa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -63,10 +79,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-pg-
 
-      # pg_smoke auto-skip bila server PG tak terjangkau — job ini menjaga
-      # KOMPILASI & unit test jalur ganda tetap hijau. Menambah service
-      # postgres sungguhan ke sini menyusul setelah pg_smoke pernah lulus
-      # penuh di mesin lokal (lihat TODO.md).
+      # pg_smoke kini jalan penuh lawan service PostgreSQL di atas
+      # (sebelumnya auto-skip); job ini menjaga KOMPILASI, unit test,
+      # DAN jalur PG end-to-end tetap hijau.
       - name: Clippy (feature postgres)
         run: cargo clippy --all-targets --features postgres -- -D warnings
 
