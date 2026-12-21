@@ -33,6 +33,30 @@ export async function postJson<T = ApiEnvelope>(path: string, body: unknown): Pr
   return data as T;
 }
 
+/** PATCH JSON; melempar ApiError bila !success atau HTTP >= 400. */
+export async function patchJson<T = ApiEnvelope>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as ApiEnvelope;
+  if (!res.ok || !data.success) {
+    throw new ApiError(res.status, data.error ?? "Request gagal", data.field);
+  }
+  return data as T;
+}
+
+/** DELETE JSON tanpa body; melempar ApiError bila !success. */
+export async function deleteJson<T = ApiEnvelope>(path: string): Promise<T> {
+  const res = await fetch(path, { method: "DELETE" });
+  const data = (await res.json().catch(() => ({ success: res.ok }))) as ApiEnvelope;
+  if (!res.ok || !data.success) {
+    throw new ApiError(res.status, data.error ?? "Request gagal", data.field);
+  }
+  return data as T;
+}
+
 /** GET JSON; null bila 401 (belum sesi). */
 export async function getJson<T = ApiEnvelope>(path: string): Promise<T | null> {
   const res = await fetch(path);

@@ -29,6 +29,7 @@ pub mod state;
 pub mod todos;
 pub mod user;
 pub mod util;
+pub mod vault;
 pub mod web;
 pub mod webdav;
 pub mod wopi;
@@ -343,12 +344,39 @@ pub fn build_app(state: AppState) -> Router {
             "/api/share",
             get(files::routes::share::list).post(files::routes::share::create),
         )
-        .route("/api/share/{shareId}", delete(files::routes::share::remove))
+        .route(
+            "/api/share/{shareId}",
+            delete(files::routes::share::remove).patch(files::routes::share::update),
+        )
         .route(
             "/api/share/bulk-remove",
             post(files::routes::share::bulk_remove),
         )
         .route("/api/files/shared", get(files::routes::share::shared_list))
+        // Vault E2E opt-in (pribadi): key-package + metadata + blob ciphertext.
+        .route(
+            "/api/vault/key-package",
+            get(vault::get_key_package)
+                .post(vault::create_key_package)
+                .patch(vault::update_key_package),
+        )
+        .route(
+            "/api/vault/files",
+            get(vault::list_files).post(vault::create_file),
+        )
+        .route("/api/vault/files/{id}", delete(vault::delete_file))
+        .route(
+            "/api/vault/files/{id}/blob",
+            get(vault::get_blob).put(vault::put_blob),
+        )
+        .route("/api/vault/public-key", get(vault::get_public_key))
+        .route("/api/vault/shared-with-me", get(vault::shared_with_me))
+        .route("/api/vault/files/{id}/share", post(vault::create_share))
+        .route("/api/vault/files/{id}/shares", get(vault::list_shares))
+        .route(
+            "/api/vault/files/{id}/shares/{shareId}",
+            delete(vault::delete_share),
+        )
         // Photos — sesi saja (getServerAuth → 401; gate plugin di handler).
         .route("/api/files/photos", get(files::routes::photos::list))
         .layer(middleware::from_fn_with_state(

@@ -37,6 +37,10 @@ model User {
   calendars            Calendar[]
   calendarConnections  CalendarConnection[]
   contacts             Contact[]
+  vaultKey             VaultKey?
+  vaultFiles           VaultFile[]
+  vaultSharesAsOwner   VaultShare[] @relation("VaultShareOwner")
+  vaultSharesAsRecipient VaultShare[] @relation("VaultShareRecipient")
 
   @@index([role])
 }
@@ -471,5 +475,63 @@ model Contact {
 
   @@unique([ownerId, uid])
   @@index([ownerId])
+}
+
+/// Vault E2E opt-in (pribadi): hanya bahan kriptografi publik yang
+/// disimpan. Kunci vault asli dibungkus KEK dari password pengguna
+/// (PBKDF2 di browser) — server tidak pernah melihat password/kunci.
+/// Blob ciphertext file hidup di disk: uploads/vault/{userId}/{id}.bin
+model VaultKey {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  salt          String
+  wrappedKey    String
+  wrapIv        String
+  kdfIterations Int
+  // RSA-OAEP 2048 untuk berbagi file vault antar-user (null = vault lama).
+  publicKey         String?
+  wrappedPrivateKey String?
+  privateWrapIv     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// File-key satu file vault yang dibungkus kunci publik penerima,
+/// plus metadata yang dienkripsi file-key tersebut.
+model VaultShare {
+  id             String   @id @default(cuid())
+  vaultFileId    String
+  ownerId        String
+  recipientId    String
+  wrappedFileKey String
+  metaCipher     String
+  metaIv         String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  vaultFile VaultFile @relation(fields: [vaultFileId], references: [id], onDelete: Cascade)
+  owner     User      @relation("VaultShareOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  recipient User      @relation("VaultShareRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([vaultFileId, recipientId])
+  @@index([recipientId])
+  @@index([ownerId])
+}
+
+model VaultFile {
+  id         String   @id @default(cuid())
+  userId     String
+  metaCipher String
+  metaIv     String
+  size       BigInt
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shares VaultShare[]
+
+  @@index([userId])
 }
 
