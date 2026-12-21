@@ -29,29 +29,6 @@ export const STORAGE_CATEGORIES: StorageCategoryInfo[] = [
   { key: "other", label: "Other", color: "bg-slate-500" },
 ];
 
-const DOCUMENT_EXTS = new Set([
-  "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-  "odt", "ods", "odp", "rtf", "txt", "md", "csv", "epub", "pdf",
-]);
-const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso"]);
-const CODE_EXTS = new Set([
-  "js", "ts", "jsx", "tsx", "py", "java", "c", "cpp", "h", "hpp", "cs",
-  "go", "rb", "rs", "php", "sh", "sql", "css", "scss", "sass", "yaml",
-  "yml", "toml", "vue", "svelte", "kt", "swift", "dart", "lua", "r", "pl",
-]);
-
-/** Coarse file-type category for a file (mimeType first, extension fallback). */
-export function categorizeFile(mimeType: string, name: string): StorageCategoryKey {
-  const m = mimeType.toLowerCase();
-  if (m.startsWith("image/")) return "image";
-  if (m.startsWith("video/")) return "video";
-  if (m.startsWith("audio/")) return "audio";
-
-  const dot = name.lastIndexOf(".");
-  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
-
-  if (m === "application/pdf" || DOCUMENT_EXTS.has(ext)) return "document";
-  if (ARCHIVE_EXTS.has(ext) || m.includes("zip") || m.includes("compressed")) return "archive";
-  if (CODE_EXTS.has(ext)) return "code";
-  return "other";
-}
+// Catatan: fungsi `categorizeFile` pernah ada di sini tapi tidak pernah
+// dipakai (halaman statistik memakai konstanta di atas apa adanya) —
+// dihapus 21 Des 2026 sebagai kode yatim.
