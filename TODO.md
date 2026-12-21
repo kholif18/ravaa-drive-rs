@@ -300,7 +300,11 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] Test: `tests/docs_smoke.rs` — validasi semua path `lib.rs` ada di spesifikasi (guard regresi)
 - [x] CI: validate OpenAPI spec on every commit — `docs_smoke` adalah bagian
       `cargo test` yang berjalan di CI job backend (selesai, terverifikasi)
-- [ ] Generate client SDKs: TypeScript (for frontend), Python (for automation), Go (for CLI tools)
+- [x] Generate client SDKs: TypeScript types dari OpenAPI (**selesai 21 Des
+      2026** — `frontend/src/lib/api-types.ts` via `npm run gen:api`;
+      script men-strip `operationId` duplikat dari salinan spec lokal
+      karena utoipa memakai nama fungsi yang bertabrakan antar-handler)
+- [ ] SDK penuh (client wrapper TS terpakai di frontend), Python, Go
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.

@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "gen:api": "node scripts/gen-api.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
