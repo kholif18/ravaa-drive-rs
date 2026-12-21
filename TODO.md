@@ -324,7 +324,9 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       2026** — `frontend/src/lib/api-types.ts` via `npm run gen:api`;
       script men-strip `operationId` duplikat dari salinan spec lokal
       karena utoipa memakai nama fungsi yang bertabrakan antar-handler)
-- [ ] SDK penuh (client wrapper TS terpakai di frontend), Python, Go
+- [x] Wiring types OpenAPI ke frontend (helper `lib/api.ts` + auth memakai
+      `getJson`/`postJson` bertipe dari `api-types.ts`) — **selesai 21 Des 2026**
+- [ ] SDK penuh (client wrapper TS terpakai menyeluruh), Python, Go — pasca-1.0.0
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.

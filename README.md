@@ -5,6 +5,8 @@ dengan **1 binary Rust** (Axum + SQLite) + **SPA React** (Vite) yang disajikan
 langsung oleh binary tersebut. Dirancang untuk mini PC bertenaga rendah
 (Atom D2700, RAM 1,9 GB).
 
+Versi stabil saat ini: **1.0.0** — lihat [CHANGELOG.md](./CHANGELOG.md).
+
 Rencana & status migrasi: lihat [MIGRATION.md](./MIGRATION.md).
 Kode Next.js lama (referensi porting): `/home/seira/Projects/ravaa-drive`.
 
