@@ -245,6 +245,25 @@ pub async fn patch(
 
 // ── Avatar ──────────────────────────────────────────────────────────────
 
+/// Resize avatar ke maks 256×256 lalu encode PNG. `None` bila bytes
+/// tidak bisa didecode sebagai gambar (mis. SVG atau file lama) —
+/// pemanggil mempertahankan bytes asli apa adanya.
+fn resize_avatar(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let thumb = if img.width() > 256 || img.height() > 256 {
+        img.thumbnail(256, 256)
+    } else {
+        img
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    thumb.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// `POST /api/profile/avatar` — multipart field `file`.
 #[utoipa::path(
     post,
@@ -290,13 +309,16 @@ pub async fn avatar_post(
         return Err(ApiError::bad_request("Max 2MB"));
     }
 
-    // `file.name.split(".").pop() || "png"`.
-    let ext = {
-        let last = name.split('.').next_back().unwrap_or("");
-        if last.is_empty() {
-            "png"
-        } else {
-            last
+    // Resize ke 256×256 PNG bila bisa didecode; selain itu simpan apa
+    // adanya dengan ekstensi dari nama file (`split(".").pop() || "png"`).
+    let (stored_bytes, ext): (Vec<u8>, String) = match resize_avatar(&bytes) {
+        Some(encoded) => (encoded, "png".to_string()),
+        None => {
+            let last = name.split('.').next_back().unwrap_or("");
+            (
+                bytes,
+                if last.is_empty() { "png" } else { last }.to_string(),
+            )
         }
     };
     let dir = avatar_dir();
@@ -304,8 +326,18 @@ pub async fn avatar_post(
         tracing::error!(error = %e, "avatar dir");
         ApiError::internal_leaky("Internal server error")
     })?;
+    // Bersihkan avatar lama user ini (ekstensi bisa berubah setelah
+    // resize) supaya GET tidak menemukan file lama lebih dulu.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let fname = e.file_name().to_string_lossy().to_string();
+            if fname.starts_with(&format!("{}.", user.id)) {
+                let _ = std::fs::remove_file(dir.join(&fname));
+            }
+        }
+    }
     let filename = format!("{}.{}", user.id, ext);
-    std::fs::write(dir.join(&filename), &bytes).map_err(|e| {
+    std::fs::write(dir.join(&filename), &stored_bytes).map_err(|e| {
         tracing::error!(error = %e, "avatar write");
         ApiError::internal_leaky("Internal server error")
     })?;
