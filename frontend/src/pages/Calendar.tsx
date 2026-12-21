@@ -6,7 +6,7 @@ import { useTheme } from "@/components/providers/theme-provider";
 import { EventTimeGrid } from "@/components/calendar/time-grid";
 import { cn } from "@/lib/utils";
 
-interface CalendarInfo { id: string; name: string; color: string; timezone: string; isVisible: boolean }
+interface CalendarInfo { id: string; name: string; color: string; timezone: string; isVisible: boolean; provider?: string }
 interface CalendarEvent {
   id: string; calendarId: string; title: string; startAt: string; endAt: string | null;
   allDay: boolean; location: string | null; description: string | null;
@@ -89,6 +89,8 @@ export default function CalendarPage() {
   const [recurFreq, setRecurFreq] = useState("");
   const [recurCount, setRecurCount] = useState("");
   const [recurInit, setRecurInit] = useState<{ freq: string; count: string } | null>(null);
+  const [formCalendarId, setFormCalendarId] = useState("");
+  const [hiddenCalendarIds, setHiddenCalendarIds] = useState<Set<string>>(() => new Set());
 
   // Bulan yang sedang tampil diturunkan dari anchor (hari acak di bulan tsb)
   const month = useMemo(() => new Date(anchor.getFullYear(), anchor.getMonth(), 1), [anchor]);
@@ -152,6 +154,7 @@ export default function CalendarPage() {
     setRecurFreq("");
     setRecurCount("");
     setRecurInit(null);
+    setFormCalendarId(calendars[0]?.id ?? "");
     setStartTime(time || "09:00");
     if (time) {
       const h = parseInt(time, 10);
@@ -177,6 +180,7 @@ export default function CalendarPage() {
     setRecurFreq(freq);
     setRecurCount(count);
     setRecurInit(freq || count ? { freq, count } : null);
+    setFormCalendarId(event.calendarId);
     setStartDate(dateKey(start));
     setEndDate(dateKey(end));
     setStartTime(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
@@ -234,7 +238,7 @@ export default function CalendarPage() {
       return;
     }
 
-    let calendarId = calendars[0]?.id;
+    let calendarId = editingEvent ? editingEvent.calendarId : (formCalendarId || calendars[0]?.id);
     if (!calendarId) {
       const created = await fetch("/api/calendars", {
         method: "POST",
@@ -325,6 +329,7 @@ export default function CalendarPage() {
     const map: Record<string, Array<CalendarEvent & { segment: "start" | "middle" | "end" | "single" }>> = {};
 
     events.forEach((event) => {
+      if (hiddenCalendarIds.has(event.calendarId)) return;
       const start = new Date(event.startAt);
       const end = event.endAt ? new Date(event.endAt) : start;
 
@@ -342,7 +347,7 @@ export default function CalendarPage() {
     });
 
     return map;
-  }, [events]);
+  }, [events, hiddenCalendarIds]);
 
   const weekStart = useMemo(() => {
     const d = new Date(anchor);
@@ -357,8 +362,11 @@ export default function CalendarPage() {
 
   /// Event + warna kalender untuk time grid (minggu/hari)
   const gridEvents = useMemo(
-    () => events.map(e => ({ ...e, color: calendars.find(c => c.id === e.calendarId)?.color || "#3b82f6" })),
-    [events, calendars],
+    () =>
+      events
+        .filter(e => !hiddenCalendarIds.has(e.calendarId))
+        .map(e => ({ ...e, color: calendars.find(c => c.id === e.calendarId)?.color || "#3b82f6" })),
+    [events, calendars, hiddenCalendarIds],
   );
 
   /// Navigasi prev/next menyesuaikan tampilan aktif.
@@ -418,7 +426,24 @@ export default function CalendarPage() {
         </div>
         <div className="mt-6">
           <div className="flex items-center justify-between mb-3"><span className="text-xs font-semibold uppercase tracking-wider opacity-60">Kalender</span>{calendars.length === 0 && <button onClick={createCalendar} className="text-xs text-blue-500">Tambah</button>}</div>
-          {calendars.map(c => <label key={c.id} className="flex items-center gap-2 py-2 text-sm"><span className="w-3 h-3 rounded-full" style={{ background: c.color }}/>{c.name}</label>)}
+          {calendars.map(c => (
+            <label key={c.id} className="flex items-center gap-2 py-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!hiddenCalendarIds.has(c.id)}
+                onChange={() =>
+                  setHiddenCalendarIds(prev => {
+                    const next = new Set(prev);
+                    if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
+                    return next;
+                  })
+                }
+                className="accent-blue-600"
+              />
+              <span className="w-3 h-3 rounded-full shrink-0" style={{ background: c.color }}/>
+              <span className={cn("truncate", hiddenCalendarIds.has(c.id) && "opacity-45")}>{c.name}</span>
+            </label>
+          ))}
           {calendars.length === 0 && <p className="text-xs opacity-50">Belum ada kalender. Klik Tambah.</p>}
         </div>
 
@@ -510,6 +535,17 @@ export default function CalendarPage() {
         <div className="flex items-center justify-between mb-5"><h2 className="font-semibold">{editingEvent ? "Edit event" : "Event baru"}</h2><button onClick={() => setShowCreate(false)} className="w-9 h-9 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100"><X className="w-4 h-4"/></button></div>
         <div className="space-y-3">
           <input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Nama event" className={cn("w-full h-11 px-3 rounded-xl border text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/>
+          {!editingEvent ? (
+            <label className="text-xs opacity-60">Kalender
+              <select value={formCalendarId} onChange={e=>setFormCalendarId(e.target.value)} className={cn("mt-1 w-full h-10 rounded-lg border px-2 text-sm", isDark ? "bg-[#0A0A0A] border-white/[0.08] [color-scheme:dark]" : "bg-slate-50 border-slate-200")}>
+                {calendars.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}{c.provider === "google" ? " (Google)" : ""}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="text-xs opacity-60">Kalender: {calendars.find(c => c.id === editingEvent.calendarId)?.name || "—"}</p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <label className="text-xs opacity-60">Tanggal mulai<input type="date" value={startDate} onChange={e=>{ setStartDate(e.target.value); if (!editingEvent) setEndDate(e.target.value); }} className={cn("mt-1 w-full h-10 rounded-lg border px-2", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></label>
             <label className="text-xs opacity-60">Tanggal selesai<input type="date" value={endDate} min={startDate} onChange={e=>setEndDate(e.target.value)} className={cn("mt-1 w-full h-10 rounded-lg border px-2", isDark ? "bg-[#0A0A0A] border-white/[0.08]" : "bg-slate-50 border-slate-200")}/></label>
