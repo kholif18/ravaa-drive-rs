@@ -47,11 +47,17 @@
 - [x] Locks (optional): LOCK/UNLOCK for concurrent editing safety — token palsu (fire-and-forget, cukup utk kompatibilitas klien)
 - [x] Test: `tests/webdav_smoke.rs` (21 langkah: OPTIONS → PROPFIND → MKCOL → PUT → GET → MOVE → DELETE → LOCK)
 
-**Status 20 Des 2026 — implementasi + tes otomatis selesai; sisa 2 item manual di bawah.**
-- [ ] Test dengan: macOS Finder, Windows Explorer, davfs2 (Linux), Cyberduck
+**Status 21 Des 2026 — implementasi + tes otomatis + klien nyata Linux selesai.**
+- [x] **Dolphin/KDE KIO teruji penuh 21 Des 2026** (`kioclient5`, slave yang
+  sama dengan GUI Dolphin): `ls` root → `cp` folder+file (MKCOL+PUT) →
+  `cat` verifikasi isi → `stat` → `mv` rename → `rm` file & folder, semua
+  bersih; kasus tepi spasi + unicode + folder bersarang juga lulus.
+  Jendela GUI Dolphin sendiri tidak digerakkan otomatis (tidak ada alat
+  screenshot di sesi ini) — operasinya identik lewat KIO slave.
+- [ ] Sisa klien GUI yang butuh mesin masing-masing: macOS Finder,
+      Windows Explorer, Cyberduck; davfs2 (belum terpasang di mesin dev).
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
-    Sisa klien GUI butuh mesin masing-masing.
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
   rclone, Finder, Explorer, Cyberduck, Nautilus, davfs2, troubleshooting,
   batasan)
