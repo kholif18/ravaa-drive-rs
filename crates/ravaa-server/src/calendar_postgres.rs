@@ -250,12 +250,20 @@ pub async fn events_post(
             cid = row.get::<String, _>("id");
         }
     }
-    let exists = sqlx::query("SELECT \"id\" FROM \"Calendar\" WHERE \"id\"=$1 AND \"ownerId\"=$2")
+    let exists = sqlx::query("SELECT \"id\", \"provider\", \"remoteId\" FROM \"Calendar\" WHERE \"id\"=$1 AND \"ownerId\"=$2")
         .bind(&cid)
         .bind(&user.id)
         .fetch_optional(&state.db)
         .await
         .map_err(ApiError::Sqlx)?;
+    let mut google_remote: Option<String> = None;
+    if let Some(ref erow) = exists {
+        if erow.get::<String, _>("provider") == "google" {
+            google_remote = erow
+                .get::<Option<String>, _>("remoteId")
+                .filter(|s| !s.is_empty());
+        }
+    }
     if exists.is_none() {
         let now = prisma_now();
         cid = new_id();
@@ -288,6 +296,31 @@ pub async fn events_post(
     let id = new_id();
     let uid = format!("{}@ravaa-drive", id);
     sqlx::query("INSERT INTO \"CalendarEvent\" (\"id\",\"calendarId\",\"uid\",\"etag\",\"remoteHref\",\"title\",\"description\",\"location\",\"startAt\",\"endAt\",\"allDay\",\"rrule\",\"alarms\",\"attendees\",\"status\",\"createdAt\",\"updatedAt\") VALUES ($1,$2,$3,NULL,NULL,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)").bind(&id).bind(&cid).bind(&uid).bind(&title).bind(description).bind(location).bind(start.to_rfc3339()).bind(end.map(|d|d.to_rfc3339())).bind(all_day).bind(rrule).bind(&alarms).bind(&attendees).bind(status).bind(&now).execute(&state.db).await.map_err(ApiError::Sqlx)?;
+    // Push ke Google bila kalendernya Google (best-effort, lihat calendar.rs).
+    if let Some(remote_id) = &google_remote {
+        let fields = crate::google_calendar::GoogleEventFields {
+            title: title.clone(),
+            description: description.map(|s| s.to_string()),
+            location: location.map(|s| s.to_string()),
+            start_at: start.to_rfc3339(),
+            end_at: end.map(|d| d.to_rfc3339()),
+            all_day,
+            rrule: rrule.map(|s| s.to_string()),
+            alarms_minutes: crate::google_calendar::alarms_minutes_from_json(&alarms),
+        };
+        match crate::google_calendar::push_event_upsert(&state, &user.id, remote_id, None, &fields)
+            .await
+        {
+            Ok((gid, etag, href)) => {
+                let _ = sqlx::query("UPDATE \"CalendarEvent\" SET \"uid\"=$1,\"etag\"=$2,\"remoteHref\"=$3 WHERE \"id\"=$4")
+                    .bind(&gid).bind(&etag).bind(&href).bind(&id)
+                    .execute(&state.db).await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, event_id = %id, "push event ke Google gagal (lokal tetap tersimpan)")
+            }
+        }
+    }
     let row = sqlx::query("SELECT * FROM \"CalendarEvent\" WHERE \"id\"=$1")
         .bind(&id)
         .fetch_one(&state.db)
@@ -326,11 +359,64 @@ pub async fn events_patch(
         .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
     let now = prisma_now();
     sqlx::query("UPDATE \"CalendarEvent\" SET \"title\"=COALESCE($1,\"title\"),\"description\"=COALESCE($2,\"description\"),\"location\"=COALESCE($3,\"location\"),\"startAt\"=COALESCE($4,\"startAt\"),\"endAt\"=COALESCE($5,\"endAt\"),\"allDay\"=COALESCE($6,\"allDay\"),\"rrule\"=COALESCE($7,\"rrule\"),\"alarms\"=COALESCE($8,\"alarms\"),\"attendees\"=COALESCE($9,\"attendees\"),\"status\"=COALESCE($10,\"status\"),\"updatedAt\"=$11 WHERE \"id\"=$12").bind(title).bind(description).bind(location).bind(start).bind(end).bind(all_day).bind(rrule).bind(alarms).bind(attendees).bind(status).bind(&now).bind(&id).execute(&state.db).await.map_err(ApiError::Sqlx)?;
-    let row = sqlx::query("SELECT * FROM \"CalendarEvent\" WHERE \"id\"=$1")
+    let mut row = sqlx::query("SELECT * FROM \"CalendarEvent\" WHERE \"id\"=$1")
         .bind(&id)
         .fetch_one(&state.db)
         .await
         .map_err(ApiError::Sqlx)?;
+    // Push ke Google dari nilai final baris (best-effort, lihat calendar.rs).
+    let cal_id: String = row.get("calendarId");
+    if let Some(remote_id) =
+        crate::google_calendar::google_remote_id(&state, &user.id, &cal_id).await
+    {
+        let old_uid: String = row.get("uid");
+        let existing_gid = (!old_uid.ends_with("@ravaa-drive")).then_some(old_uid.as_str());
+        let fields = crate::google_calendar::GoogleEventFields {
+            title: row.get::<String, _>("title"),
+            description: row.get::<Option<String>, _>("description"),
+            location: row.get::<Option<String>, _>("location"),
+            start_at: row
+                .get::<chrono::DateTime<chrono::Utc>, _>("startAt")
+                .to_rfc3339(),
+            end_at: row
+                .get::<Option<chrono::DateTime<chrono::Utc>>, _>("endAt")
+                .map(|d| d.to_rfc3339()),
+            all_day: row.get::<bool, _>("allDay"),
+            rrule: row.get::<Option<String>, _>("rrule"),
+            alarms_minutes: crate::google_calendar::alarms_minutes_from_json(
+                &row.get::<String, _>("alarms"),
+            ),
+        };
+        match crate::google_calendar::push_event_upsert(
+            &state,
+            &user.id,
+            &remote_id,
+            existing_gid,
+            &fields,
+        )
+        .await
+        {
+            Ok((gid, etag, href)) => {
+                let _ = sqlx::query(
+                    "UPDATE \"CalendarEvent\" SET \"uid\"=$1,\"etag\"=$2,\"remoteHref\"=$3 WHERE \"id\"=$4",
+                )
+                .bind(&gid)
+                .bind(&etag)
+                .bind(&href)
+                .bind(&id)
+                .execute(&state.db)
+                .await;
+                row = sqlx::query("SELECT * FROM \"CalendarEvent\" WHERE \"id\"=$1")
+                    .bind(&id)
+                    .fetch_one(&state.db)
+                    .await
+                    .map_err(ApiError::Sqlx)?;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, event_id = %id, "push update ke Google gagal (lokal tetap tersimpan)")
+            }
+        }
+    }
     Ok(Json(
         json!({"success":true,"data":{"event":event_json(&row)}}),
     ))
@@ -342,6 +428,25 @@ pub async fn events_delete(
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    // Muat dulu untuk push-delete ke Google (best-effort, lihat calendar.rs).
+    let existing = sqlx::query("SELECT e.* FROM \"CalendarEvent\" e JOIN \"Calendar\" c ON c.\"id\"=e.\"calendarId\" WHERE e.\"id\"=$1 AND c.\"ownerId\"=$2")
+        .bind(&id).bind(&user.id).fetch_optional(&state.db).await.map_err(ApiError::Sqlx)?;
+    let Some(existing) = existing else {
+        return Err(ApiError::not_found("Event not found"));
+    };
+    let cal_id: String = existing.get("calendarId");
+    let uid: String = existing.get("uid");
+    if !uid.ends_with("@ravaa-drive") {
+        if let Some(remote_id) =
+            crate::google_calendar::google_remote_id(&state, &user.id, &cal_id).await
+        {
+            if let Err(e) =
+                crate::google_calendar::push_event_delete(&state, &user.id, &remote_id, &uid).await
+            {
+                tracing::warn!(error = %e, event_id = %id, "push delete ke Google gagal (lokal tetap dihapus)");
+            }
+        }
+    }
     let r=sqlx::query("DELETE FROM \"CalendarEvent\" WHERE \"id\"=$1 AND \"calendarId\" IN (SELECT \"id\" FROM \"Calendar\" WHERE \"ownerId\"=$2)").bind(&id).bind(&user.id).execute(&state.db).await.map_err(ApiError::Sqlx)?;
     if r.rows_affected() == 0 {
         return Err(ApiError::not_found("Event not found"));

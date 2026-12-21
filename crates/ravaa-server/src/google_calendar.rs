@@ -413,6 +413,341 @@ async fn refresh_access_token(
     Ok(new_access)
 }
 
+/// Ringkasan pesan error Google dari body JSON error respons
+/// (fallback: 200 karakter pertama body mentah).
+fn google_error_detail(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")?
+                .get("message")?
+                .as_str()
+                .map(|s| s.to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| body.chars().take(200).collect())
+}
+
+/// Field event untuk push ke Google Calendar API (create/update).
+pub struct GoogleEventFields {
+    pub title: String,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub start_at: String,
+    pub end_at: Option<String>,
+    pub all_day: bool,
+    pub rrule: Option<String>,
+    pub alarms_minutes: Vec<i64>,
+}
+
+fn google_event_body(fields: &GoogleEventFields) -> Value {
+    let mut body = json!({ "summary": fields.title });
+    if let Some(d) = fields.description.as_deref().filter(|s| !s.is_empty()) {
+        body["description"] = json!(d);
+    }
+    if let Some(l) = fields.location.as_deref().filter(|s| !s.is_empty()) {
+        body["location"] = json!(l);
+    }
+    if fields.all_day {
+        let start_date = fields.start_at.chars().take(10).collect::<String>();
+        body["start"] = json!({ "date": start_date });
+        // Tanggal akhir all-day di Google bersifat eksklusif: bila
+        // endAt di tanggal yang sama, majukan satu hari.
+        let end_date = fields
+            .end_at
+            .as_deref()
+            .map(|e| e.chars().take(10).collect::<String>())
+            .filter(|e| e.as_str() > start_date.as_str())
+            .unwrap_or_else(|| {
+                chrono::NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|d| d.checked_add_days(chrono::Days::new(1)))
+                    .map(|d| d.format("%Y-%m-%d").to_string())
+                    .unwrap_or_else(|| start_date.clone())
+            });
+        body["end"] = json!({ "date": end_date });
+    } else {
+        body["start"] = json!({ "dateTime": fields.start_at });
+        if let Some(e) = &fields.end_at {
+            body["end"] = json!({ "dateTime": e });
+        }
+    }
+    if let Some(r) = fields
+        .rrule
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let rule = if r.to_ascii_uppercase().starts_with("RRULE:") {
+            r.to_string()
+        } else {
+            format!("RRULE:{r}")
+        };
+        body["recurrence"] = json!([rule]);
+    }
+    body["reminders"] = if fields.alarms_minutes.is_empty() {
+        json!({ "useDefault": true })
+    } else {
+        json!({
+            "useDefault": false,
+            "overrides": fields
+                .alarms_minutes
+                .iter()
+                .map(|m| json!({ "method": "popup", "minutes": m }))
+                .collect::<Vec<_>>(),
+        })
+    };
+    body
+}
+
+fn google_events_url(calendar_remote_id: &str, event_id: Option<&str>) -> ApiResult<String> {
+    // Tanpa trailing slash: segmen kosong dari "/" terakhir akan
+    // menghasilkan path "//" yang dibalas Google dengan 404 HTML.
+    let mut url = url::Url::parse("https://www.googleapis.com/calendar/v3/calendars")
+        .map_err(|_| ApiError::internal_leaky("URL Google tidak valid"))?;
+    {
+        let mut segs = url
+            .path_segments_mut()
+            .map_err(|_| ApiError::internal_leaky("URL Google tidak valid"))?;
+        segs.push(calendar_remote_id).push("events");
+        if let Some(id) = event_id {
+            segs.push(id);
+        }
+    }
+    Ok(url.to_string())
+}
+
+/// Access token Google milik user (refresh bila perlu) dari koneksi tersimpan.
+async fn google_access_token(state: &AppState, user_id: &str) -> ApiResult<String> {
+    #[cfg(feature = "postgres")]
+    let conn = sqlx::query("SELECT \"accessToken\",\"refreshToken\",\"expiresAt\" FROM \"CalendarConnection\" WHERE \"ownerId\"=$1 AND \"provider\"='google'")
+        .bind(user_id).fetch_optional(&state.db).await.map_err(ApiError::Sqlx)?;
+    #[cfg(not(feature = "postgres"))]
+    let conn = sqlx::query("SELECT accessToken,refreshToken,expiresAt FROM CalendarConnection WHERE ownerId=? AND provider='google'")
+        .bind(user_id).fetch_optional(&state.db).await.map_err(ApiError::Sqlx)?;
+    let Some(conn) = conn else {
+        return Err(ApiError::bad_request("Google Calendar belum terhubung"));
+    };
+    let access_token = conn
+        .get::<Option<String>, _>("accessToken")
+        .unwrap_or_default();
+    let refresh_token = conn.get::<Option<String>, _>("refreshToken");
+    let expires_at = conn
+        .get::<Option<String>, _>("expiresAt")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    refresh_access_token(
+        state,
+        user_id,
+        &access_token,
+        refresh_token.as_deref(),
+        expires_at,
+    )
+    .await
+}
+
+/// Kirim satu request ke Google Calendar API; kembalikan (ETag, JSON).
+/// Pada status non-sukses: `bad_request` berisi detail error Google.
+async fn google_calendar_request(
+    state: &AppState,
+    user_id: &str,
+    method: reqwest::Method,
+    url: String,
+    body: Option<Value>,
+) -> ApiResult<(Option<String>, Value)> {
+    let token = google_access_token(state, user_id).await?;
+    let mut req = reqwest::Client::new()
+        .request(method, &url)
+        .bearer_auth(&token);
+    if let Some(b) = body {
+        // Feature "json" reqwest tidak aktif di Cargo.toml — serialisasi
+        // manual ke string dengan header JSON eksplisit.
+        let text = serde_json::to_string(&b)
+            .map_err(|_| ApiError::internal_leaky("Serialisasi event Google gagal"))?;
+        req = req
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(text);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| ApiError::internal_leaky(format!("Google Calendar gagal: {e}")))?;
+    let status = resp.status();
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let detail = google_error_detail(&text);
+        tracing::warn!(status = %status, detail = %detail, "google calendar api ditolak");
+        return Err(ApiError::bad_request(format!(
+            "Google menolak ({status}): {detail}"
+        )));
+    }
+    let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Ok((etag, parsed))
+}
+
+/// Buat event di kalender Google. Kembalikan (google_id, etag, htmlLink).
+pub async fn push_event_create(
+    state: &AppState,
+    user_id: &str,
+    calendar_remote_id: &str,
+    fields: &GoogleEventFields,
+) -> ApiResult<(String, Option<String>, Option<String>)> {
+    let url = google_events_url(calendar_remote_id, None)?;
+    let (etag, created) = google_calendar_request(
+        state,
+        user_id,
+        reqwest::Method::POST,
+        url,
+        Some(google_event_body(fields)),
+    )
+    .await?;
+    let google_id = created
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if google_id.is_empty() {
+        return Err(ApiError::internal_leaky(
+            "Google tidak mengembalikan id event",
+        ));
+    }
+    let etag = created
+        .get("etag")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or(etag);
+    let html_link = created
+        .get("htmlLink")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Ok((google_id, etag, html_link))
+}
+
+/// Perbarui event di Google. Kembalikan (etag, htmlLink).
+pub async fn push_event_update(
+    state: &AppState,
+    user_id: &str,
+    calendar_remote_id: &str,
+    google_id: &str,
+    fields: &GoogleEventFields,
+) -> ApiResult<(Option<String>, Option<String>)> {
+    let url = google_events_url(calendar_remote_id, Some(google_id))?;
+    let (etag, updated) = google_calendar_request(
+        state,
+        user_id,
+        reqwest::Method::PATCH,
+        url,
+        Some(google_event_body(fields)),
+    )
+    .await?;
+    let etag = updated
+        .get("etag")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or(etag);
+    let html_link = updated
+        .get("htmlLink")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Ok((etag, html_link))
+}
+
+/// Hapus event di Google (404 dianggap sudah hilang — bukan error).
+pub async fn push_event_delete(
+    state: &AppState,
+    user_id: &str,
+    calendar_remote_id: &str,
+    google_id: &str,
+) -> ApiResult<()> {
+    let token = google_access_token(state, user_id).await?;
+    let url = google_events_url(calendar_remote_id, Some(google_id))?;
+    let resp = reqwest::Client::new()
+        .delete(&url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| ApiError::internal_leaky(format!("Google Calendar gagal: {e}")))?;
+    let status = resp.status();
+    if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    let body = resp.text().await.unwrap_or_default();
+    let detail = google_error_detail(&body);
+    tracing::warn!(status = %status, detail = %detail, "google calendar delete ditolak");
+    Err(ApiError::bad_request(format!(
+        "Google menolak menghapus event ({status}): {detail}"
+    )))
+}
+
+/// Remote ID kalender Google untuk calendar lokal ini, bila provider-nya
+/// memang google (selain itu `None` — tidak ada yang perlu di-push).
+pub async fn google_remote_id(
+    state: &AppState,
+    user_id: &str,
+    calendar_id: &str,
+) -> Option<String> {
+    #[cfg(feature = "postgres")]
+    let row = sqlx::query(
+        "SELECT \"provider\", \"remoteId\" FROM \"Calendar\" WHERE \"id\"=$1 AND \"ownerId\"=$2",
+    )
+    .bind(calendar_id)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()?;
+    #[cfg(not(feature = "postgres"))]
+    let row = sqlx::query("SELECT provider, remoteId FROM Calendar WHERE id=? AND ownerId=?")
+        .bind(calendar_id)
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()?;
+    if row.get::<String, _>("provider") != "google" {
+        return None;
+    }
+    row.get::<Option<String>, _>("remoteId")
+        .filter(|s| !s.is_empty())
+}
+
+/// Parse daftar menit pengingat dari JSON alarms tersimpan (`[{minutes,…}]`).
+pub fn alarms_minutes_from_json(raw: &str) -> Vec<i64> {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| a.get("minutes").and_then(|m| m.as_i64()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Upsert satu event ke Google: buat baru bila `existing_google_id` None,
+/// PATCH bila ada. Kembalikan (google_id, etag, htmlLink) final.
+pub async fn push_event_upsert(
+    state: &AppState,
+    user_id: &str,
+    calendar_remote_id: &str,
+    existing_google_id: Option<&str>,
+    fields: &GoogleEventFields,
+) -> ApiResult<(String, Option<String>, Option<String>)> {
+    match existing_google_id {
+        Some(gid) => {
+            let (etag, href) =
+                push_event_update(state, user_id, calendar_remote_id, gid, fields).await?;
+            Ok((gid.to_string(), etag, href))
+        }
+        None => push_event_create(state, user_id, calendar_remote_id, fields).await,
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/calendar/google/sync",
@@ -467,16 +802,7 @@ pub async fn google_sync(
         // Pesan error Google (mis. "Google Calendar API has not been
         // used in project ..." saat API belum di-enable) jauh lebih
         // berguna daripada pesan generik — tampilkan ringkasnya.
-        let detail = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| {
-                v.get("error")?
-                    .get("message")?
-                    .as_str()
-                    .map(|s| s.to_string())
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| body.chars().take(200).collect());
+        let detail = google_error_detail(&body);
         tracing::warn!(status = %status, detail = %detail, "google calendarList ditolak");
         return Err(ApiError::bad_request(format!(
             "Google menolak akses kalender ({status}): {detail}"
