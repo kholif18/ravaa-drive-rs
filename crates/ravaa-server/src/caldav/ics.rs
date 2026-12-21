@@ -206,16 +206,18 @@ pub fn unfold(body: &str) -> String {
 
 /// Parse offset zona dari parameter `TZID` — hanya zona Indonesia yang
 /// dikenali (lihat batasan di doc modul); selain itu dianggap UTC.
+/// Semua offset di sini konstanta statis < 24 jam, jadi `east_opt`
+/// selalu `Some` — `unwrap()` di bawah aman dan tidak bisa gagal.
 fn tzid_offset(tzid: &str) -> FixedOffset {
     let t = tzid.to_ascii_lowercase();
     if t.contains("makassar") || t.contains("wita") {
-        FixedOffset::east_opt(8 * 3600).unwrap()
+        FixedOffset::east_opt(8 * 3600).unwrap() // offset < 24 jam: selalu Some
     } else if t.contains("jayapura") || (t.contains("wit") && !t.contains("wita")) {
-        FixedOffset::east_opt(9 * 3600).unwrap()
+        FixedOffset::east_opt(9 * 3600).unwrap() // offset < 24 jam: selalu Some
     } else if t.contains("jakarta") || t.contains("wib") || t.contains("pontianak") {
-        FixedOffset::east_opt(7 * 3600).unwrap()
+        FixedOffset::east_opt(7 * 3600).unwrap() // offset < 24 jam: selalu Some
     } else {
-        FixedOffset::east_opt(0).unwrap()
+        FixedOffset::east_opt(0).unwrap() // offset < 24 jam: selalu Some
     }
 }
 
@@ -231,13 +233,13 @@ fn parse_dt(value: &str, tzid: Option<&str>) -> Option<(String, bool)> {
     }
     // lepas zona bila ada
     let (base, zone) = match v.strip_suffix('Z') {
-        Some(b) => (b, FixedOffset::east_opt(0).unwrap()),
+        Some(b) => (b, FixedOffset::east_opt(0).unwrap()), // offset 0 selalu valid
         None => {
             let b = v.trim_end_matches('z');
             (
                 b,
                 tzid.map(tzid_offset)
-                    .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap()),
+                    .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap()), // offset 0 selalu valid
             )
         }
     };

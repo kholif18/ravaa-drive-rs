@@ -24,7 +24,8 @@ fn base36(mut n: u128, out: &mut String) {
         buf[i] = ALPHABET[(n % 36) as usize];
         n /= 36;
     }
-    out.push_str(std::str::from_utf8(&buf[i..]).unwrap());
+    // buf hanya berisi byte ALPHABET (ASCII) → selalu valid UTF-8.
+    out.push_str(std::str::from_utf8(&buf[i..]).unwrap_or_default());
 }
 
 fn rand_part(len: usize) -> String {
@@ -43,7 +44,7 @@ fn rand_part(len: usize) -> String {
 pub fn new_id() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
+        .unwrap_or_default()
         .as_millis();
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
 

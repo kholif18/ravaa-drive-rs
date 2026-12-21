@@ -56,24 +56,19 @@ fn sign_state(secret: &[u8], user_id: &str) -> Result<String, ApiError> {
         iat: now,
         exp: now + 600,
     };
-    encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(secret).expect("valid OAuth secret"),
-    )
-    .map_err(|_| ApiError::internal("Gagal membuat OAuth state"))
+    let key = EncodingKey::from_secret(secret)
+        .map_err(|_| ApiError::internal("Gagal membuat OAuth state"))?;
+    encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .map_err(|_| ApiError::internal("Gagal membuat OAuth state"))
 }
 
 fn verify_state(secret: &[u8], state: &str) -> Option<OAuthState> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.required_spec_claims.insert("exp".to_string());
-    decode::<OAuthState>(
-        state,
-        &DecodingKey::from_secret(secret).expect("valid OAuth secret"),
-        &validation,
-    )
-    .ok()
-    .map(|d| d.claims)
+    let key = DecodingKey::from_secret(secret).ok()?;
+    decode::<OAuthState>(state, &key, &validation)
+        .ok()
+        .map(|d| d.claims)
 }
 
 async fn oauth_config(state: &AppState) -> Result<(String, String, String), ApiError> {

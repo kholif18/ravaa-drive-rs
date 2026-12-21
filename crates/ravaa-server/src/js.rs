@@ -53,10 +53,9 @@ pub fn js_string(v: &Value) -> String {
 
 /// `String(x || fallback)` — fallback dipakai bila `x` falsy.
 pub fn js_string_or(v: Option<&Value>, fallback: &str) -> String {
-    if truthy(v) {
-        js_string(v.unwrap())
-    } else {
-        fallback.to_string()
+    match v {
+        Some(val) if truthy(v) => js_string(val),
+        _ => fallback.to_string(),
     }
 }
 

@@ -151,7 +151,11 @@ pub async fn resolve_parent(
         return Ok((None, String::new()));
     }
 
-    let leaf = segments.last().unwrap().to_string();
+    // segments dipastikan tidak kosong oleh pemeriksaan di atas.
+    let Some(&leaf) = segments.last() else {
+        return Ok((None, String::new()));
+    };
+    let leaf = leaf.to_string();
 
     if segments.len() == 1 {
         return Ok((None, leaf));

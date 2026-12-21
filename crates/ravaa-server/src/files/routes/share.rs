@@ -102,12 +102,10 @@ async fn attach_users(state: &AppState, shares: Vec<Value>) -> ApiResult<Vec<Val
                     None => Value::Null,
                 }
             };
-            s.as_object_mut()
-                .expect("share object")
-                .insert("sharedBy".into(), lookup(by));
-            s.as_object_mut()
-                .expect("share object")
-                .insert("sharedWith".into(), lookup(with));
+            if let Some(o) = s.as_object_mut() {
+                o.insert("sharedBy".into(), lookup(by));
+                o.insert("sharedWith".into(), lookup(with));
+            }
             s
         })
         .collect())
@@ -323,13 +321,6 @@ pub(crate) async fn attach_share_marks(
     let now = chrono::Utc::now();
     let mut marks: HashMap<(String, String), Vec<String>> = HashMap::new();
     for r in &rows {
-        let kind_of = |col: &str| -> String {
-            // string biasa (bukan datetime)
-            r.try_get::<Option<String>, _>(col)
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-        };
         let dt_of = |col: &str| -> Option<chrono::DateTime<chrono::Utc>> {
             if pg {
                 r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(col)
@@ -350,7 +341,11 @@ pub(crate) async fn attach_share_marks(
                 continue;
             }
         }
-        let shared_by = kind_of("sharedById");
+        let shared_by = r
+            .try_get::<Option<String>, _>("sharedById")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let shared_with = r
             .try_get::<Option<String>, _>("sharedWithId")
             .ok()
