@@ -128,11 +128,7 @@ async fn insert_user(pool: &sqlx::SqlitePool, id: &str, email: &str, storage_lim
 
 #[tokio::test]
 async fn content_put_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-content-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(&pool, "owner-1", "owner@ravaa.local", 5_368_709_120).await;
@@ -312,6 +308,4 @@ async fn content_put_flow() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
     assert_eq!(v["error"], "Storage limit exceeded");
-
-    let _ = std::fs::remove_file(&db_path);
 }

@@ -123,13 +123,7 @@ async fn send_json(
 
 #[tokio::test]
 async fn my_shares_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-myshares-{}.db",
-        std::process::id()
-    ));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();

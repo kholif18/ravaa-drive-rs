@@ -122,9 +122,7 @@ async fn send_json(
 
 #[tokio::test]
 async fn share_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-share-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();
@@ -474,17 +472,13 @@ async fn share_flow() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 /// Resolve link publik `GET /api/shared/{token}` — tanpa sesi, dengan
 /// branch `?folder=` dan `?file=`.
 #[tokio::test]
 async fn shared_resolve_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-shared-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();
@@ -822,8 +816,6 @@ async fn shared_resolve_flow() {
         .execute(&pool)
         .await
         .expect("matikan blokir");
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 /// GET mentah untuk endpoint unduhan (body biner, bukan JSON).
@@ -843,13 +835,7 @@ async fn get_raw(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
 
 #[tokio::test]
 async fn share_link_password_maxviews_revoked_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-linkguard-{}.db",
-        std::process::id()
-    ));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
     let hash = bcrypt::hash("secret123", 12).unwrap();
     sqlx::query(
@@ -975,6 +961,4 @@ async fn share_link_password_maxviews_revoked_flow() {
         "body revoked: {}",
         String::from_utf8_lossy(&body)
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }

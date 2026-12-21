@@ -193,9 +193,8 @@ fn ids(v: &Value, key: &str) -> Vec<String> {
 #[tokio::test]
 async fn share_trash_flow() {
     let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-sharetrash-{pid}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_root = std::env::temp_dir().join(format!("ravaa-sharetrash-uploads-{pid}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_root);
     std::fs::create_dir_all(upload_root.join("uploads/st-owner")).unwrap();
 
@@ -421,5 +420,4 @@ async fn share_trash_flow() {
     assert_eq!(st, StatusCode::OK, "restore root → link hidup lagi");
 
     let _ = std::fs::remove_dir_all(&upload_root);
-    let _ = std::fs::remove_file(&db_path);
 }

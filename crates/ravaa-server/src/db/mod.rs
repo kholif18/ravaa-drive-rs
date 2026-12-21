@@ -12,8 +12,16 @@ pub mod sqlite {
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
     use std::time::Duration;
 
-    /// Connect to SQLite database with WAL mode and run migrations
+    /// Connect to SQLite database with WAL mode and run migrations.
+    ///
+    /// Path khusus `:memory:` diperlakukan sebagai database in-memory
+    /// terisolasi per panggilan (lihat [`connect_in_memory`]) — dipakai
+    /// integration test agar tak perlu file sementara + cleanup `-wal`/
+    /// `-shm`. Path produksi (`file:./data/ravaa.db`) tak pernah `:memory:`.
     pub async fn connect(path: &Path) -> anyhow::Result<sqlx::SqlitePool> {
+        if path == Path::new(":memory:") {
+            return connect_in_memory().await;
+        }
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 tokio::fs::create_dir_all(parent)
@@ -30,11 +38,53 @@ pub mod sqlite {
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
 
+        open_pool(opts, &path.display().to_string(), 0).await
+    }
+
+    /// Buka pool dari nama in-memory unik — semua koneksi pool berbagi satu
+    /// database (`SQLITE_OPEN_MEMORY` + `SHAREDCACHE`) selama pool hidup,
+    /// tanpa menyentuh filesystem. Nama unik per panggilan menjaga test
+    /// paralel tetap terisolasi (pengganti pola `:memory:` polos sqlx yang
+    /// memberi database sendiri-sendiri per koneksi pool).
+    pub async fn connect_in_memory() -> anyhow::Result<sqlx::SqlitePool> {
+        let name = format!(
+            "ravaa-test-{}-{}",
+            std::process::id(),
+            crate::util::new_id()
+        );
+        connect_in_memory_named(&name).await
+    }
+
+    /// [`connect_in_memory`] dengan nama eksplisit — fixture test memakai
+    /// nama berlabel agar gagal test mudah ditelusur dari log.
+    pub async fn connect_in_memory_named(name: &str) -> anyhow::Result<sqlx::SqlitePool> {
+        // URI `mode=memory&cache=shared` adalah cara SQLite berbagi satu
+        // database in-memory bernama antar-koneksi (flag OPEN_MEMORY saja
+        // memberi database privat per koneksi — terverifikasi via test).
+        // Journal mode sengaja tak diset: default untuk in-memory MEMORY.
+        let opts = SqliteConnectOptions::new()
+            .filename(format!("file:{name}?mode=memory&cache=shared"))
+            .shared_cache(true)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        // min_connections(1): satu koneksi selalu terbuka menjaga database
+        // in-memory tetap hidup walau pool idle.
+        open_pool(opts, name, 1).await
+    }
+
+    /// Buka pool + jalankan migrasi (satu jalur untuk file & in-memory).
+    async fn open_pool(
+        opts: SqliteConnectOptions,
+        label: &str,
+        min_connections: u32,
+    ) -> anyhow::Result<sqlx::SqlitePool> {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(4)
+            .min_connections(min_connections)
             .connect_with(opts)
             .await
-            .with_context(|| format!("gagal membuka SQLite {}", path.display()))?;
+            .with_context(|| format!("gagal membuka SQLite {label}"))?;
 
         // Run migrations using Migrator directly (avoids macro issues)
         run_sqlite_migrations(&pool).await?;

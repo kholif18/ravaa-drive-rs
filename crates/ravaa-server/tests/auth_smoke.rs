@@ -52,9 +52,7 @@ async fn body_json(res: axum::response::Response) -> serde_json::Value {
 
 #[tokio::test]
 async fn auth_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-auth-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();
@@ -241,6 +239,4 @@ async fn auth_flow() {
     let claims = ravaa_server::auth::jwt::verify(b"test-secret-test-secret-test-secret", &token)
         .expect("jwt verify kompatibel jose");
     assert_eq!(claims.id, "user-test-1");
-
-    let _ = std::fs::remove_file(&db_path);
 }

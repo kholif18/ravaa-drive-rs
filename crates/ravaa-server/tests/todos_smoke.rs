@@ -142,9 +142,7 @@ async fn insert_user(pool: &sqlx::SqlitePool, id: &str, email: &str) {
 
 #[tokio::test]
 async fn todos_and_lists_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-todos-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
     insert_user(&pool, "t-1", "todos@ravaa.local").await;
 
@@ -422,6 +420,4 @@ async fn todos_and_lists_flow() {
         row.get::<Option<String>, _>("listId").is_none(),
         "FK SET NULL: todo tetap ada, listId hilang"
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }

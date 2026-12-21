@@ -213,11 +213,10 @@ fn assert_webp(body: &[u8]) {
 #[tokio::test]
 async fn thumb_flow() {
     let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-thumb-{pid}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     // upload_root/`thumbs` = sibling `upload_root/uploads` (mirror
     // dirname(UPLOAD_DIR)/thumbs pada route lama).
     let upload_root = std::env::temp_dir().join(format!("ravaa-thumb-uploads-{pid}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_root);
     std::fs::create_dir_all(upload_root.join("uploads")).unwrap();
 
@@ -497,15 +496,13 @@ async fn thumb_flow() {
     assert_eq!(b, b"Not an image");
 
     let _ = std::fs::remove_dir_all(&upload_root);
-    let _ = std::fs::remove_file(&db_path);
 }
 
 #[tokio::test]
 async fn photos_flow() {
     let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-photos-{pid}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_root = std::env::temp_dir().join(format!("ravaa-photos-uploads-{pid}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_root);
     std::fs::create_dir_all(upload_root.join("uploads")).unwrap();
 
@@ -696,5 +693,4 @@ async fn photos_flow() {
     assert_eq!(ids, ["p-5"], "hanya milik sesi");
 
     let _ = std::fs::remove_dir_all(&upload_root);
-    let _ = std::fs::remove_file(&db_path);
 }

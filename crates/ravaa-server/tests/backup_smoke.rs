@@ -121,3 +121,127 @@ async fn backup_flow() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&root2);
 }
+
+/// Cakupan `backup::run()` (parsing env + dispatch PostgreSQL) dan retensi
+/// tepi yang belum teruji `backup_flow`:
+/// - run() SQLite dari env → dest di BACKUP_DIR, snapshot berisi baris;
+/// - run() DATABASE_URL kosong setelah prefix `file:` → error jelas;
+/// - run() PostgreSQL → jalur pg_dump (absen/gagal = error "pg_dump");
+/// - prune: direktori non-`backup-` awet; nama `backup-*` berupa FILE
+///   membuat prune gagal dengan konteks "gagal membuang";
+/// - snapshot dari DB WAL dengan baris yang belum ter-checkpoint ikut
+///   terbawa (VACUUM INTO melihat isi WAL).
+///
+/// `run()` membaca env proses — test ini satu-satunya di binary ini yang
+/// menyentuh env, dan env dibersihkan di akhir.
+#[tokio::test]
+async fn backup_run_env_and_prune_edges() {
+    let root = temp_root("runenv");
+    let db = root.join("db/ravaa.db");
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    make_db(&db).await;
+    let uploads = root.join("uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    std::fs::write(uploads.join("a.txt"), "isi").unwrap();
+    let backups = root.join("backups");
+
+    // 1. run() via env (SQLite).
+    std::env::set_var("DATABASE_URL", format!("file:{}", db.display()));
+    std::env::set_var("UPLOAD_DIR", uploads.display().to_string());
+    std::env::set_var("BACKUP_DIR", backups.display().to_string());
+    std::env::set_var("BACKUP_KEEP", "2");
+    let dest = backup::run().await.expect("run() sqlite");
+    assert!(dest.starts_with(&backups), "dest di BACKUP_DIR: {dest:?}");
+    assert!(dest.join("ravaa.db").is_file());
+    assert!(dest.join("uploads/a.txt").is_file());
+
+    // 2. DATABASE_URL = "file:" (kosong setelah prefix) → error.
+    std::env::set_var("DATABASE_URL", "file:");
+    let err = backup::run().await.unwrap_err();
+    assert!(err.to_string().contains("DATABASE_URL is empty"), "{err:#}");
+
+    // 3. PostgreSQL → pg_dump: absen di PATH atau gagal konek — keduanya
+    //    error berkonteks pg_dump (folder dest sudah terbuat).
+    std::env::set_var("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/db");
+    let err = backup::run().await.unwrap_err();
+    assert!(err.to_string().contains("pg_dump"), "{err:#}");
+
+    // Bersihkan env agar tak bocor ke test lain dalam proses yang sama.
+    for k in ["DATABASE_URL", "UPLOAD_DIR", "BACKUP_DIR", "BACKUP_KEEP"] {
+        std::env::remove_var(k);
+    }
+
+    // 4. Prune: folder non-backup awet; file bernama backup-* (bukan dir)
+    //    membuat remove_dir_all gagal → error konteks. Nama "backup-0000"
+    //    terurut paling tua sehingga giliran terbuangnya pertama.
+    std::fs::create_dir_all(backups.join("jangan-sentuh")).unwrap();
+    std::fs::write(backups.join("backup-0000-stray"), "bukan direktori").unwrap();
+    let err = backup::backup(&db, &uploads, &backups, 1)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("gagal membuang"), "{err:#}");
+    assert!(backups.join("jangan-sentuh").exists(), "non-backup awet");
+
+    // 5. WAL belum checkpoint: pool sumber tetap terbuka saat backup —
+    //    VACUUM INTO harus melihat baris yang hanya ada di -wal.
+    let root2 = temp_root("wal");
+    let db2 = root2.join("db/ravaa.db");
+    std::fs::create_dir_all(db2.parent().unwrap()).unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db2)
+                .create_if_missing(true)
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+        )
+        .await
+        .unwrap();
+    sqlx::query("CREATE TABLE Note (id TEXT PRIMARY KEY, body TEXT)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO Note (id, body) VALUES ('w1', 'dari wal')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Sengaja TIDAK menutup pool / checkpoint sebelum backup.
+    let dest2 = backup::backup(&db2, &root2.join("tak-ada"), &root2.join("backups"), 7)
+        .await
+        .unwrap();
+    pool.close().await;
+    let snap = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(dest2.join("ravaa.db"))
+                .read_only(true),
+        )
+        .await
+        .unwrap();
+    let row: (String,) = sqlx::query_as("SELECT body FROM Note WHERE id = 'w1'")
+        .fetch_one(&snap)
+        .await
+        .unwrap();
+    snap.close().await;
+    assert_eq!(row.0, "dari wal", "baris WAL ikut snapshot");
+
+    // 6. Symlink rusak di uploads → salin gagal dengan konteks.
+    #[cfg(unix)]
+    {
+        let root3 = temp_root("badlink");
+        let db3 = root3.join("ravaa.db");
+        make_db(&db3).await;
+        let up3 = root3.join("uploads");
+        std::fs::create_dir_all(&up3).unwrap();
+        std::os::unix::fs::symlink("/tidak/ada/di-mana-mana", up3.join("putus")).unwrap();
+        let err = backup::backup(&db3, &up3, &root3.join("backups"), 7)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("gagal menyalin"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&root3);
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root2);
+}

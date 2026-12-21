@@ -191,17 +191,11 @@ async fn webdav_req(
 }
 
 async fn setup(tag: &str) -> (axum::Router, PathBuf, sqlx::SqlitePool) {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-edge-{tag}-{}.db",
-        std::process::id()
-    ));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!(
         "ravaa-test-edge-uploads-{tag}-{}",
         std::process::id()
     ));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
     let _ = std::fs::remove_dir_all(&upload_dir);
     let pool = db::connect(&db_path).await.expect("buka db");
     (

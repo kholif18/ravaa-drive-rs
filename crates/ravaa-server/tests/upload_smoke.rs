@@ -171,9 +171,7 @@ fn payload(len: usize) -> Vec<u8> {
 
 #[tokio::test]
 async fn upload_single_and_chunk_over_2mb() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-upload-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
     insert_user(&pool, "up-1", "up@ravaa.local").await;
 
@@ -268,6 +266,4 @@ async fn upload_single_and_chunk_over_2mb() {
         tokio::fs::read(uploads.join(&rel)).await.unwrap(),
         assembled
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }

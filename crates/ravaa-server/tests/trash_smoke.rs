@@ -213,11 +213,8 @@ fn ids_at(v: &Value, pointer: &str) -> Vec<String> {
 #[tokio::test]
 async fn trash_flow() {
     let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-trash-{id}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!("ravaa-test-trash-uploads-{id}"));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
     let _ = std::fs::remove_dir_all(&upload_dir);
     std::fs::create_dir_all(&upload_dir).unwrap();
     let pool = db::connect(&db_path).await.expect("buka db");
@@ -494,5 +491,4 @@ async fn trash_flow() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 
     let _ = std::fs::remove_dir_all(&upload_dir);
-    let _ = std::fs::remove_file(&db_path);
 }

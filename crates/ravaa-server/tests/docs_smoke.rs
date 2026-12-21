@@ -51,9 +51,7 @@ async fn body_string(res: axum::response::Response) -> String {
 
 #[tokio::test]
 async fn openapi_spec_is_valid_and_complete() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-docs-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
     let app = build_app(AppState::new(Arc::new(test_config(db_path.clone())), pool));
 
@@ -246,6 +244,4 @@ async fn openapi_spec_is_valid_and_complete() {
         html.contains("openapi.json"),
         "harus menunjuk ke openapi.json"
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }

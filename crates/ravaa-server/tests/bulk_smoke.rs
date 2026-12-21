@@ -226,9 +226,8 @@ async fn folder_trashed(pool: &sqlx::SqlitePool, id: &str) -> bool {
 
 fn tmp_paths(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
     let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-bulk-{tag}-{pid}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload = std::env::temp_dir().join(format!("ravaa-bulk-{tag}-{pid}-up"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload);
     std::fs::create_dir_all(&upload).unwrap();
     (db_path, upload.clone(), upload)

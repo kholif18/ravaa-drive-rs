@@ -75,11 +75,7 @@ fn sample_vcf() -> String {
 
 #[tokio::test]
 async fn carddav_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-carddav-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 4).unwrap();

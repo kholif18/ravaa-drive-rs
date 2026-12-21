@@ -195,9 +195,8 @@ async fn wopi_flow() {
     std::env::remove_var("WOPI_INTERNAL_URL");
 
     let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-wopi-{id}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!("ravaa-test-wopi-uploads-{id}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
     let pool = db::connect(&db_path).await.expect("buka db");
 
@@ -511,6 +510,5 @@ async fn wopi_flow() {
     assert_eq!(v["BaseFileName"], "laporan.docx");
 
     std::env::remove_var("COLLABORA_URL");
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
 }

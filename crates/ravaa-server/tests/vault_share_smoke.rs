@@ -142,17 +142,11 @@ fn key_body(public_key: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn vault_share_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-vaultshare-{}.db",
-        std::process::id()
-    ));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!(
         "ravaa-test-vaultshare-uploads-{}",
         std::process::id()
     ));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
     let _ = std::fs::remove_dir_all(&upload_dir);
     let pool = db::connect(&db_path).await.expect("buka db");
 

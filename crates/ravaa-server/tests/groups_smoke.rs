@@ -120,9 +120,7 @@ async fn get_json(app: &axum::Router, uri: &str, token: &str) -> (StatusCode, se
 
 #[tokio::test]
 async fn groups_flow() {
-    let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-groups-{id}.db"));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 12).unwrap();
@@ -243,6 +241,4 @@ async fn groups_flow() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-    let _ = std::fs::remove_file(&db_path);
 }

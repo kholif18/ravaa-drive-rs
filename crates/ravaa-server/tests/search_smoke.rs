@@ -193,9 +193,7 @@ async fn insert_index(pool: &sqlx::SqlitePool, id: &str, file: &str, content: &s
 
 #[tokio::test]
 async fn search_flow() {
-    let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-search-{pid}.db"));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(&pool, "s1", "s1@ravaa.local").await;
@@ -368,15 +366,11 @@ async fn search_flow() {
         let (st, _) = get_json(&app, uri, None).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "{uri}");
     }
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 #[tokio::test]
 async fn recent_starred_flow() {
-    let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-recent-{pid}.db"));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(&pool, "r1", "r1@ravaa.local").await;
@@ -492,6 +486,4 @@ async fn recent_starred_flow() {
     assert_eq!(ids(&v), vec!["rf5"]);
     let (_, v) = get_json(&app, "/api/files/recent", Some(&t2)).await;
     assert_eq!(ids(&v), vec!["rf5"]);
-
-    let _ = std::fs::remove_file(&db_path);
 }

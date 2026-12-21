@@ -99,11 +99,8 @@ async fn s3_backend_flow() {
     }
 
     let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-s3-{id}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!("ravaa-test-s3-uploads-{id}"));
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
     let _ = std::fs::remove_dir_all(&upload_dir);
     std::fs::create_dir_all(&upload_dir).unwrap();
     let pool = db::connect(&db_path).await.expect("buka db");
@@ -350,7 +347,4 @@ async fn s3_backend_flow() {
         let _ = state.storage.delete(&state, None, key).await;
     }
     let _ = std::fs::remove_dir_all(&upload_dir);
-    for suf in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
-    }
 }

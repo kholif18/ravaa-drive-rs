@@ -155,9 +155,8 @@ fn batch_fields<'a>(
 #[tokio::test]
 async fn upload_folder_flow() {
     let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-upfolder-{id}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!("ravaa-test-upfolder-{id}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
     let pool = db::connect(&db_path).await.expect("buka db");
 
@@ -412,6 +411,5 @@ async fn upload_folder_flow() {
     let (st, v) = post_folder(&app, None, b, multipart(&fields, b)).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "{v}");
 
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
 }

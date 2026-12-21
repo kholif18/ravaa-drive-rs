@@ -1,6 +1,6 @@
 # Ravaa-Drive Rust — TODO & Roadmap
 
-**Last updated**: 20 Des 2026  
+**Last updated**: 22 Des 2026  
 **Status**: Production-ready (feature parity with Next.js version achieved)
 
 > Catatan 20 Des 2026: roadmap disilang ulang dengan kode. Centang yang sudah
@@ -8,6 +8,11 @@
 > lulus semua: `cargo fmt --check` ✓ · `cargo clippy --all-targets -D warnings` ✓
 > · `cargo test` **114 passed / 0 failed** (34 suite) · `npm run build` ✓ ·
 > `cargo clippy/test --features postgres` ✓ · **CI GitHub Actions aktif**.
+>
+> Catatan 22 Des 2026: coverage 80%+ tercapai (terukur **80,13%** lines,
+> `cargo llvm-cov --tests`) dan fixture test in-memory bersama selesai —
+> lihat Phase 5 & Known Issues. Gate: `cargo test` **142 passed / 0 failed**,
+> clippy bersih untuk build default DAN `--features postgres`.
 
 ---
 
@@ -71,6 +76,10 @@
       terpasang, mount `dav://` via `gio` (backend yang sama dengan
       Nautilus GUI) lulus siklus penuh — list/mkdir/copy/cat/info
       (ukuran benar)/move/remove — dan terverifikasi dari sisi server.
+  - Diverifikasi ulang 22 Des 2026 di sesi ini via `gio` (backend GVfs
+    yang sama dengan Nautilus): mount `dav://127.0.0.1:2713/webdav/`
+    → list root → mkdir/copy/cat/info(ukuran benar)/move/remove →
+    bersih; terverifikasi sukses.
 - [ ] Sisa klien GUI (keputusan user 21 Des 2026: **Finder dilewati** —
       tidak ada perangkat Apple; **Cyberduck dibatalkan** — tidak
       terpakai; **Explorer disiapkan user nanti**):
@@ -372,22 +381,21 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       ditolak/diizinkan sesuai limit, upload konkuren & chunked konkuren utuh)
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
-- [ ] Coverage target: 80%+ line coverage — **baseline terukur 21 Des 2026:
-      74,61% lines** (`cargo llvm-cov --tests -- --skip thumb_flow`;
-      tarpaulin mentok timeout 2× di mesin ini). Batch test tertarget
-      21 Des 2026: `wopi.rs` (token kedaluwarsa), jalur password/
-      `maxViews`/revoke `share_link.rs`, resize avatar, body builder
-      event Google; lalu `trash_smoke` (rute trash 0% → teruji penuh),
-      `item_smoke` (detail/patch/delete item), dan unit test
-      `config::from_env`. Target berikutnya (terendah saat ini):
-      `files/routes/thumb.rs` 11,76% (anomali — perlu dicek terhadap
-      `thumb_smoke` yang ada), `files/routes/folders.rs` 30,24%,
-      `calendar.rs` 44,51%, `files/routes/list.rs` 50,93%,
-      `backup.rs` 51,59%, `files/routes/content.rs` 53,10%,
-      `files/routes/upload.rs` 53,87%. Tetap rendah wajar:
-      `google_calendar.rs` 19,78% (butuh OAuth nyata),
-      `main.rs`/`migrate.rs` 0% (entrypoint/subcommand).
-      Naikkan bertahap dengan test tertarget.
+- [x] Coverage target: 80%+ line coverage — **tercapai & terukur ulang
+      22 Des 2026: 80,13% lines** (`cargo llvm-cov --tests`, tanpa skip).
+      Batch 22 Des 2026 (suite baru `folders_list_smoke`,
+      `thumb_access_smoke`, `content_token_smoke`, `upload_edge_smoke`,
+      `calendar_edge_smoke`, perluasan `backup_smoke`) menaikkan modul
+      terendah: folders 30,24%→92,68%, calendar 44,51%→88,01%,
+      backup 51,59%→84,08%, content 53,10%→85,27%, upload 53,87%→84,84%,
+      list 50,93%→73,98% (sisa besar = cabang SQL PostgreSQL yang memang
+      tak terjangkau run SQLite), thumb 80,12%→88,44% (anomaly 11,76%
+      lama sudah hilang; sisa = cabang S3/fallback fir).
+      Tetap rendah wajar: `google_calendar.rs` 30,59% (sisa besar butuh
+      OAuth/Google nyata), `main.rs`/`migrate.rs` 0% (entrypoint/
+      subcommand). Modul terendah berikutnya bila mau lanjut:
+      `recent.rs` 63,83%, `share_link.rs` 64,84%, `webdav/path.rs` 66,47%,
+      `wopi.rs` 66,60%, `office.rs` 66,67%.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
 
@@ -527,8 +535,17 @@ WebCrypto browser, bukan `age`/libsodium server-side):
   `file-grid`/`file-list` (halaman-halaman memang sudah statis, jadi
   lazy() tidak pernah memisahkan chunk). `npm run build` bebas warning
   `INEFFECTIVE_DYNAMIC_IMPORT`; `MoveDialog` tetap lazy (efektif).
-- [ ] SQLite `:memory:` in tests: each test suite spawns new DB (slow)
-  - Fix: shared test DB fixture with rollback per test
+- [x] ~~SQLite `:memory:` in tests: each test suite spawns new DB (slow)~~
+  → **selesai 22 Des 2026**: `db::sqlite::connect_in_memory[_named]`
+  (URI `mode=memory&cache=shared` — satu DB bersama antar-koneksi pool,
+  nama unik per panggilan agar test paralel terisolasi; `connect(path)`
+  dialihkan ke sana untuk path `:memory:`) + fixture bersama
+  `ravaa_server::test_support::TestFixture` (pool in-memory, config
+  factory, seed user, login, `reset()` = truncate semua tabel aplikasi
+  dalam satu transaksi). Semua suite `*_smoke` dimigrasi (47 titik
+  `db_path` file-temp → `:memory:`, cleanup `-wal`/`-shm` dihapus).
+  Pengecualian by design: `backup_smoke` (butuh file DB nyata untuk
+  `VACUUM INTO`) dan `pg_smoke` (PostgreSQL).
 - [x] ~~Rate limit login per-IP & persistensi~~ → **selesai 21 Des 2026**:
   lockout per-email + per-IP (ambang IP 4× ambang email, min. 20, dari
   header forwarded; login web + mobile-login), dan state kini

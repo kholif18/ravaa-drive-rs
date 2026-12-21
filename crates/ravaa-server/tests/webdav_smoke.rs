@@ -53,9 +53,7 @@ async fn body_string(res: axum::response::Response) -> String {
 
 #[tokio::test]
 async fn webdav_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-webdav-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 4).unwrap();
@@ -443,19 +441,13 @@ async fn webdav_flow() {
         .unwrap();
     let xml = body_string(res).await;
     assert!(!xml.contains("Dokumen"), "Dokumen harus terhapus: {xml}");
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 /// Self-test terisolasi (SQLite temp): COPY, Range request, Bearer token,
 /// Overwrite=F, dan metode yang tidak didukung.
 #[tokio::test]
 async fn webdav_copy_range_bearer() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-webdav2-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 4).unwrap();
@@ -675,8 +667,6 @@ async fn webdav_copy_range_bearer() {
         "parent hilang harus 409/404, dapat {}",
         res.status()
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 /// Regresi trailing slash: klien WebDAV (rclone, Finder, Explorer) selalu
@@ -684,11 +674,7 @@ async fn webdav_copy_range_bearer() {
 /// PROPFIND dibalas 405 (Allow: GET, HEAD).
 #[tokio::test]
 async fn webdav_trailing_slash() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-webdav3-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     let hash = bcrypt::hash("secret123", 4).unwrap();
@@ -785,6 +771,4 @@ async fn webdav_trailing_slash() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::MULTI_STATUS);
-
-    let _ = std::fs::remove_file(&db_path);
 }

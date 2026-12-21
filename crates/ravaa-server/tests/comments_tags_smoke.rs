@@ -136,10 +136,8 @@ async fn insert_file(pool: &sqlx::SqlitePool, id: &str, owner: &str, name: &str)
     .expect("insert file");
 }
 
-async fn tmp_db(tag: &str) -> (PathBuf, sqlx::SqlitePool) {
-    let pid = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-comments-{tag}-{pid}.db"));
-    let _ = std::fs::remove_file(&db_path);
+async fn tmp_db(_tag: &str) -> (PathBuf, sqlx::SqlitePool) {
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
     (db_path, pool)
 }

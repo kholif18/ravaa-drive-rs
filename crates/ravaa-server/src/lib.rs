@@ -26,6 +26,8 @@ pub mod office;
 pub mod plugin;
 pub mod profile;
 pub mod state;
+#[doc(hidden)]
+pub mod test_support;
 pub mod todos;
 pub mod user;
 pub mod util;

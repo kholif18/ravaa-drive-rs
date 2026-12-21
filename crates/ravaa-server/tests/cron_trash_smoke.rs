@@ -52,9 +52,7 @@ async fn body_json(res: axum::response::Response) -> serde_json::Value {
 
 #[tokio::test]
 async fn cron_trash_without_auth_is_401() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-cron-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
     let app = build_app(AppState::new(Arc::new(test_config(db_path.clone())), pool));
 
@@ -76,9 +74,7 @@ async fn cron_trash_without_auth_is_401() {
 
 #[tokio::test]
 async fn cron_trash_secret_mismatch_falls_back_to_auth() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-cron2-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
     let app = build_app(AppState::new(Arc::new(test_config(db_path.clone())), pool));
 
@@ -100,9 +96,7 @@ async fn cron_trash_secret_mismatch_falls_back_to_auth() {
 
 #[tokio::test]
 async fn cron_trash_with_matching_secret_runs() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-cron3-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::sqlite::connect(&db_path).await.expect("buka db");
 
     // Satu file trashed lewat masa retensi (30 hari) → harus ikut terhapus.

@@ -134,11 +134,7 @@ async fn insert_user(
 
 #[tokio::test]
 async fn plugins_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-plugins-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(
@@ -205,15 +201,11 @@ async fn plugins_flow() {
         v,
         serde_json::json!({ "success": false, "error": "Unauthorized" })
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 #[tokio::test]
 async fn storage_stats_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-stats-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(&pool, "user-1", "user@ravaa.local", "user", 5_368_709_120).await;
@@ -407,17 +399,11 @@ async fn storage_stats_flow() {
         v,
         serde_json::json!({ "success": false, "error": "Unauthorized" })
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }
 
 #[tokio::test]
 async fn activity_flow() {
-    let db_path = std::env::temp_dir().join(format!(
-        "ravaa-drive-test-activity-{}.db",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
 
     insert_user(
@@ -578,6 +564,4 @@ async fn activity_flow() {
         v,
         serde_json::json!({ "success": false, "error": "Unauthorized" })
     );
-
-    let _ = std::fs::remove_file(&db_path);
 }

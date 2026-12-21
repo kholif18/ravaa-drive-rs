@@ -142,9 +142,7 @@ async fn insert_user(pool: &sqlx::SqlitePool, id: &str, email: &str) {
 
 #[tokio::test]
 async fn notes_and_notebooks_flow() {
-    let db_path =
-        std::env::temp_dir().join(format!("ravaa-drive-test-notes-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&db_path);
+    let db_path = std::path::PathBuf::from(":memory:");
     let pool = db::connect(&db_path).await.expect("buka db");
     insert_user(&pool, "n-1", "notes@ravaa.local").await;
 
@@ -514,6 +512,4 @@ async fn notes_and_notebooks_flow() {
         .await
         .unwrap();
     assert!(row.get::<Option<String>, _>("notebookId").is_none());
-
-    let _ = std::fs::remove_file(&db_path);
 }

@@ -126,9 +126,8 @@ fn zip_entries(bytes: &[u8]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn folder_download_flow() {
     let id = std::process::id();
-    let db_path = std::env::temp_dir().join(format!("ravaa-drive-test-fdl-{id}.db"));
+    let db_path = std::path::PathBuf::from(":memory:");
     let upload_dir = std::env::temp_dir().join(format!("ravaa-test-fdl-{id}"));
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
     let pool = db::connect(&db_path).await.expect("buka db");
 
@@ -302,6 +301,5 @@ async fn folder_download_flow() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
     let _ = bytes;
 
-    let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_dir_all(&upload_dir);
 }
