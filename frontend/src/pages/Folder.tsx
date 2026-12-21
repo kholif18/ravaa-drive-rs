@@ -16,6 +16,7 @@ import { BulkMoveDialog } from "@/components/drive/bulk-move-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { sortItems } from "@/lib/sort";
+import { ItemFilterChips } from "@/components/drive/item-filters";
 import { collectDroppedFiles, toUploadFiles } from "@/lib/drop";
 import { useTheme } from "@/components/providers/theme-provider";
 import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/components/providers/selection-provider";
@@ -33,6 +34,9 @@ interface FileItem {
   fileSize: bigint;
   isStarred: boolean;
   createdAt: string;
+  shared?: boolean;
+  shareTypes?: string[];
+  share?: { permission?: string } | null;
 }
 
 interface UserInfo {
@@ -50,7 +54,11 @@ interface FolderItem {
   _count: {
     files: number;
     children: number;
+    shares?: number;
   };
+  shared?: boolean;
+  shareTypes?: string[];
+  share?: { permission?: string } | null;
 }
 
 interface FolderInfo {
@@ -175,8 +183,25 @@ function FolderContent({ folderId }: { folderId: string }) {
     }
   }, [isLoading, folderId]);
 
-  const sortedFiles = useMemo(() => sortItems(files, sortBy, false), [files, sortBy]);
-  const sortedFolders = useMemo(() => sortItems(folders, sortBy, true), [folders, sortBy]);
+  const [sharedOnly, setSharedOnly] = useState(false);
+  const [starredOnly, setStarredOnly] = useState(false);
+  const sortedFiles = useMemo(() => {
+    const filtered = files.filter(
+      (f) =>
+        (!sharedOnly || f.shared === true || !!f.share) &&
+        (!starredOnly || f.isStarred)
+    );
+    return sortItems(filtered, sortBy, false);
+  }, [files, sortBy, sharedOnly, starredOnly]);
+  const sortedFolders = useMemo(
+    () =>
+      sortItems(
+        sharedOnly ? folders.filter((f) => f.shared === true || !!f.share) : folders,
+        sortBy,
+        true
+      ),
+    [folders, sortBy, sharedOnly]
+  );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -394,6 +419,14 @@ function FolderContent({ folderId }: { folderId: string }) {
         sortBy={sortBy}
         onSortChange={setSortBy}
         user={user}
+        customRight={
+          <ItemFilterChips
+            sharedOnly={sharedOnly}
+            starredOnly={starredOnly}
+            onSharedOnlyChange={setSharedOnly}
+            onStarredOnlyChange={setStarredOnly}
+          />
+        }
       />
 
       {/* Breadcrumb — sticky biar tetap kelihatan pas scroll, aktif highlight */}

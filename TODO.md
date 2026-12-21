@@ -354,7 +354,9 @@
       (satu query batch ke tabel `Share`, hindari N+1)
 - [x] Aksesibilitas: ikon + `title`/`aria-label` ("Shared via public
       link" dst., "Starred"), bukan warna saja; terbaca terang/gelap
-- [ ] (Opsional) filter cepat di header: "Shared only" / "Starred only"
+- [x] Filter cepat di header: chip "Shared" / "Starred" (**selesai 21 Des
+      2026**, komponen `item-filters` via slot `customRight` Header,
+      aktif di Drive & Folder; client-side atas field `shared`/`isStarred`)
 
 ---
 
