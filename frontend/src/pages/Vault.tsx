@@ -27,6 +27,7 @@ import { cn, formatDate, formatFileSize } from "@/lib/utils";
 import {
   AlertTriangle,
   Download,
+  Eye,
   KeyRound,
   Lock,
   LockOpen,
@@ -97,6 +98,7 @@ export default function VaultPage() {
   const [newPassword, setNewPassword] = useState("");
   const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
   const [deleteEntry, setDeleteEntry] = useState<DecryptedEntry | null>(null);
+  const [preview, setPreview] = useState<{ entry: DecryptedEntry; url: string; text: string | null } | null>(null);
   const [sharedEntries, setSharedEntries] = useState<SharedEntry[]>([]);
   const [shareEntry, setShareEntry] = useState<DecryptedEntry | null>(null);
   const [shareEmail, setShareEmail] = useState("");
@@ -339,6 +341,37 @@ export default function VaultPage() {
       a.download = entry.meta.name;
       a.click();
       URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal mendekripsi file");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const closePreview = () => {
+    if (preview) URL.revokeObjectURL(preview.url);
+    setPreview(null);
+  };
+
+  /** Dekripsi ke blob lalu tampilkan preview (gambar/teks/PDF) tanpa mengunduh. */
+  const handlePreview = async (entry: DecryptedEntry) => {
+    const key = vaultKeyRef.current;
+    if (!key || !entry.meta) return;
+    setBusy(`preview:${entry.id}`);
+    setError(null);
+    try {
+      const res = await fetch(`/api/vault/files/${entry.id}/blob`);
+      if (!res.ok) throw new Error("Blob tidak ditemukan di server");
+      const ciphertext = await res.arrayBuffer();
+      const blob = await decryptVaultFile(entry.meta, key, ciphertext);
+      const url = URL.createObjectURL(blob);
+      const mime = entry.meta.mimeType || blob.type;
+      let text: string | null = null;
+      if (mime.startsWith("text/") || mime === "application/json") {
+        const raw = await blob.text();
+        text = raw.length > 200_000 ? `${raw.slice(0, 200_000)}\n…(dipotong untuk preview)` : raw;
+      }
+      setPreview({ entry, url, text });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal mendekripsi file");
     } finally {
@@ -777,6 +810,17 @@ export default function VaultPage() {
                       </button>
                       <button
                         disabled={!entry.meta || busy !== null}
+                        onClick={() => void handlePreview(entry)}
+                        className={cn(
+                          "p-2 rounded-lg disabled:opacity-40",
+                          isDark ? "text-zinc-400 hover:bg-[#232323]" : "text-slate-500 hover:bg-slate-100"
+                        )}
+                        title="Preview (dekripsi di browser)"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        disabled={!entry.meta || busy !== null}
                         onClick={() => void handleDownload(entry)}
                         className={cn(
                           "p-2 rounded-lg disabled:opacity-40",
@@ -881,6 +925,62 @@ export default function VaultPage() {
           <ModalFooter>
             <button className={ghostBtn} onClick={() => setShareEntry(null)}>
               Tutup
+            </button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {preview && (
+        <Modal onClose={closePreview} size="lg">
+          <ModalHeader
+            title={preview.entry.meta?.name || "Preview"}
+            subtitle="Didekripsi di browser — server tetap tidak bisa membaca"
+            onClose={closePreview}
+            icon={<Eye className="w-4 h-4" />}
+          />
+          <ModalBody>
+            <div className="px-4 py-4">
+              {(preview.entry.meta?.mimeType || "").startsWith("image/") ? (
+                <img
+                  src={preview.url}
+                  alt={preview.entry.meta?.name}
+                  className="mx-auto max-h-[60vh] w-auto object-contain rounded-lg"
+                />
+              ) : (preview.entry.meta?.mimeType || "") === "application/pdf" ? (
+                <iframe
+                  src={preview.url}
+                  title={preview.entry.meta?.name}
+                  className="w-full h-[60vh] rounded-lg border border-white/10"
+                />
+              ) : preview.text !== null ? (
+                <pre
+                  className={cn(
+                    "max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border p-3 text-xs",
+                    isDark ? "border-white/[0.06] bg-[#0A0A0A] text-zinc-200" : "border-slate-200 bg-slate-50 text-slate-800"
+                  )}
+                >
+                  {preview.text}
+                </pre>
+              ) : (
+                <p className={cn("text-sm", isDark ? "text-zinc-400" : "text-slate-500")}>
+                  Preview tidak tersedia untuk tipe file ini — unduh untuk membuka.
+                </p>
+              )}
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <button className={ghostBtn} onClick={closePreview}>
+              Tutup
+            </button>
+            <button
+              className={primaryBtn}
+              onClick={() => {
+                const entry = preview.entry;
+                closePreview();
+                void handleDownload(entry);
+              }}
+            >
+              <Download className="w-4 h-4" /> Download
             </button>
           </ModalFooter>
         </Modal>
