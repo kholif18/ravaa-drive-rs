@@ -375,11 +375,18 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [ ] Coverage target: 80%+ line coverage — **baseline terukur 21 Des 2026:
       74,61% lines** (`cargo llvm-cov --tests -- --skip thumb_flow`;
       tarpaulin mentok timeout 2× di mesin ini). Batch test tertarget
-      21 Des 2026 menaikkan `wopi.rs` (token kedaluwarsa) dan jalur
-      password/`maxViews`/revoke `share_link.rs` (handler unduhan kini
-      terkunci memetakan LinkError → 403 generik), resize avatar, dan
-      body builder event Google. Terendah tetap: `google_calendar.rs`
-      (butuh OAuth nyata), `main.rs`/`migrate.rs` 0% (entrypoint/subcommand).
+      21 Des 2026: `wopi.rs` (token kedaluwarsa), jalur password/
+      `maxViews`/revoke `share_link.rs`, resize avatar, body builder
+      event Google; lalu `trash_smoke` (rute trash 0% → teruji penuh),
+      `item_smoke` (detail/patch/delete item), dan unit test
+      `config::from_env`. Target berikutnya (terendah saat ini):
+      `files/routes/thumb.rs` 11,76% (anomali — perlu dicek terhadap
+      `thumb_smoke` yang ada), `files/routes/folders.rs` 30,24%,
+      `calendar.rs` 44,51%, `files/routes/list.rs` 50,93%,
+      `backup.rs` 51,59%, `files/routes/content.rs` 53,10%,
+      `files/routes/upload.rs` 53,87%. Tetap rendah wajar:
+      `google_calendar.rs` 19,78% (butuh OAuth nyata),
+      `main.rs`/`migrate.rs` 0% (entrypoint/subcommand).
       Naikkan bertahap dengan test tertarget.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
