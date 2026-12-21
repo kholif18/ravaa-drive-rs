@@ -137,9 +137,10 @@
   - Test: 8 unit (ics/xml) + `tests/caldav_smoke.rs` (18 langkah
     discovery → MKCALENDAR → PUT/GET → query in/out range → sync token →
     DELETE) — **lulus**.
-- [x] Uji dengan klien nyata — **WebDAV via KDE KIO/Dolphin** (20 Des 2026):
-  `kioclient5 ls webdav://127.0.0.1:2713/webdav/` menampilkan isi root;
-  auth tersimpan di KDE Wallet, dialog login Dolphin sukses.
+- [x] Uji dengan klien nyata — **WebDAV via KDE KIO/Dolphin**:
+  20 Des 2026 `ls` root + login KDE Wallet sukses; **21 Des 2026 siklus
+  penuh lulus** (cp/cat/stat/mv/rm + nama spasi-unicode bersarang) —
+  detail di bagian WebDAV Phase 2.
   (CalDAV/CardDAV via Thunderbird/DAVx5 menyusul — klien belum ada di
   lingkungan dev)
 - [x] Implementasi CardDAV `/carddav/` + tabel `Contact` + API `/api/contacts`
