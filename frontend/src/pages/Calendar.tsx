@@ -82,6 +82,7 @@ export default function CalendarPage() {
   const [saving, setSaving] = useState(false);
   const [googleStatus, setGoogleStatus] = useState<{ configured: boolean; connected: boolean; accountEmail?: string | null } | null>(null);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [location, setLocation] = useState("");
   const [desc, setDesc] = useState("");
   const [alarmMinutes, setAlarmMinutes] = useState<number[]>([]);
@@ -194,6 +195,25 @@ export default function CalendarPage() {
       return;
     }
     window.location.assign(res.data.authorizationUrl);
+  }
+
+  async function handleSyncGoogle() {
+    if (syncingGoogle) return;
+    setSyncingGoogle(true);
+    setSaveError("");
+    try {
+      const r = await fetch('/api/calendar/google/sync', { method: 'POST', credentials: 'include' })
+        .then(v => v.json())
+        .catch(() => ({ success: false, error: 'Sync gagal' }));
+      if (r.success) {
+        setGoogleNotice(`Google sinkron: ${r.data.importedCalendars} kalender, ${r.data.importedEvents} event`);
+        await load();
+      } else {
+        setSaveError(r.error || 'Sinkronisasi Google gagal');
+      }
+    } finally {
+      setSyncingGoogle(false);
+    }
   }
 
   async function disconnectGoogle() {
@@ -408,8 +428,8 @@ export default function CalendarPage() {
             <>
               <p className="mt-2 text-xs opacity-65 truncate">{googleStatus.accountEmail || "Google terhubung"}</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <button onClick={async () => { const r = await fetch('/api/calendar/google/sync', { method: 'POST', credentials: 'include' }).then(v => v.json()).catch(() => ({ success: false, error: 'Sync gagal' })); if (r.success) { setGoogleNotice(`Google sinkron: ${r.data.importedCalendars} kalender, ${r.data.importedEvents} event`); await load(); } else setSaveError(r.error || 'Sinkronisasi Google gagal'); }} className="h-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium flex items-center justify-center gap-1"><RefreshCw className="w-3 h-3"/>Sync Now</button>
-                <button onClick={disconnectGoogle} className="h-9 rounded-lg border text-xs font-medium text-red-500 border-red-500/30 hover:bg-red-500/10">Putuskan</button>
+                <button onClick={handleSyncGoogle} disabled={syncingGoogle} className="h-9 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-medium flex items-center justify-center gap-1"><RefreshCw className={cn("w-3 h-3", syncingGoogle && "animate-spin")}/>{syncingGoogle ? "Syncing…" : "Sync Now"}</button>
+                <button onClick={disconnectGoogle} disabled={syncingGoogle} className="h-9 rounded-lg border text-xs font-medium text-red-500 border-red-500/30 hover:bg-red-500/10 disabled:opacity-40">Putuskan</button>
               </div>
             </>
           ) : (
