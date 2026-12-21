@@ -240,17 +240,18 @@
 - **Loss**: Server-side search, thumbnails, preview, deduplication (all need plaintext)
 - **Workarounds**: Client-side indexing (like Signal), encrypted metadata search (bloom filters?)
 
-**Implementation**:
-- [ ] Research: age encryption (Rust `age` crate), or libsodium sealed boxes
-- [ ] Key management:
-  - User master key derived from password (Argon2id)
-  - Per-file symmetric keys encrypted with master key
-  - Or: asymmetric keypair (public key on server, private key client-side)
-- [ ] Metadata encryption: file names, folder names, tags, comments
-- [ ] Upload flow: client encrypts → uploads ciphertext → server stores blob
-- [ ] Download flow: client fetches ciphertext → decrypts locally
-- [ ] Share: encrypt with recipient's public key or shared secret
-- [ ] UI: indicator for encrypted folders, password change = re-encrypt all keys
+**Implementation** (rencana awal — realisasi Fase 1 di bawah memakai
+WebCrypto browser, bukan `age`/libsodium server-side):
+- [x] Research: kripto pilihan jatuh ke WebCrypto (AES-GCM + PBKDF2) di browser
+- [x] Key management: kunci vault acak dibungkus KEK dari password
+      (PBKDF2-SHA256 600rb iterasi — peran Argon2id digantikan PBKDF2
+      bawaan WebCrypto); per-file key acak dibungkus kunci vault
+- [x] Metadata encryption (vault): nama/mime/ukuran file terenkripsi
+      sebagai blob metadata; (nama file/folder Drive biasa tetap plaintext by design)
+- [x] Upload flow: client encrypts → uploads ciphertext → server stores blob
+- [x] Download flow: client fetches ciphertext → decrypts locally
+- [x] Share: file-key dibungkus kunci publik RSA-OAEP penerima
+- [x] UI: halaman Vault + lock/unlock + ganti password (rewrap)
 
 **Status Fase 1 — Vault opt-in pribadi (21 Des 2026, SELESAI):**
 - [x] Vault terpisah dari Drive: file dienkripsi client-side (WebCrypto
@@ -263,8 +264,10 @@
 - [x] My Shares (`/drive/my-shares`, `GET /api/share?scope=mine` +
       `PATCH /api/share/{shareId}`) & Shared with me ditingkatkan
       (enrichment pemilik/izin + share grup) — pola OxiCloud
-- [ ] Sisa E2E: berbagi file vault antar-user (key wrapping per penerima),
-      enkripsi untuk file Drive reguler, preview/search WebDAV untuk vault
+- [x] Berbagi file vault antar-user (key wrapping per penerima RSA-OAEP)
+      — **selesai 21 Des 2026** (lihat Fase 1 di atas)
+- [ ] Sisa E2E: enkripsi untuk file Drive reguler, preview/search
+      WebDAV untuk vault (vault memang terpisah dari Drive by design)
 
 **Effort**: Very High (6-8 weeks)  
 **Risk**: Key recovery - lost password = lost data (need backup key mechanism)
@@ -284,7 +287,8 @@
 - [x] Generate `/api/docs/openapi.json` endpoint
 - [x] Serve Swagger UI at `/api/docs` (CDN — tanpa dependensi build, build tetap offline-safe)
 - [x] Test: `tests/docs_smoke.rs` — validasi semua path `lib.rs` ada di spesifikasi (guard regresi)
-- [ ] CI: validate OpenAPI spec on every commit (test sudah jalan lokal; sisa hook CI)
+- [x] CI: validate OpenAPI spec on every commit — `docs_smoke` adalah bagian
+      `cargo test` yang berjalan di CI job backend (selesai, terverifikasi)
 - [ ] Generate client SDKs: TypeScript (for frontend), Python (for automation), Go (for CLI tools)
 
 **Catatan implementasi**:
@@ -315,7 +319,8 @@
       `npm test`, jalan juga di CI job frontend
 - [ ] Playwright E2E browser tests
 - [ ] Backend: expand integration tests to cover edge cases (quota exceeded, concurrent uploads, etc.)
-- [ ] CI: run all tests on PR, fail on regression
+- [x] CI: run all tests on PR, fail on regression — workflow CI aktif
+      untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
 - [ ] Coverage target: 80%+ line coverage (current unknown, measure with `cargo tarpaulin`)
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
