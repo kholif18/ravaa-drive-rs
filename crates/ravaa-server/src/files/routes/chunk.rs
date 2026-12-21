@@ -320,17 +320,19 @@ async fn post_inner(
     }
     storage::mkdir_0700(&target_dir).map_err(ApiError::internal_leaky)?;
 
-    let final_path = target_dir.join(&final_name);
-    tokio::fs::rename(&part_path, &final_path)
-        .await
-        .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
-
-    // relativePath terhadap upload_dir (path.relative lama).
-    let relative = final_path
+    // relativePath terhadap upload_dir (path.relative lama) — dihitung
+    // dari direktori tujuan sebelum file dipindah lewat backend.
+    let relative = target_dir
         .strip_prefix(&state.config.upload_dir)
         .map_err(|e| ApiError::internal_leaky(format!("relative: {e}")))?
+        .join(&final_name)
         .to_string_lossy()
         .replace('\\', "/");
+
+    // Finalisasi lewat backend (lokal: rename; S3: unggah dari spool).
+    storage::put_from_path(state, None, &relative, &part_path)
+        .await
+        .map_err(ApiError::internal_leaky)?;
 
     // 6. baris File — nama = leaf mentah, storageLocation null.
     let id = crate::util::new_id();

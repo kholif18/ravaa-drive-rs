@@ -172,16 +172,12 @@ pub async fn put(
     // Baca bytes SEBELUM menyentuh apa pun — bahan FileVersion + rollback.
     let file_path: String = file_row.get("filePath");
     let storage_location: Option<String> = file_row.get("storageLocation");
-    let full_old = storage::resolve_full_path(&state, storage_location.as_deref(), &file_path)
+    let old_bytes = storage::read_bytes(&state, storage_location.as_deref(), &file_path)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "content: resolve path");
+            tracing::error!(error = %e, "content: read old bytes");
             ApiError::internal_leaky("File data is missing on disk")
         })?;
-    let old_bytes = tokio::fs::read(&full_old).await.map_err(|e| {
-        tracing::error!(error = %e, "content: read old bytes");
-        ApiError::internal_leaky("File data is missing on disk")
-    })?;
 
     // Versi harus di path SENDIRI — file aktif ditulis in-place, jadi versi
     // yang menunjuk path yang sama akan ikut berubah diam-diam.
@@ -200,14 +196,14 @@ pub async fn put(
         tracing::error!(error = %e, "content: version path");
         ApiError::internal_leaky("Internal server error")
     })?;
-    let full_version =
-        storage::resolve_full_path(&state, storage_location.as_deref(), &version_rel)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "content: resolve version path");
-                ApiError::internal_leaky("Internal server error")
-            })?;
-    if let Err(e) = storage::write_file_atomic(&full_version, &old_bytes).await {
+    if let Err(e) = storage::write_bytes(
+        &state,
+        storage_location.as_deref(),
+        &version_rel,
+        &old_bytes,
+    )
+    .await
+    {
         tracing::error!(error = %e, "content: write version bytes");
         return Err(ApiError::internal_leaky("Internal server error"));
     }
@@ -239,13 +235,14 @@ pub async fn put(
         // Bytes baru ditulis in-place (temp + rename) — di lama operasi fs
         // ini juga berada di dalam callback transaksi (tapi tetap non-atomik
         // terhadap DB; urutan dipertahankan).
-        let full_new =
-            storage::resolve_full_path(&state, storage_location.as_deref(), &file_path)
-                .await
-                .map_err(|e| sqlx::Error::Protocol(format!("resolve: {e}")))?;
-        storage::write_file_atomic(&full_new, content.as_bytes())
-            .await
-            .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
+        storage::write_bytes(
+            &state,
+            storage_location.as_deref(),
+            &file_path,
+            content.as_bytes(),
+        )
+        .await
+        .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
 
         sqlx::query(if cfg!(feature = "postgres") {
             "UPDATE \"File\" SET \"fileSize\" = $1, \"contentHash\" = NULL, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
@@ -266,8 +263,10 @@ pub async fn put(
     if let Err(e) = tx_result {
         // DB gagal setelah bytes terganti → kembalikan bytes lama supaya
         // filesystem dan DB tetap sinkron + hapus salinan versi yatim.
-        let _ = tokio::fs::remove_file(&full_version).await;
-        if let Err(e2) = storage::write_file_atomic(&full_old, &old_bytes).await {
+        storage::delete_file_bytes(&state, &version_rel, storage_location.as_deref()).await;
+        if let Err(e2) =
+            storage::write_bytes(&state, storage_location.as_deref(), &file_path, &old_bytes).await
+        {
             // Best effort — bytes di disk boleh baru, DB tetap menunjuk path
             // yang sama sehingga tetap terbaca.
             tracing::warn!(error = %e2, "content: rollback restore failed");

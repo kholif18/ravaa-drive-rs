@@ -123,21 +123,6 @@ async fn drain_body(body: Body) {
     }
 }
 
-/// Pindahkan temp → tujuan; fallback copy bila lintas perangkat (EXDEV).
-async fn move_or_copy(src: &StdPath, dst: &StdPath) -> Result<(), std::io::Error> {
-    if let Some(parent) = dst.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
-    match tokio::fs::rename(src, dst).await {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            tokio::fs::copy(src, dst).await?;
-            let _ = tokio::fs::remove_file(src).await;
-            Ok(())
-        }
-    }
-}
-
 /// ETag standar: `"id-size"` (file) atau `"id"` (folder).
 fn make_etag(id: &str, size: Option<i64>) -> String {
     match size {
@@ -367,22 +352,8 @@ async fn handle_get(
             file_path,
             storage_location,
         } => {
-            // Buka file dari storage
-            let full =
-                match storage::resolve_full_path(state, storage_location.as_deref(), &file_path)
-                    .await
-                {
-                    Ok(p) => p,
-                    Err(_) => {
-                        return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Read error")
-                    }
-                };
-            let file = match tokio::fs::File::open(&full).await {
-                Ok(f) => f,
-                Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Read error"),
-            };
-
-            // Range request (opsional)
+            // Range request (opsional) — byte dibuka lewat backend di
+            // masing-masing cabang (error → 500 "Read error", seperti lama).
             let range = headers
                 .get(header::RANGE)
                 .and_then(|v| v.to_str().ok())
@@ -396,7 +367,21 @@ async fn handle_get(
                     _ => (file_size.max(1) - 1) as u64,
                 };
                 let len = end.saturating_sub(start) + 1;
-                let body = crate::files::routes::bytes::stream(file, start, Some(len)).await;
+                let byte_stream = match storage::get_stream(
+                    state,
+                    storage_location.as_deref(),
+                    &file_path,
+                    start,
+                    Some(len),
+                )
+                .await
+                {
+                    Ok(s) => s,
+                    Err(_) => {
+                        return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Read error")
+                    }
+                };
+                let body = Body::from_stream(byte_stream);
                 let mut resp = Response::new(body);
                 *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
                 let h = resp.headers_mut();
@@ -416,8 +401,19 @@ async fn handle_get(
             }
 
             // 200 penuh
-            let body =
-                crate::files::routes::bytes::stream(file, 0, Some(file_size.max(0) as u64)).await;
+            let byte_stream = match storage::get_stream(
+                state,
+                storage_location.as_deref(),
+                &file_path,
+                0,
+                Some(file_size.max(0) as u64),
+            )
+            .await
+            {
+                Ok(s) => s,
+                Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Read error"),
+            };
+            let body = Body::from_stream(byte_stream);
             let mut resp = Response::new(body);
             let h = resp.headers_mut();
             h.insert(header::CONTENT_TYPE, mime_value(&mime_type));
@@ -571,15 +567,7 @@ async fn handle_put(state: &AppState, user: &AuthUser, path_str: &str, body: Bod
             return status_response(StatusCode::INTERNAL_SERVER_ERROR, &e);
         }
     };
-    let full_path = match storage::resolve_full_path(state, loc_id.as_deref(), &rel_path).await {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            return status_response(StatusCode::INTERNAL_SERVER_ERROR, &e);
-        }
-    };
-
-    if let Err(e) = move_or_copy(&temp_path, &full_path).await {
+    if let Err(e) = storage::put_from_path(state, loc_id.as_deref(), &rel_path, &temp_path).await {
         let _ = tokio::fs::remove_file(&temp_path).await;
         return status_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("move: {e}"));
     }
@@ -652,7 +640,7 @@ async fn handle_put(state: &AppState, user: &AuthUser, path_str: &str, body: Bod
         .await;
 
         if tx_result.is_err() {
-            let _ = tokio::fs::remove_file(&full_path).await;
+            storage::delete_file_bytes(state, &rel_path, loc_id.as_deref()).await;
             return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Transaction failed");
         }
 
@@ -707,7 +695,7 @@ async fn handle_put(state: &AppState, user: &AuthUser, path_str: &str, body: Bod
     .await;
 
     if insert.is_err() {
-        let _ = tokio::fs::remove_file(&full_path).await;
+        storage::delete_file_bytes(state, &rel_path, loc_id.as_deref()).await;
         return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Insert failed");
     }
 
@@ -1127,17 +1115,7 @@ async fn handle_copy(
                 }
             }
 
-            // Copy bytes
-            let src =
-                match storage::resolve_full_path(state, storage_location.as_deref(), &file_path)
-                    .await
-                {
-                    Ok(p) => p,
-                    Err(_) => {
-                        return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Read error")
-                    }
-                };
-
+            // Copy bytes lewat backend (lokasi asal/tujuan bisa berbeda)
             let (loc_id, _root) = storage::get_best_storage_location(state).await;
             let rel_dest = match storage::generate_stored_path(
                 state,
@@ -1151,12 +1129,15 @@ async fn handle_copy(
                 Ok(p) => p,
                 Err(e) => return status_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
             };
-            let dest = match storage::resolve_full_path(state, loc_id.as_deref(), &rel_dest).await {
-                Ok(p) => p,
-                Err(e) => return status_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
-            };
-
-            if let Err(e) = tokio::fs::copy(&src, &dest).await {
+            if let Err(e) = storage::copy_bytes(
+                state,
+                storage_location.as_deref(),
+                &file_path,
+                loc_id.as_deref(),
+                &rel_dest,
+            )
+            .await
+            {
                 return status_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("copy: {e}"));
             }
 
@@ -1186,7 +1167,7 @@ async fn handle_copy(
             .await;
 
             if insert.is_err() {
-                let _ = tokio::fs::remove_file(&dest).await;
+                storage::delete_file_bytes(state, &rel_dest, loc_id.as_deref()).await;
                 return status_response(StatusCode::INTERNAL_SERVER_ERROR, "Insert failed");
             }
 

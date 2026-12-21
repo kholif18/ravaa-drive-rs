@@ -65,6 +65,8 @@ async fn collect_files(
     folder_id: &str,
     base_path: &str,
     entries: &mut Vec<ZipEntry>,
+    spool_dir: &std::path::Path,
+    temps: &mut Vec<PathBuf>,
 ) -> ApiResult<()> {
     let folders = sqlx::query(if cfg!(feature = "postgres") {
         "SELECT \"id\", \"name\" FROM \"Folder\" WHERE \"parentId\" = $1"
@@ -91,7 +93,7 @@ async fn collect_files(
         let fp: String = f.get("filePath");
         let loc: Option<String> = f.get("storageLocation");
         let name: String = f.get("name");
-        match storage::resolve_full_path(state, loc.as_deref(), &fp).await {
+        match storage::zip_local_path(state, loc.as_deref(), &fp, spool_dir, temps).await {
             Ok(full) => entries.push(ZipEntry {
                 full,
                 zip_name: format!("{base_path}/{}", safe_zip_name(&name)),
@@ -105,7 +107,15 @@ async fn collect_files(
         let sid: String = sub.get("id");
         let sname: String = sub.get("name");
         let child_base = format!("{base_path}/{}", safe_zip_name(&sname));
-        Box::pin(collect_files(state, &sid, &child_base, entries)).await?;
+        Box::pin(collect_files(
+            state,
+            &sid,
+            &child_base,
+            entries,
+            spool_dir,
+            temps,
+        ))
+        .await?;
     }
     Ok(())
 }
@@ -192,32 +202,54 @@ pub async fn get(
     let folder_name: String = folder.get("name");
     let base = safe_zip_name(&folder_name);
     let mut entries = Vec::new();
-    collect_files(&state, &folder_id, &base, &mut entries).await?;
+    let spool_dir = state.config.upload_dir.join(".zip-tmp");
+    let mut temps: Vec<PathBuf> = Vec::new();
+    if let Err(e) = collect_files(
+        &state,
+        &folder_id,
+        &base,
+        &mut entries,
+        &spool_dir,
+        &mut temps,
+    )
+    .await
+    {
+        for t in &temps {
+            let _ = tokio::fs::remove_file(t).await;
+        }
+        return Err(e);
+    }
 
     // ── Stream ZIP (level 9, tanpa buffer penuh) ───────────────────────
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<std::io::Result<bytes::Bytes>>();
     let writer = ChannelWriter { tx: Some(tx) };
     tokio::task::spawn_blocking(move || {
-        let mut zw = zip::ZipWriter::new_stream(writer);
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .compression_level(Some(9));
-        for e in &entries {
-            let mut f = match std::fs::File::open(&e.full) {
-                Ok(f) => f,
-                Err(err) => {
-                    tracing::warn!(path = %e.full.display(), "folder zip: buka gagal: {err}");
-                    continue;
+        // Blok berlabel agar spool temp selalu dibersihkan (pola bulk_download).
+        'zip: {
+            let mut zw = zip::ZipWriter::new_stream(writer);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .compression_level(Some(9));
+            for e in &entries {
+                let mut f = match std::fs::File::open(&e.full) {
+                    Ok(f) => f,
+                    Err(err) => {
+                        tracing::warn!(path = %e.full.display(), "folder zip: buka gagal: {err}");
+                        continue;
+                    }
+                };
+                if zw.start_file(&e.zip_name, opts).is_err() {
+                    break 'zip; // penerima hilang / nama ganda
                 }
-            };
-            if zw.start_file(&e.zip_name, opts).is_err() {
-                return; // penerima hilang / nama ganda
+                if std::io::copy(&mut f, &mut zw).is_err() {
+                    break 'zip; // channel putus (client disconnect)
+                }
             }
-            if std::io::copy(&mut f, &mut zw).is_err() {
-                return; // channel putus (client disconnect)
-            }
+            let _ = zw.finish();
         }
-        let _ = zw.finish();
+        for t in &temps {
+            let _ = std::fs::remove_file(t);
+        }
     });
 
     let ascii_name = format!("{}.zip", ascii_zip_name(&folder_name));

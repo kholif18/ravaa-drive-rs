@@ -10,3 +10,4 @@ pub mod routes;
 pub mod serialize;
 pub mod share_link;
 pub mod storage;
+pub mod storage_backend;

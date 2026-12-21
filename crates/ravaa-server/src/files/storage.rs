@@ -183,6 +183,7 @@ pub fn stored_file_name(name: &str) -> String {
 /// `moveFileBytes(fromPath, toPath, fromLoc, toLoc)` — mkdir parent
 /// (recursive), `rename`, gagal → `copyFile` + `unlink` (identik
 /// `lib/storage.ts`; semua error diteruskan → 500 ala JS throw).
+/// Didelegasikan ke backend penyimpanan (`relocate`).
 pub async fn move_file_bytes(
     state: &AppState,
     from_rel: &str,
@@ -190,23 +191,133 @@ pub async fn move_file_bytes(
     from_loc: Option<&str>,
     to_loc: Option<&str>,
 ) -> Result<(), String> {
-    let from = resolve_full_path(state, from_loc, from_rel).await?;
-    let to = resolve_full_path(state, to_loc, to_rel).await?;
-    if let Some(parent) = to.parent() {
-        mkdir_0700(parent)?;
+    state
+        .storage
+        .relocate(state, from_loc, from_rel, to_loc, to_rel)
+        .await
+}
+
+/// Tulis penuh `bytes` ke `(loc, rel)` lewat backend penyimpanan.
+pub async fn write_bytes(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    state.storage.put_bytes(state, loc, rel, bytes).await
+}
+
+/// Baca seluruh isi `(loc, rel)` lewat backend penyimpanan.
+pub async fn read_bytes(state: &AppState, loc: Option<&str>, rel: &str) -> Result<Vec<u8>, String> {
+    state.storage.get_bytes(state, loc, rel).await
+}
+
+/// Simpan file lokal `src` ke `(loc, rel)` dengan semantik move
+/// (finalisasi upload dari spool temp) lewat backend penyimpanan.
+pub async fn put_from_path(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    src: &Path,
+) -> Result<(), String> {
+    state.storage.put_from_path(state, loc, rel, src).await
+}
+
+/// Salin `(from_loc, from_rel)` → `(to_loc, to_rel)` lewat backend.
+pub async fn copy_bytes(
+    state: &AppState,
+    from_loc: Option<&str>,
+    from_rel: &str,
+    to_loc: Option<&str>,
+    to_rel: &str,
+) -> Result<(), String> {
+    state
+        .storage
+        .copy(state, from_loc, from_rel, to_loc, to_rel)
+        .await
+}
+
+/// Stream isi `(loc, rel)` mulai `offset` sepanjang `len` (None =
+/// sampai akhir) lewat backend — pengganti `File::open` + seek lama.
+pub async fn get_stream(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    offset: u64,
+    len: Option<u64>,
+) -> Result<crate::files::storage_backend::ByteStream, String> {
+    state.storage.get_stream(state, loc, rel, offset, len).await
+}
+
+/// Path lokal `(loc, rel)` bila backend melayaninya dari disk;
+/// `None` untuk objek S3 (lihat trait `StorageBackend::local_path`).
+pub async fn local_path(state: &AppState, loc: Option<&str>, rel: &str) -> Option<PathBuf> {
+    state.storage.local_path(state, loc, rel).await
+}
+
+/// Path lokal untuk entri ZIP: path asli bila backend disk, atau hasil
+/// spool ke `spool_dir` (dicatat di `temps` untuk dibersihkan pemanggil
+/// setelah arsip selesai ditulis).
+pub async fn zip_local_path(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    spool_dir: &Path,
+    temps: &mut Vec<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(p) = local_path(state, loc, rel).await {
+        return Ok(p);
     }
-    match tokio::fs::rename(&from, &to).await {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            tokio::fs::copy(&from, &to)
-                .await
-                .map_err(|e| format!("copy: {e}"))?;
-            tokio::fs::remove_file(&from)
-                .await
-                .map_err(|e| format!("unlink: {e}"))?;
-            Ok(())
+    let p = spool_to_temp(state, loc, rel, spool_dir).await?;
+    temps.push(p.clone());
+    Ok(p)
+}
+
+/// Spool isi `(loc, rel)` ke file temp lokal unik di `dir` dan kembalikan
+/// path-nya — untuk jalur yang butuh file fisik (ZIP `spawn_blocking`,
+/// ffmpeg) saat backend bukan disk. Pemanggil bertanggung jawab
+/// menghapus file temp ini.
+pub async fn spool_to_temp(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    dir: &Path,
+) -> Result<PathBuf, String> {
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("mkdir spool {}: {e}", dir.display()))?;
+    let tmp = dir.join(format!("ravaa-spool-{}", crate::util::new_id()));
+    let mut stream = state.storage.get_stream(state, loc, rel, 0, None).await?;
+    let mut file = tokio::fs::File::create(&tmp)
+        .await
+        .map_err(|e| format!("create spool {}: {e}", tmp.display()))?;
+    let mut result: Result<(), String> = Ok(());
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(bytes) => {
+                if let Err(e) = file.write_all(&bytes).await {
+                    result = Err(format!("write spool: {e}"));
+                    break;
+                }
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
         }
     }
+    if result.is_ok() {
+        result = file.flush().await.map_err(|e| format!("flush spool: {e}"));
+    }
+    drop(file);
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result?;
+    Ok(tmp)
 }
 
 /// `generateStoredPath(owner, folderId, fileName, loc)` — path relatif root
@@ -227,13 +338,9 @@ pub async fn generate_stored_path(
     Ok(rel.to_string_lossy().replace('\\', "/"))
 }
 
-/// `deleteFile(filePath, loc)` — unlink; semua error ditelan.
+/// `deleteFile(filePath, loc)` — unlink lewat backend; semua error ditelan.
 pub async fn delete_file_bytes(state: &AppState, rel: &str, location_id: Option<&str>) {
-    let full = match resolve_full_path(state, location_id, rel).await {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    let _ = tokio::fs::remove_file(full).await;
+    let _ = state.storage.delete(state, location_id, rel).await;
 }
 
 /// `writeFileContent` — tulis atomik: file sementara lalu rename (0600).
@@ -314,6 +421,11 @@ pub fn stat_disk(root: &Path) -> Option<DiskStats> {
 /// lokasi enabled sesuai urutan config; pilih `free` terbesar (strict `>`),
 /// lewati yang gagal stat; kosong → default. Kembali `(locationId, root)`.
 pub async fn get_best_storage_location(state: &AppState) -> (Option<String>, PathBuf) {
+    // Mode S3: semua upload baru ke lokasi default (→ bucket); pemilihan
+    // berdasarkan ruang disk bebas tidak relevan untuk objek S3.
+    if state.config.storage_backend == crate::config::StorageBackendKind::S3 {
+        return (None, state.config.upload_dir.clone());
+    }
     let mut candidates: Vec<(Option<String>, PathBuf)> = Vec::new();
     if default_storage_enabled(state).await {
         candidates.push((None, state.config.upload_dir.clone()));

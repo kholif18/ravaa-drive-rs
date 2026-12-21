@@ -293,6 +293,12 @@ mod tests {
             cors_origins: crate::config::CorsOrigins::Any,
             max_body_size: 1024,
             db_max_connections: 4,
+            storage_backend: Default::default(),
+            s3_bucket: None,
+            s3_region: "us-east-1".to_string(),
+            s3_endpoint: None,
+            s3_access_key_id: None,
+            s3_secret_access_key: None,
         };
         let state = AppState::new(std::sync::Arc::new(cfg), pool);
         let mut conn = state.db.begin().await.unwrap();

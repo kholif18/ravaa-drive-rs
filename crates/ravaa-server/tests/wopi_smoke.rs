@@ -24,6 +24,12 @@ use tower::ServiceExt;
 
 fn test_config(db_path: PathBuf, upload_dir: PathBuf) -> Config {
     Config {
+        storage_backend: Default::default(),
+        s3_bucket: None,
+        s3_region: "us-east-1".to_string(),
+        s3_endpoint: None,
+        s3_access_key_id: None,
+        s3_secret_access_key: None,
         jwt_secret: b"test-secret-test-secret-test-secret".to_vec(),
         database_url: format!("file:{}", db_path.display()),
         database_path: db_path,

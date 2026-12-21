@@ -31,7 +31,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::files::content_index::{self, FileIndexInput};
 use crate::files::lifecycle;
 use crate::files::permission::can_edit_file;
-use crate::files::routes::bytes::{encode_uri_component_char, mime_value, stream};
+use crate::files::routes::bytes::{encode_uri_component_char, mime_value};
 #[cfg(all(feature = "sqlite", not(feature = "postgres")))]
 use crate::files::serialize::dt_to_iso;
 #[cfg(feature = "postgres")]
@@ -386,10 +386,10 @@ pub async fn download(
     .await
     .map_err(ApiError::Sqlx)?;
     let version = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"filePath\", \"storageLocation\", \"mimeType\", \"createdAt\" FROM \"FileVersion\" \
+        "SELECT \"filePath\", \"storageLocation\", \"mimeType\", \"fileSize\", \"createdAt\" FROM \"FileVersion\" \
          WHERE \"id\" = $1 AND \"fileId\" = $2"
     } else {
-        "SELECT filePath, storageLocation, mimeType, createdAt FROM FileVersion \
+        "SELECT filePath, storageLocation, mimeType, fileSize, createdAt FROM FileVersion \
          WHERE id = ? AND fileId = ?"
     })
     .bind(&version_id)
@@ -413,16 +413,15 @@ pub async fn download(
         pg_dt_str(dt)
     };
 
-    let full = storage::resolve_full_path(&state, loc.as_deref(), &rel)
+    // Ukuran dari DB (FileVersion.fileSize) — backend S3 tidak punya
+    // stat filesystem; nilai ini yang lama juga dipakai zip/stat lain.
+    let size: u64 = version.get::<i64, _>("fileSize").max(0) as u64;
+    let byte_stream = storage::get_stream(&state, loc.as_deref(), &rel, 0, Some(size))
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "version download path");
+            tracing::error!(error = %e, "version download open");
             ApiError::internal_leaky("Internal server error")
         })?;
-    let meta = tokio::fs::metadata(&full).await.map_err(|e| {
-        tracing::error!(path = %full.display(), "version download stat: {e}");
-        ApiError::internal_leaky("Internal server error")
-    })?;
 
     // Nama versi: file + petunjuk tanggal (UTC ala `toISOString()`),
     // quirk potong `lastIndexOf(".") > 0`.
@@ -440,12 +439,7 @@ pub async fn download(
         .map(encode_uri_component_char)
         .collect();
 
-    let file_handle = tokio::fs::File::open(&full).await.map_err(|e| {
-        tracing::error!(path = %full.display(), "version download open: {e}");
-        ApiError::internal_leaky("Internal server error")
-    })?;
-    let size = meta.len();
-    let body = stream(file_handle, 0, Some(size)).await;
+    let body = axum::body::Body::from_stream(byte_stream);
     let mut resp = Response::new(body);
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, mime_value(&mime));

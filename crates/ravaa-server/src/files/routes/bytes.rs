@@ -218,8 +218,12 @@ fn server_error() -> Response {
         .into_response()
 }
 
-/// Buka handle byte file (lokasi default bila `storageLocation` null).
-async fn open_bytes(state: &AppState, file_id: &str) -> Result<tokio::fs::File, Response> {
+/// Target byte file: `(filePath, storageLocation)` — byte-nya dibuka
+/// lewat backend penyimpanan (`storage::get_stream`) di pemanggil.
+async fn open_target(
+    state: &AppState,
+    file_id: &str,
+) -> Result<(String, Option<String>), Response> {
     let row = match sqlx::query(if cfg!(feature = "postgres") {
         "SELECT \"filePath\", \"storageLocation\" FROM \"File\" WHERE \"id\" = $1"
     } else {
@@ -232,46 +236,7 @@ async fn open_bytes(state: &AppState, file_id: &str) -> Result<tokio::fs::File, 
         Ok(Some(r)) => r,
         _ => return Err(server_error()),
     };
-    let rel: String = row.get("filePath");
-    let loc: Option<String> = row.get("storageLocation");
-    let full = match crate::files::storage::resolve_full_path(state, loc.as_deref(), &rel).await {
-        Ok(p) => p,
-        Err(_) => return Err(server_error()),
-    };
-    match tokio::fs::File::open(&full).await {
-        Ok(f) => Ok(f),
-        Err(_) => Err(server_error()),
-    }
-}
-
-/// Stream byte: seek lalu baca sampai `len` byte (bila Some).
-pub(crate) async fn stream(file: tokio::fs::File, offset: u64, len: Option<u64>) -> Body {
-    use tokio::io::AsyncSeekExt;
-    use tokio_util::io::ReaderStream;
-
-    let mut file = file;
-    if file.seek(std::io::SeekFrom::Start(offset)).await.is_err() {
-        return Body::empty();
-    }
-    let reader = ReaderStream::new(file);
-    let limit = len.unwrap_or(u64::MAX);
-
-    let limited = futures::stream::unfold((reader, limit), |(mut r, rem)| async move {
-        if rem == 0 {
-            return None;
-        }
-        use futures::StreamExt;
-        match r.next().await {
-            Some(Ok(chunk)) => {
-                let take = (chunk.len() as u64).min(rem) as usize;
-                let out = chunk.slice(..take);
-                Some((Ok::<_, std::io::Error>(out), (r, rem - take as u64)))
-            }
-            Some(Err(e)) => Some((Err(e), (r, rem))),
-            None => None,
-        }
-    });
-    Body::from_stream(limited)
+    Ok((row.get("filePath"), row.get("storageLocation")))
 }
 
 /// `GET /api/files/{fileId}/download` — lampiran (tanpa Range/ETag).
@@ -298,14 +263,23 @@ pub async fn download(
     }
 
     let (name, mime, size) = load_file(&state, &file_id).await?;
-    let file = open_bytes(&state, &file_id)
+    let (rel, loc) = open_target(&state, &file_id)
         .await
         .map_err(|_| ApiError::internal("read"))?;
 
     // Content-Disposition: filename="<encodeURIComponent(nama)>"
     let enc: String = name.chars().map(encode_uri_component_char).collect();
 
-    let body = stream(file, 0, Some(size.max(0) as u64)).await;
+    let byte_stream = crate::files::storage::get_stream(
+        &state,
+        loc.as_deref(),
+        &rel,
+        0,
+        Some(size.max(0) as u64),
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("read: {e}")))?;
+    let body = Body::from_stream(byte_stream);
     let mut resp = Response::new(body);
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, mime_value(&mime));
@@ -403,7 +377,7 @@ pub async fn raw(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("bytes="));
 
-    let file = open_bytes(&state, &file_id)
+    let (rel, loc) = open_target(&state, &file_id)
         .await
         .map_err(|_| ApiError::internal("read"))?;
 
@@ -415,7 +389,11 @@ pub async fn raw(
             _ => (size.max(1) - 1) as u64,
         };
         let len = end.saturating_sub(start) + 1;
-        let body = stream(file, start, Some(len)).await;
+        let byte_stream =
+            crate::files::storage::get_stream(&state, loc.as_deref(), &rel, start, Some(len))
+                .await
+                .map_err(|e| ApiError::internal(format!("read: {e}")))?;
+        let body = Body::from_stream(byte_stream);
         let mut resp = Response::new(body);
         *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
         let h = resp.headers_mut();
@@ -443,7 +421,16 @@ pub async fn raw(
     }
 
     // 200 penuh
-    let body = stream(file, 0, Some(size.max(0) as u64)).await;
+    let byte_stream = crate::files::storage::get_stream(
+        &state,
+        loc.as_deref(),
+        &rel,
+        0,
+        Some(size.max(0) as u64),
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("read: {e}")))?;
+    let body = Body::from_stream(byte_stream);
     let mut resp = Response::new(body);
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, mime_value(&mime));

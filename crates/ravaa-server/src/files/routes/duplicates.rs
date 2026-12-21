@@ -19,7 +19,6 @@ use axum::extract::{Extension, State};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use sqlx::Row;
-use tokio::io::AsyncReadExt;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
@@ -52,20 +51,13 @@ async fn hash_stored_file(
     rel: &str,
     loc: Option<&str>,
 ) -> Result<String, String> {
-    let full = storage::resolve_full_path(state, loc, rel)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut file = tokio::fs::File::open(&full)
-        .await
-        .map_err(|e| e.to_string())?;
+    use futures::StreamExt;
+
+    let mut stream = storage::get_stream(state, loc, rel, 0, None).await?;
     let mut hasher = Sha1::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        hasher.update(&chunk);
     }
     Ok(hex::encode(hasher.finalize()))
 }

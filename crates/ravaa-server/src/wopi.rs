@@ -563,26 +563,19 @@ pub async fn get_contents(
 
     let rel: String = row.get("filePath");
     let loc: Option<String> = row.get("storageLocation");
-    let full = storage::resolve_full_path(&state, loc.as_deref(), &rel)
+    let size: i64 = row.get("fileSize");
+    let stream = storage::get_stream(&state, loc.as_deref(), &rel, 0, None)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "wopi: resolve path");
+            tracing::error!(error = %e, "wopi: open");
             WopiFail::internal()
         })?;
-    let meta = tokio::fs::metadata(&full).await.map_err(|e| {
-        tracing::error!(error = %e, "wopi: stat");
-        WopiFail::internal()
-    })?;
-    let handle = tokio::fs::File::open(&full).await.map_err(|e| {
-        tracing::error!(error = %e, "wopi: open");
-        WopiFail::internal()
-    })?;
 
     let mime: String = row.get("mimeType");
-    let body = crate::files::routes::bytes::stream(handle, 0, None).await;
+    let body = axum::body::Body::from_stream(stream);
     Response::builder()
         .header(axum::http::header::CONTENT_TYPE, mime)
-        .header(axum::http::header::CONTENT_LENGTH, meta.len().to_string())
+        .header(axum::http::header::CONTENT_LENGTH, size.max(0).to_string())
         .body(body)
         .map_err(|e| {
             tracing::error!(error = %e, "wopi: build response");
@@ -691,22 +684,15 @@ pub async fn put_contents(
     // rollback bila transaksi DB gagal.
     let file_path: String = row.get("filePath");
     let storage_location: Option<String> = row.get("storageLocation");
-    let full_old = storage::resolve_full_path(&state, storage_location.as_deref(), &file_path)
+    let old_bytes = storage::read_bytes(&state, storage_location.as_deref(), &file_path)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "wopi: resolve path");
+            tracing::error!(error = %e, "wopi: read old bytes");
             WopiFail::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "File data is missing on disk",
             )
         })?;
-    let old_bytes = tokio::fs::read(&full_old).await.map_err(|e| {
-        tracing::error!(error = %e, "wopi: read old bytes");
-        WopiFail::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "File data is missing on disk",
-        )
-    })?;
 
     // Versi harus di path SENDIRI — file aktif ditulis in-place.
     let owner_id: String = row.get("ownerId");
@@ -724,14 +710,14 @@ pub async fn put_contents(
         tracing::error!(error = %e, "wopi: version path");
         WopiFail::internal()
     })?;
-    let full_version =
-        storage::resolve_full_path(&state, storage_location.as_deref(), &version_rel)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "wopi: resolve version path");
-                WopiFail::internal()
-            })?;
-    if let Err(e) = storage::write_file_atomic(&full_version, &old_bytes).await {
+    if let Err(e) = storage::write_bytes(
+        &state,
+        storage_location.as_deref(),
+        &version_rel,
+        &old_bytes,
+    )
+    .await
+    {
         tracing::error!(error = %e, "wopi: write version bytes");
         return Err(WopiFail::internal());
     }
@@ -760,13 +746,14 @@ pub async fn put_contents(
         .execute(&mut *tx)
         .await?;
 
-        let full_new =
-            storage::resolve_full_path(&state, storage_location.as_deref(), &file_path)
-                .await
-                .map_err(|e| sqlx::Error::Protocol(format!("resolve: {e}")))?;
-        storage::write_file_atomic(&full_new, &new_bytes)
-            .await
-            .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
+        storage::write_bytes(
+            &state,
+            storage_location.as_deref(),
+            &file_path,
+            &new_bytes,
+        )
+        .await
+        .map_err(|e| sqlx::Error::Protocol(format!("write: {e}")))?;
 
         sqlx::query(if cfg!(feature = "postgres") {
             "UPDATE \"File\" SET \"fileSize\" = $1, \"contentHash\" = NULL, \"updatedAt\" = $2::timestamptz WHERE \"id\" = $3"
@@ -787,8 +774,10 @@ pub async fn put_contents(
     if let Err(e) = tx_result {
         // DB gagal setelah byte terganti → kembalikan byte lama supaya
         // filesystem dan DB tetap sinkron + hapus salinan versi yatim.
-        let _ = tokio::fs::remove_file(&full_version).await;
-        if let Err(e2) = storage::write_file_atomic(&full_old, &old_bytes).await {
+        storage::delete_file_bytes(&state, &version_rel, storage_location.as_deref()).await;
+        if let Err(e2) =
+            storage::write_bytes(&state, storage_location.as_deref(), &file_path, &old_bytes).await
+        {
             tracing::warn!(error = %e2, "wopi: rollback restore failed");
         }
         tracing::error!(error = %e, "wopi: transaction failed");

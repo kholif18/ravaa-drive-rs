@@ -90,23 +90,6 @@ pub(crate) async fn spool_to_temp(
     Ok((raw_name, content_type, temp, size))
 }
 
-/// Pindahkan temp → tujuan; fallback copy bila lintas perangkat (EXDEV).
-pub(crate) async fn move_or_copy(
-    src: &std::path::Path,
-    dst: &std::path::Path,
-) -> Result<(), ApiError> {
-    match tokio::fs::rename(src, dst).await {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            tokio::fs::copy(src, dst)
-                .await
-                .map_err(|e| ApiError::internal(format!("copy final: {e}")))?;
-            let _ = tokio::fs::remove_file(src).await;
-            Ok(())
-        }
-    }
-}
-
 #[utoipa::path(
     post,
     path = "/api/files/upload",
@@ -282,16 +265,9 @@ pub async fn upload(
             return Err(ApiError::internal(e));
         }
     };
-    let full_path = match storage::resolve_full_path(&state, loc_id.as_deref(), &rel_path).await {
-        Ok(p) => p,
-        Err(e) => {
-            cleanup_temp(temp_path).await;
-            return Err(ApiError::internal(e));
-        }
-    };
-    if let Err(e) = move_or_copy(&temp_path, &full_path).await {
+    if let Err(e) = storage::put_from_path(&state, loc_id.as_deref(), &rel_path, &temp_path).await {
         cleanup_temp(temp_path).await;
-        return Err(e);
+        return Err(ApiError::internal(format!("move final: {e}")));
     }
 
     let mime = content_type
@@ -359,7 +335,7 @@ pub async fn upload(
         .await;
 
         if let Err(e) = tx_result {
-            let _ = tokio::fs::remove_file(&full_path).await;
+            storage::delete_file_bytes(&state, &rel_path, loc_id.as_deref()).await;
             return Err(e);
         }
 
@@ -416,7 +392,7 @@ pub async fn upload(
     .await;
 
     if let Err(e) = insert {
-        let _ = tokio::fs::remove_file(&full_path).await;
+        storage::delete_file_bytes(&state, &rel_path, loc_id.as_deref()).await;
         return Err(ApiError::Sqlx(e));
     }
 

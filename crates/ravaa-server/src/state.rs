@@ -20,14 +20,19 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub db: DbPool,
     pub login_attempts: Arc<LoginAttempts>,
+    /// Backend penyimpanan byte file (lokal/S3) — dibangun dari
+    /// `config.storage_backend`; lihat `files::storage_backend`.
+    pub storage: Arc<dyn crate::files::storage_backend::StorageBackend>,
 }
 
 impl AppState {
     pub fn new(config: Arc<Config>, db: DbPool) -> Self {
+        let storage = crate::files::storage_backend::build_backend(config.as_ref());
         Self {
             config,
             db,
             login_attempts: Arc::new(LoginAttempts::new()),
+            storage,
         }
     }
 }

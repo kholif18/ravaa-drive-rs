@@ -97,7 +97,7 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
     let user = auth::user_from_headers(state, headers).await;
 
     let row = match sqlx::query(
-        "SELECT ownerId, folderId, mimeType, name, filePath, storageLocation, isTrashed FROM File WHERE id = ?",
+        "SELECT ownerId, folderId, mimeType, name, filePath, storageLocation, isTrashed, fileSize, updatedAt FROM File WHERE id = ?",
     )
     .bind(file_id)
     .fetch_optional(&state.db)
@@ -140,22 +140,23 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     let rel: String = row.get("filePath");
     let loc: Option<String> = row.get("storageLocation");
-    let full = match storage::resolve_full_path(state, loc.as_deref(), &rel).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(error = %e, "thumb: resolve path sumber");
-            return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
-        }
-    };
-    let meta = match tokio::fs::metadata(&full).await {
+    let src = match source_meta(
+        state,
+        loc.as_deref(),
+        &rel,
+        row.get::<i64, _>("fileSize"),
+        updated_ms(&row),
+    )
+    .await
+    {
         Ok(m) => m,
         Err(e) => {
-            tracing::error!(error = %e, "thumb: stat sumber");
+            tracing::error!(error = %e, "thumb: sumber thumbnail");
             return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
         }
     };
-    let size = meta.len();
-    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let size = src.size;
+    let mtime = src.mtime;
     let etag = format!("\"{file_id}-{size}-{}\"", mtime_ms(&mtime));
 
     if headers
@@ -168,14 +169,29 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     // SVG = vektor kecil — sajikan "as-is" (lebih baik daripada rasterisasi).
     if mime == "image/svg+xml" {
-        return match tokio::fs::File::open(&full).await {
-            Ok(f) => file_response(f, &mime, size, &etag).await,
-            Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
-        };
+        return original_response(
+            state,
+            loc.as_deref(),
+            &rel,
+            src.local.as_deref(),
+            &mime,
+            size,
+            &etag,
+        )
+        .await;
     }
 
     let thumb_path = thumb_dir(state).join(format!("{file_id}.webp"));
-    let gen = ensure_thumb(&full, &mime, &thumb_path, mtime).await;
+    let gen = ensure_thumb(
+        state,
+        loc.as_deref(),
+        &rel,
+        src.local.as_deref(),
+        &mime,
+        &thumb_path,
+        mtime,
+    )
+    .await;
 
     if let Err(GenerateError::Video) = gen {
         // Video gagal diekstrak (ffmpeg absen/timeout/codec tak didukung) →
@@ -190,10 +206,16 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     // Gambar gagal generate (sumber korup/format tak didukung) → streaming
     // berkas ASLI supaya grid tetap jalan (fallback route lama).
-    match tokio::fs::File::open(&full).await {
-        Ok(f) => file_response(f, &mime, size, &etag).await,
-        Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
-    }
+    original_response(
+        state,
+        loc.as_deref(),
+        &rel,
+        src.local.as_deref(),
+        &mime,
+        size,
+        &etag,
+    )
+    .await
 }
 
 #[cfg(feature = "postgres")]
@@ -209,7 +231,7 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
     let user = auth::user_from_headers(state, headers).await;
 
     let row = match sqlx::query(
-        "SELECT \"ownerId\", \"folderId\", \"mimeType\", \"name\", \"filePath\", \"storageLocation\", \"isTrashed\" FROM \"File\" WHERE \"id\" = $1",
+        "SELECT \"ownerId\", \"folderId\", \"mimeType\", \"name\", \"filePath\", \"storageLocation\", \"isTrashed\", \"fileSize\", \"updatedAt\" FROM \"File\" WHERE \"id\" = $1",
     )
     .bind(file_id)
     .fetch_optional(&state.db)
@@ -252,22 +274,23 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     let rel: String = row.get("filePath");
     let loc: Option<String> = row.get("storageLocation");
-    let full = match storage::resolve_full_path(state, loc.as_deref(), &rel).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(error = %e, "thumb: resolve path sumber");
-            return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
-        }
-    };
-    let meta = match tokio::fs::metadata(&full).await {
+    let src = match source_meta(
+        state,
+        loc.as_deref(),
+        &rel,
+        row.get::<i64, _>("fileSize"),
+        updated_ms(&row),
+    )
+    .await
+    {
         Ok(m) => m,
         Err(e) => {
-            tracing::error!(error = %e, "thumb: stat sumber");
+            tracing::error!(error = %e, "thumb: sumber thumbnail");
             return text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
         }
     };
-    let size = meta.len();
-    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let size = src.size;
+    let mtime = src.mtime;
     let etag = format!("\"{file_id}-{size}-{}\"", mtime_ms(&mtime));
 
     if headers
@@ -280,14 +303,29 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     // SVG = vektor kecil — sajikan "as-is" (lebih baik daripada rasterisasi).
     if mime == "image/svg+xml" {
-        return match tokio::fs::File::open(&full).await {
-            Ok(f) => file_response(f, &mime, size, &etag).await,
-            Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
-        };
+        return original_response(
+            state,
+            loc.as_deref(),
+            &rel,
+            src.local.as_deref(),
+            &mime,
+            size,
+            &etag,
+        )
+        .await;
     }
 
     let thumb_path = thumb_dir(state).join(format!("{file_id}.webp"));
-    let gen = ensure_thumb(&full, &mime, &thumb_path, mtime).await;
+    let gen = ensure_thumb(
+        state,
+        loc.as_deref(),
+        &rel,
+        src.local.as_deref(),
+        &mime,
+        &thumb_path,
+        mtime,
+    )
+    .await;
 
     if let Err(GenerateError::Video) = gen {
         // Video gagal diekstrak (ffmpeg absen/timeout/codec tak didukung) →
@@ -302,10 +340,16 @@ async fn serve(state: &AppState, headers: &HeaderMap, file_id: &str, q: &ThumbQu
 
     // Gambar gagal generate (sumber korup/format tak didukung) → streaming
     // berkas ASLI supaya grid tetap jalan (fallback route lama).
-    match tokio::fs::File::open(&full).await {
-        Ok(f) => file_response(f, &mime, size, &etag).await,
-        Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
-    }
+    original_response(
+        state,
+        loc.as_deref(),
+        &rel,
+        src.local.as_deref(),
+        &mime,
+        size,
+        &etag,
+    )
+    .await
 }
 
 /// `checkThumbAccess` — urutan identik kode lama: pemilik → token link
@@ -498,6 +542,83 @@ async fn file_response(file: tokio::fs::File, mime: &str, len: u64, etag: &str) 
         .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"))
 }
 
+/// Metadata sumber thumbnail: path lokal bila backend melayani dari
+/// disk; untuk objek S3 ukuran + mtime diambil dari kolom DB
+/// (`fileSize`, `updatedAt` dikonversi ke epoch millis).
+struct SourceMeta {
+    local: Option<PathBuf>,
+    size: u64,
+    mtime: SystemTime,
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+fn updated_ms(row: &sqlx::sqlite::SqliteRow) -> i64 {
+    crate::db::parse_dt(&row.get::<String, _>("updatedAt"))
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
+#[cfg(feature = "postgres")]
+fn updated_ms(row: &sqlx::postgres::PgRow) -> i64 {
+    row.get::<chrono::DateTime<chrono::Utc>, _>("updatedAt")
+        .timestamp_millis()
+}
+
+async fn source_meta(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    db_size: i64,
+    db_updated_ms: i64,
+) -> Result<SourceMeta, String> {
+    if let Some(p) = storage::local_path(state, loc, rel).await {
+        let meta = tokio::fs::metadata(&p)
+            .await
+            .map_err(|e| format!("stat sumber: {e}"))?;
+        return Ok(SourceMeta {
+            local: Some(p),
+            size: meta.len(),
+            mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        });
+    }
+    Ok(SourceMeta {
+        local: None,
+        size: db_size.max(0) as u64,
+        mtime: SystemTime::UNIX_EPOCH + Duration::from_millis(db_updated_ms.max(0) as u64),
+    })
+}
+
+/// Sajikan byte ASLI sumber (SVG apa adanya / fallback bila generate
+/// gagal): file lokal langsung, objek S3 via stream backend — header
+/// identik `file_response`.
+async fn original_response(
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    local: Option<&StdPath>,
+    mime: &str,
+    size: u64,
+    etag: &str,
+) -> Response {
+    if let Some(p) = local {
+        return match tokio::fs::File::open(p).await {
+            Ok(f) => file_response(f, mime, size, etag).await,
+            Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+        };
+    }
+    match storage::get_stream(state, loc, rel, 0, Some(size)).await {
+        Ok(s) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .header(header::ETAG, etag)
+            .header(header::CONTENT_LENGTH, size.to_string())
+            .body(Body::from_stream(s))
+            .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")),
+        Err(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+    }
+}
+
 // ── Generasi thumbnail ────────────────────────────────────────────────────
 
 #[derive(Debug)]
@@ -534,7 +655,10 @@ async fn thumb_fresh(thumb_path: &StdPath, source_mtime: SystemTime) -> bool {
 /// Generate (atau pakai) cache WebP — invalidasi bila sumber lebih baru dari
 /// cache (overwrite file → thumbnail lama dibuang).
 async fn ensure_thumb(
-    source: &StdPath,
+    state: &AppState,
+    loc: Option<&str>,
+    rel: &str,
+    local: Option<&StdPath>,
     mime: &str,
     thumb_path: &StdPath,
     source_mtime: SystemTime,
@@ -560,16 +684,30 @@ async fn ensure_thumb(
     let _ = tokio::fs::remove_file(thumb_path).await;
 
     let is_video = mime.starts_with("video/")
-        || source
+        || StdPath::new(rel)
             .file_name()
             .map(|n| has_video_ext(&n.to_string_lossy()))
             .unwrap_or(false);
     let result = if is_video {
-        generate_video(source).await
+        match local {
+            Some(p) => generate_video(p).await,
+            None => {
+                // Objek S3: spool ke temp lokal lalu ekstrak poster.
+                let dir = thumb_path.parent().unwrap_or_else(|| StdPath::new("."));
+                match storage::spool_to_temp(state, loc, rel, dir).await {
+                    Ok(sp) => {
+                        let r = generate_video(&sp).await;
+                        let _ = tokio::fs::remove_file(&sp).await;
+                        r
+                    }
+                    Err(_) => Err(GenerateError::Video),
+                }
+            }
+        }
     } else {
         // GIF: route lama membuat WebP animasi (`animated:true`); image crate
         // hanya dekode frame pertama — beda minor, tercatat di MIGRATION.md.
-        match tokio::fs::read(source).await {
+        match storage::read_bytes(state, loc, rel).await {
             Ok(bytes) => tokio::task::spawn_blocking(move || generate_image_bytes(&bytes))
                 .await
                 .unwrap_or(Err(GenerateError::Image)),
@@ -603,7 +741,7 @@ async fn ensure_thumb(
         Err(e) => {
             tracing::error!(
                 error = ?e,
-                source = %source.display(),
+                source = %rel,
                 "Thumb generation failed, serving original"
             );
             drop_registry_entry(&key, &gen_lock);

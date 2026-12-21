@@ -195,17 +195,16 @@ async fn copy_file_into_folder_impl(
     .await
     .map_err(|e| ApiError::internal_leaky(format!("Internal server error: {e}")))?;
 
-    // Salin byte: resolve masing-masing root (lokasi asal bisa berbeda).
-    let from = storage::resolve_full_path(state, src_loc.as_deref(), &src_path)
-        .await
-        .map_err(|_| ApiError::internal_leaky("Internal server error"))?;
-    let to = storage::resolve_full_path(state, target_loc.as_deref(), &copy_path)
-        .await
-        .map_err(|_| ApiError::internal_leaky("Internal server error"))?;
-    if let Some(parent) = to.parent() {
-        let _ = storage::mkdir_0700(parent);
-    }
-    tokio::fs::copy(&from, &to).await.map_err(|e| {
+    // Salin byte lewat backend (lokasi asal/tujuan bisa berbeda).
+    storage::copy_bytes(
+        state,
+        src_loc.as_deref(),
+        &src_path,
+        target_loc.as_deref(),
+        &copy_path,
+    )
+    .await
+    .map_err(|e| {
         tracing::error!(error = %e, "copy bytes");
         ApiError::internal_leaky("Internal server error")
     })?;

@@ -56,10 +56,9 @@ pub async fn index_file_content(state: &AppState, file: &FileIndexInput<'_>) {
     }
 
     let result = async {
-        let full = crate::files::storage::resolve_full_path(state, None, file.file_path)
+        let bytes = crate::files::storage::read_bytes(state, None, file.file_path)
             .await
             .map_err(|_| ())?;
-        let bytes = tokio::fs::read(full).await.map_err(|_| ())?;
         let text = String::from_utf8_lossy(&bytes);
         let content = slice_utf16(&text, MAX_INDEX_SIZE);
         sqlx::query(if cfg!(feature = "postgres") {

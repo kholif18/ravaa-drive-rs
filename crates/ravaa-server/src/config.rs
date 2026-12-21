@@ -14,6 +14,18 @@ pub enum CorsOrigins {
     List(Vec<String>),
 }
 
+/// Backend penyimpanan byte file (`STORAGE_BACKEND`):
+/// `Local` = filesystem seperti semula (default, semua lokasi storage
+/// terdaftar adalah direktori disk); `S3` = lokasi default diarahkan ke
+/// bucket S3-compatible (butuh build `--features s3`), lokasi kustom
+/// terdaftar tetap disk lokal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StorageBackendKind {
+    #[default]
+    Local,
+    S3,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Secret JWT HS256 (sama dengan `lib/secret.ts` lama → sesi lama tetap valid).
@@ -39,6 +51,18 @@ pub struct Config {
     pub max_body_size: usize,
     /// Database pool max connections
     pub db_max_connections: u32,
+    /// Backend byte file — lihat [`StorageBackendKind`].
+    pub storage_backend: StorageBackendKind,
+    /// Bucket S3 (wajib bila `storage_backend == S3`).
+    pub s3_bucket: Option<String>,
+    /// Region S3 (default `us-east-1`; MinIO mengabaikannya).
+    pub s3_region: String,
+    /// Endpoint S3 kustom (MinIO/self-hosted); `None` = AWS default.
+    pub s3_endpoint: Option<String>,
+    /// Kredensial statis S3 eksplisit; `None` = rantai bawaan SDK
+    /// (env AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, shared config, …).
+    pub s3_access_key_id: Option<String>,
+    pub s3_secret_access_key: Option<String>,
 }
 
 impl Default for Config {
@@ -57,12 +81,23 @@ impl Default for Config {
             cors_origins: CorsOrigins::Any,
             max_body_size: 1024,
             db_max_connections: 4,
+            storage_backend: StorageBackendKind::Local,
+            s3_bucket: None,
+            s3_region: "us-east-1".to_string(),
+            s3_endpoint: None,
+            s3_access_key_id: None,
+            s3_secret_access_key: None,
         }
     }
 }
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// Nilai env opsional: tidak diset / string kosong → `None`.
+fn env_opt(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
 impl Config {
@@ -139,6 +174,32 @@ impl Config {
             .parse()
             .context("DB_MAX_CONNECTIONS must be a number")?;
 
+        // Backend penyimpanan byte: gagal cepat di startup bila salah
+        // konfigurasi (fitur `s3` tidak ter-build / bucket kosong),
+        // bukan error per-request di tengah jalan.
+        let storage_backend_raw = env_or("STORAGE_BACKEND", "local");
+        let storage_backend = match storage_backend_raw.trim().to_ascii_lowercase().as_str() {
+            "local" => StorageBackendKind::Local,
+            "s3" => {
+                #[cfg(feature = "s3")]
+                {
+                    StorageBackendKind::S3
+                }
+                #[cfg(not(feature = "s3"))]
+                {
+                    bail!(
+                        "STORAGE_BACKEND=s3 but this binary was built without the `s3` feature \
+                         (rebuild with --features s3)"
+                    )
+                }
+            }
+            other => bail!("STORAGE_BACKEND must be 'local' or 's3', got '{other}'"),
+        };
+        let s3_bucket = env_opt("S3_BUCKET");
+        if storage_backend == StorageBackendKind::S3 && s3_bucket.is_none() {
+            bail!("S3_BUCKET must be set when STORAGE_BACKEND=s3");
+        }
+
         tracing::info!(database_url = %database_url, "Database configuration resolved");
 
         Ok(Self {
@@ -157,6 +218,12 @@ impl Config {
             cors_origins,
             max_body_size,
             db_max_connections,
+            storage_backend,
+            s3_bucket,
+            s3_region: env_or("S3_REGION", "us-east-1"),
+            s3_endpoint: env_opt("S3_ENDPOINT"),
+            s3_access_key_id: env_opt("S3_ACCESS_KEY_ID"),
+            s3_secret_access_key: env_opt("S3_SECRET_ACCESS_KEY"),
         })
     }
 

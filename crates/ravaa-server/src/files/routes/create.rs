@@ -155,10 +155,7 @@ pub async fn create(
         storage::generate_stored_path(&state, &owner_id, folder_id.as_deref(), &final_name, None)
             .await
             .map_err(ApiError::internal)?;
-    let full = storage::resolve_full_path(&state, None, &rel_path)
-        .await
-        .map_err(ApiError::internal)?;
-    storage::write_file_atomic(&full, &bytes)
+    storage::write_bytes(&state, None, &rel_path, &bytes)
         .await
         .map_err(ApiError::internal)?;
 

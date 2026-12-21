@@ -32,10 +32,7 @@ use sqlx::Row;
 use std::path::PathBuf;
 
 use crate::error::{ApiError, ApiResult};
-use crate::files::routes::{
-    resolve_actor,
-    upload::{move_or_copy, spool_to_temp},
-};
+use crate::files::routes::{resolve_actor, upload::spool_to_temp};
 use crate::files::{content_index, lifecycle, naming, serialize, storage};
 use crate::state::AppState;
 
@@ -343,15 +340,11 @@ pub async fn post(
             cleanup_one(temp_path.clone());
             ApiError::internal(e)
         })?;
-        let full_path = storage::resolve_full_path(&state, loc_id.as_deref(), &rel_path)
-            .await
-            .map_err(|e| {
-                cleanup_one(temp_path.clone());
-                ApiError::internal(e)
-            })?;
-        if let Err(e) = move_or_copy(&temp_path, &full_path).await {
+        if let Err(e) =
+            storage::put_from_path(&state, loc_id.as_deref(), &rel_path, &temp_path).await
+        {
             cleanup_one(temp_path.clone());
-            return Err(e);
+            return Err(ApiError::internal(format!("move final: {e}")));
         }
 
         let mime = content_type
@@ -387,7 +380,14 @@ pub async fn post(
                 .execute(&state.db)
                 .await
                 .map_err(|e| {
-                    let _ = std::fs::remove_file(&full_path);
+                    // Cleanup byte baru di jalur gagal (best-effort;
+                    // spawn karena closure map_err sinkron).
+                    let st = state.clone();
+                    let rel_c = rel_path.clone();
+                    let loc_c = loc_id.clone();
+                    tokio::spawn(async move {
+                        storage::delete_file_bytes(&st, &rel_c, loc_c.as_deref()).await;
+                    });
                     cleanup_one(temp_path.clone());
                     ApiError::Sqlx(e)
                 })?;
@@ -441,7 +441,7 @@ pub async fn post(
                 .await;
 
                 if let Err(e) = tx_result {
-                    let _ = tokio::fs::remove_file(&full_path).await;
+                    storage::delete_file_bytes(&state, &rel_path, loc_id.as_deref()).await;
                     cleanup_one(temp_path.clone());
                     return Err(e);
                 }
@@ -471,7 +471,12 @@ pub async fn post(
             .execute(&state.db)
             .await
             .map_err(|e| {
-                let _ = std::fs::remove_file(&full_path);
+                let st = state.clone();
+                let rel_c = rel_path.clone();
+                let loc_c = loc_id.clone();
+                tokio::spawn(async move {
+                    storage::delete_file_bytes(&st, &rel_c, loc_c.as_deref()).await;
+                });
                 cleanup_one(temp_path.clone());
                 ApiError::Sqlx(e)
             })?;

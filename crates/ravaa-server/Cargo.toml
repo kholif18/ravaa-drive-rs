@@ -107,3 +107,6 @@ utoipa = { version = "6.0.0", default-features = false, features = ["macros", "a
 default = ["sqlite"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlite", "sqlx/postgres", "dep:clap"]
+# Backend byte S3-compatible (lokasi default → bucket). Dependensi
+# aws-sdk-s3 ditambahkan bersama implementasi S3Backend.
+s3 = []

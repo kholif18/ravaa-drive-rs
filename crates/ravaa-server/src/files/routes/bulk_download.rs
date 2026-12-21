@@ -300,6 +300,10 @@ pub async fn bulk_download(
     // ── 4. Kumpulkan entri ─────────────────────────────────────────────
     let mut entries: Vec<ZipEntry> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    // Spool temp untuk objek backend non-disk (S3) — dibersihkan setelah
+    // ZIP selesai; backend lokal tidak pernah mengisinya.
+    let spool_dir = state.config.upload_dir.join(".zip-tmp");
+    let mut temps: Vec<std::path::PathBuf> = Vec::new();
 
     // 4a. File terpilih langsung — kecuali sudah dalam pohon terpilih.
     if !accessible.is_empty() {
@@ -328,9 +332,19 @@ pub async fn bulk_download(
             }
             let name: String = r.get("name");
             let loc: Option<String> = r.get("storageLocation");
-            let full = storage::resolve_full_path(&state, loc.as_deref(), &fp)
-                .await
-                .map_err(|_| ApiError::internal_leaky("Failed to download items"))?;
+            let full =
+                match storage::zip_local_path(&state, loc.as_deref(), &fp, &spool_dir, &mut temps)
+                    .await
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::error!(error = %e, "bulk zip: spool gagal");
+                        for t in &temps {
+                            let _ = tokio::fs::remove_file(t).await;
+                        }
+                        return Err(ApiError::internal_leaky("Failed to download items"));
+                    }
+                };
             entries.push(ZipEntry {
                 full,
                 zip_name: safe_name(&name),
@@ -365,9 +379,19 @@ pub async fn bulk_download(
                 continue;
             }
             let loc: Option<String> = r.get("storageLocation");
-            let full = storage::resolve_full_path(&state, loc.as_deref(), &fp)
-                .await
-                .map_err(|_| ApiError::internal_leaky("Failed to download items"))?;
+            let full =
+                match storage::zip_local_path(&state, loc.as_deref(), &fp, &spool_dir, &mut temps)
+                    .await
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::error!(error = %e, "bulk zip: spool gagal");
+                        for t in &temps {
+                            let _ = tokio::fs::remove_file(t).await;
+                        }
+                        return Err(ApiError::internal_leaky("Failed to download items"));
+                    }
+                };
             entries.push(ZipEntry { full, zip_name });
         }
     }
@@ -382,27 +406,32 @@ pub async fn bulk_download(
     tokio::task::spawn_blocking(move || {
         // Mode stream: tanpa Seek penuh (StreamWriter menutupinya), tanpa
         // abort_file (selalu error di mode stream) — buka file dulu, baru
-        // mulai entri.
-        let mut zw = zip::ZipWriter::new_stream(writer);
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .compression_level(Some(9));
-        for e in &entries {
-            let mut f = match std::fs::File::open(&e.full) {
-                Ok(f) => f,
-                Err(err) => {
-                    tracing::warn!(path = %e.full.display(), "zip: buka gagal: {err}");
-                    continue; // entri dilewati (tak ada header entri yang ditulis)
+        // mulai entri. Blok berlabel agar spool temp selalu dibersihkan.
+        'zip: {
+            let mut zw = zip::ZipWriter::new_stream(writer);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .compression_level(Some(9));
+            for e in &entries {
+                let mut f = match std::fs::File::open(&e.full) {
+                    Ok(f) => f,
+                    Err(err) => {
+                        tracing::warn!(path = %e.full.display(), "zip: buka gagal: {err}");
+                        continue; // entri dilewati (tak ada header entri yang ditulis)
+                    }
+                };
+                if zw.start_file(&e.zip_name, opts).is_err() {
+                    break 'zip; // penerima hilang / nama ganda
                 }
-            };
-            if zw.start_file(&e.zip_name, opts).is_err() {
-                return; // penerima hilang / nama ganda
+                if std::io::copy(&mut f, &mut zw).is_err() {
+                    break 'zip; // channel putus (client disconnect)
+                }
             }
-            if std::io::copy(&mut f, &mut zw).is_err() {
-                return; // channel putus (client disconnect)
-            }
+            let _ = zw.finish();
         }
-        let _ = zw.finish();
+        for t in &temps {
+            let _ = std::fs::remove_file(t);
+        }
     });
 
     let date = chrono::Utc::now().format("%Y-%m-%d");
