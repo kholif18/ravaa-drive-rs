@@ -617,3 +617,33 @@ async fn tokens_flow() {
         .collect();
     assert_eq!(ids, vec!["tk-new", "tk-null"]);
 }
+
+#[tokio::test]
+async fn avatar_resize_flow() {
+    let (db_path, pool) = tmp_db("resize").await;
+    insert_user(&pool, "a9", "a9@ravaa.local").await;
+    let app = build_app(AppState::new(
+        Arc::new(test_config(db_path.clone())),
+        pool.clone(),
+    ));
+    let t = login(&app, "a9@ravaa.local", "secret123").await;
+
+    // PNG asli 600x400 (dibuat dengan crate image) — harus ter-resize
+    // ke maks 256x256 dan tersimpan sebagai PNG di data/avatars/a9.png.
+    let img = image::ImageBuffer::from_pixel(600, 400, image::Rgba([200u8, 100, 50, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let (st, v) = multipart_req(&app, &t, "big.png", "image/png", png.into_inner()).await;
+    assert_eq!(st, StatusCode::OK, "upload avatar besar: {v}");
+
+    let stored = std::fs::read("data/avatars/a9.png").expect("file avatar tersimpan");
+    let decoded = image::load_from_memory(&stored).expect("avatar tersimpan bisa didecode");
+    assert_eq!(decoded.width(), 256, "lebar hasil resize");
+    assert!(
+        decoded.height() <= 256,
+        "tinggi hasil resize: {}",
+        decoded.height()
+    );
+}

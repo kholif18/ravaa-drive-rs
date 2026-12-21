@@ -377,6 +377,34 @@ async fn wopi_flow() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
     assert_eq!(v["error"], "Invalid access token");
 
+    // ── 5b. Token kedaluwarsa → 401 ──────────────────────────────────────
+    let wopi_secret = std::env::var("COLLABORA_WOPI_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ravaa-drive-wopi-secret-key".to_string());
+    let now_ts = chrono::Utc::now().timestamp();
+    let enc_key = jsonwebtoken::EncodingKey::from_secret(wopi_secret.as_bytes()).unwrap();
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &wopi::WopiClaims {
+            file_id: "file-docx".into(),
+            user_id: Some("owner-1".into()),
+            share_token: None,
+            exp: (now_ts - 3600) as u64,
+            iat: Some((now_ts - 7200) as u64),
+        },
+        &enc_key,
+    )
+    .unwrap();
+    let (st, v) = get_json(
+        &app,
+        &format!("/api/wopi/files/file-docx?access_token={expired}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "token kedaluwarsa: {v}");
+    assert_eq!(v["error"], "Invalid access token");
+
     // ── 6. File trashed → 404 ────────────────────────────────────────────
     let tok_trash = wopi::create_wopi_token(&state, "file-trash", Some("owner-1"), None).unwrap();
     let (st, v) = get_json(

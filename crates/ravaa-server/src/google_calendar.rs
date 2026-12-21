@@ -1044,4 +1044,54 @@ mod tests {
         let id2 = isolated_event_id("user456", "ev_abc");
         assert_ne!(id, id2);
     }
+
+    fn fields() -> GoogleEventFields {
+        GoogleEventFields {
+            title: "Rapat".into(),
+            description: Some("agenda".into()),
+            location: None,
+            start_at: "2026-12-28T10:00:00+07:00".into(),
+            end_at: Some("2026-12-28T10:30:00+07:00".into()),
+            all_day: false,
+            rrule: None,
+            alarms_minutes: vec![],
+        }
+    }
+
+    #[test]
+    fn event_body_timed_utc_with_timezone() {
+        let body = google_event_body(&fields());
+        assert_eq!(body["summary"], "Rapat");
+        // Waktu dinormalisasi ke UTC + timeZone eksplisit (wajib Google
+        // untuk event berulang — lihat push_event_create).
+        assert_eq!(body["start"]["dateTime"], "2026-12-28T03:00:00+00:00");
+        assert_eq!(body["start"]["timeZone"], "UTC");
+        assert_eq!(body["reminders"]["useDefault"], true);
+        assert!(body.get("recurrence").is_none());
+    }
+
+    #[test]
+    fn event_body_all_day_end_exclusive_and_recurrence() {
+        let mut f = fields();
+        f.all_day = true;
+        f.start_at = "2026-12-28T00:00:00+07:00".into();
+        f.end_at = Some("2026-12-28T23:59:00+07:00".into());
+        f.rrule = Some("FREQ=WEEKLY;COUNT=3".into());
+        f.alarms_minutes = vec![10, 1440];
+        let body = google_event_body(&f);
+        assert_eq!(body["start"]["date"], "2026-12-28");
+        // End all-day Google bersifat eksklusif → +1 hari dari tanggal akhir.
+        assert_eq!(body["end"]["date"], "2026-12-29");
+        assert_eq!(body["recurrence"][0], "RRULE:FREQ=WEEKLY;COUNT=3");
+        assert_eq!(body["reminders"]["useDefault"], false);
+        assert_eq!(body["reminders"]["overrides"][1]["minutes"], 1440);
+    }
+
+    #[test]
+    fn event_body_recurrence_prefix_kept() {
+        let mut f = fields();
+        f.rrule = Some("RRULE:FREQ=DAILY".into());
+        let body = google_event_body(&f);
+        assert_eq!(body["recurrence"][0], "RRULE:FREQ=DAILY");
+    }
 }

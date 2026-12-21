@@ -819,3 +819,156 @@ async fn shared_resolve_flow() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+/// GET mentah untuk endpoint unduhan (body biner, bukan JSON).
+async fn get_raw(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec();
+    (status, bytes)
+}
+
+#[tokio::test]
+async fn share_link_password_maxviews_revoked_flow() {
+    let db_path = std::env::temp_dir().join(format!(
+        "ravaa-drive-test-linkguard-{}.db",
+        std::process::id()
+    ));
+    for suf in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suf}", db_path.display()));
+    }
+    let pool = db::connect(&db_path).await.expect("buka db");
+    let hash = bcrypt::hash("secret123", 12).unwrap();
+    sqlx::query(
+        "INSERT INTO User (id, email, password, fullName, role, storageLimit, storageUsed, isActive, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind("owner-1")
+    .bind("owner@ravaa.local")
+    .bind(&hash)
+    .bind("Owner")
+    .bind("user")
+    .bind(5_368_709_120i64)
+    .bind(0i64)
+    .bind(true)
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert user");
+
+    // File fisik + baris File langsung (pola wopi_smoke).
+    let upload_dir = std::env::temp_dir().join("ravaa-test-uploads");
+    std::fs::create_dir_all(upload_dir.join("linkguard")).unwrap();
+    let content = b"isi rahasia link";
+    std::fs::write(upload_dir.join("linkguard/rahasia.txt"), content).unwrap();
+    sqlx::query(
+        "INSERT INTO File (id, name, filePath, fileSize, mimeType, ownerId, isTrashed, storageLocation, createdAt, updatedAt) \
+         VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
+    )
+    .bind("lg-file")
+    .bind("rahasia.txt")
+    .bind("linkguard/rahasia.txt")
+    .bind(content.len() as i64)
+    .bind("text/plain")
+    .bind("owner-1")
+    .bind(db::prisma_now())
+    .bind(db::prisma_now())
+    .execute(&pool)
+    .await
+    .expect("insert file");
+
+    let app = build_app(AppState::new(
+        Arc::new(test_config(db_path.clone())),
+        pool.clone(),
+    ));
+    let t1 = login(&app, "owner@ravaa.local", "secret123").await;
+
+    // Link + password (cost 10) + maxViews 2 via UPDATE langsung
+    // (POST /api/share lama mengabaikan field password — quirk).
+    let (st, v) = send_json(
+        &app,
+        "POST",
+        "/api/share",
+        Some(&t1),
+        serde_json::json!({ "fileId": "lg-file" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "create link: {v}");
+    let token = v["data"]["share"]["shareToken"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let share_id = v["data"]["share"]["id"].as_str().unwrap().to_string();
+    let pw_hash = bcrypt::hash("secret123", 10).unwrap();
+    sqlx::query("UPDATE Share SET passwordHash = ?, maxViews = 2, viewCount = 0 WHERE id = ?")
+        .bind(&pw_hash)
+        .bind(&share_id)
+        .execute(&pool)
+        .await
+        .expect("set password+maxViews");
+
+    let dl = |qs: &str| format!("/api/files/lg-file/download?token={token}{qs}");
+
+    // Tanpa password & password salah → 403 generik "Access denied"
+    // (handler unduhan menyembunyikan detail LinkError password).
+    let (st, body) = get_raw(&app, &dl("")).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "download tanpa password");
+    assert!(
+        String::from_utf8_lossy(&body).contains("Access denied"),
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let (st, _) = get_raw(&app, &dl("&password=salah")).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "download password salah");
+
+    // Password benar ×2 → 200 isi persis; ketiga → 410 limit tercapai.
+    for attempt in 1..=2 {
+        let (st, bytes) = get_raw(&app, &dl("&password=secret123")).await;
+        assert_eq!(st, StatusCode::OK, "download benar ke-{attempt}");
+        assert_eq!(bytes, content);
+    }
+    let (st, _) = get_raw(&app, &dl("&password=secret123")).await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "download ketiga harus ditolak (handler memetakan LinkError ke 403)"
+    );
+
+    // Revoke (soft) → unduhan 410 revoked walau password benar.
+    // (Hapus batas view dulu agar yang menembak adalah cek revoked.)
+    sqlx::query("UPDATE Share SET maxViews = NULL WHERE id = ?")
+        .bind(&share_id)
+        .execute(&pool)
+        .await
+        .expect("null maxViews");
+    let (st, _) = send_json(
+        &app,
+        "DELETE",
+        &format!("/api/share/{share_id}"),
+        Some(&t1),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "revoke: {st}");
+    let (st, body) = get_raw(&app, &dl("&password=secret123")).await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "download link revoked harus ditolak"
+    );
+    assert!(
+        String::from_utf8_lossy(&body).contains("Access denied"),
+        "body revoked: {}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let _ = std::fs::remove_file(&db_path);
+}
