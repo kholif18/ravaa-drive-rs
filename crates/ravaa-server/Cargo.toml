@@ -74,8 +74,9 @@ mime_guess = "2"
 hex = "0.4"
 dotenvy = "0.15"
 # clap: hanya dipakai di jalur `--features postgres` (src/migrate.rs) —
-# warning "unused dependency" saat build default memang terjadi (keliru).
-clap = { version = "4", features = ["derive", "env"] }
+# opsional agar build default SQLite tidak menariknya (dan tidak ada
+# warning "unused dependency").
+clap = { version = "4", features = ["derive", "env"], optional = true }
 # office: fetch discovery Collabora (server-side, ala fetch Next lama)
 # + parsing URL/percent-encode WOPISrc
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -105,4 +106,4 @@ utoipa = { version = "6.0.0", default-features = false, features = ["macros", "a
 [features]
 default = ["sqlite"]
 sqlite = ["sqlx/sqlite"]
-postgres = ["sqlite", "sqlx/postgres"]
+postgres = ["sqlite", "sqlx/postgres", "dep:clap"]

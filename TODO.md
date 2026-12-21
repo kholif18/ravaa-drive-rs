@@ -450,9 +450,9 @@
   `async-trait` & `ctor` dihapus (tidak dipakai — `db/backend.rs` ternyata
   file mati/tidak dimodulkan); `deadpool-postgres` & `tokio-postgres` juga
   dihapus (diaktifkan feature `postgres` tapi tidak dipakai kode — sqlx
-  membawa driver sendiri). **`clap` dipertahankan**: dipakai
-  `src/migrate.rs` di jalur `--features postgres` (warning "unused" saat
-  build default memang terjadi — sudah diberi komentar di Cargo.toml).
+  membawa driver sendiri). **`clap` dipertahankan** tapi kini
+  `optional` khusus feature `postgres` (dipakai `src/migrate.rs`) —
+  build default tidak lagi menariknya / tanpa warning unused.
 - [x] ~~**Baru**: belum ada CI~~ → **selesai 20 Des 2026**: `.github/workflows/ci.yml`
   dengan 3 job — `backend` (fmt + clippy `-D warnings` + test), `backend-postgres`
   (clippy & test `--features postgres`; `pg_smoke` auto-skip tanpa server PG),
