@@ -106,5 +106,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Unit test (vitest)
+        run: npm test
+
       - name: Build (tsc + vite)
         run: npm run build

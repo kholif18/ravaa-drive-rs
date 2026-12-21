@@ -310,7 +310,10 @@
 - Security tests (SQL injection, XSS, CSRF, auth bypass)
 
 **Implementation**:
-- [ ] Frontend: Vitest for unit tests, Playwright for E2E
+- [x] Frontend unit tests (Vitest) — **selesai 21 Des 2026**: 14 test
+      (`sort`, `utils`, roundtrip `vault-crypto` incl. berbagi RSA) via
+      `npm test`, jalan juga di CI job frontend
+- [ ] Playwright E2E browser tests
 - [ ] Backend: expand integration tests to cover edge cases (quota exceeded, concurrent uploads, etc.)
 - [ ] CI: run all tests on PR, fail on regression
 - [ ] Coverage target: 80%+ line coverage (current unknown, measure with `cargo tarpaulin`)
