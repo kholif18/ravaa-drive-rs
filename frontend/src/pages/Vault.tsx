@@ -616,6 +616,7 @@ export default function VaultPage() {
                   <input
                     type="file"
                     multiple
+                    data-testid="vault-file-input"
                     className="hidden"
                     disabled={busy !== null && !busy.startsWith("upload")}
                     onChange={(e) => {

@@ -10,3 +10,4 @@
 .env
 .env.postgres
 *.log
+e2e-data/

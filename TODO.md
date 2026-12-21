@@ -317,7 +317,11 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] Frontend unit tests (Vitest) — **selesai 21 Des 2026**: 14 test
       (`sort`, `utils`, roundtrip `vault-crypto` incl. berbagi RSA) via
       `npm test`, jalan juga di CI job frontend
-- [ ] Playwright E2E browser tests
+- [x] Playwright E2E browser tests — **selesai 21 Des 2026**: 5 test
+      Chromium headless lawan binary release + DB terisolasi
+      (`frontend/e2e/`: login, sidebar, buat folder, navigasi,
+      vault full-cycle setup→upload→lock→unlock→unduh terdekripsi);
+      job CI `e2e` menjalankannya
 - [ ] Backend: expand integration tests to cover edge cases (quota exceeded, concurrent uploads, etc.)
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
