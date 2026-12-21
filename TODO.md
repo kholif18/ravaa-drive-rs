@@ -165,8 +165,8 @@
   20 Des 2026 `ls` root + login KDE Wallet sukses; **21 Des 2026 siklus
   penuh lulus** (cp/cat/stat/mv/rm + nama spasi-unicode bersarang) —
   detail di bagian WebDAV Phase 2.
-  (CalDAV/CardDAV via Thunderbird/DAVx5 menyusul — klien belum ada di
-  lingkungan dev)
+  (Lanjutan: Thunderbird **dibatalkan user 21 Des 2026**; DAVx5 tetap
+  antre — butuh device Android.)
 - [x] Implementasi CardDAV `/carddav/` + tabel `Contact` + API `/api/contacts`
   - **Selesai 20 Des 2026**: skema `Contact` (migrasi `0003_contacts.sql`
     SQLite + PostgreSQL + Prisma `Contact`; kolom terurai + `vcard` utuh
