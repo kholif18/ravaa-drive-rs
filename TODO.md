@@ -54,6 +54,10 @@
   bersih; kasus tepi spasi + unicode + folder bersarang juga lulus.
   Jendela GUI Dolphin sendiri tidak digerakkan otomatis (tidak ada alat
   screenshot di sesi ini) — operasinya identik lewat KIO slave.
+  **GUI Dolphin manual dikonfirmasi user 21 Des 2026**: file
+  `Tes dari Dolphin.txt` dibuat dari Dolphin GUI dan terverifikasi ada
+  di Drive (21 byte, isi terbaca via API/WebDAV; PUT kosong pertama
+  Dolphin tersimpan sebagai versi awal di `FileVersion`).
 - [ ] Sisa klien GUI yang butuh mesin masing-masing: macOS Finder,
       Windows Explorer, Cyberduck; davfs2 (belum terpasang di mesin dev).
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
