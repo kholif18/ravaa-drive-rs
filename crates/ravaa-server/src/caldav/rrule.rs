@@ -454,6 +454,67 @@ pub fn expand(
     out
 }
 
+/// Seperti [`overlaps`], tetapi occurrence dalam `exdates` di-skip dan
+/// `rdates` ikut dihitung (EXDATE menang atas RDATE pada instant sama).
+pub fn overlaps_ex(
+    rule: &RRule,
+    dtstart: DateTime<FixedOffset>,
+    dur: TimeDelta,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    exdates: &[DateTime<Utc>],
+    rdates: &[DateTime<Utc>],
+) -> bool {
+    let dur = dur.max(TimeDelta::zero());
+    let from_u = from.unwrap_or(DateTime::<Utc>::MIN_UTC);
+    let to_u = to.unwrap_or(DateTime::<Utc>::MAX_UTC);
+    if to_u <= from_u {
+        return false;
+    }
+    // EXDATE daftarnya selalu berhingga → aturan tak berhingga tetap
+    // punya occurrence masa depan di luar daftar itu.
+    if rule.is_infinite() && to.is_none() {
+        return true;
+    }
+    let hit = |occ: DateTime<Utc>| occ < to_u && occ + dur > from_u && !exdates.contains(&occ);
+    if rdates.iter().any(|&r| hit(r)) {
+        return true;
+    }
+    for_each(rule, dtstart, to, hit)
+}
+
+/// Seperti [`expand`], dengan EXDATE di-skip dan RDATE digabung
+/// (terurut, tanpa duplikat, dipotong `cap`).
+pub fn expand_ex(
+    rule: &RRule,
+    dtstart: DateTime<FixedOffset>,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    exdates: &[DateTime<Utc>],
+    rdates: &[DateTime<Utc>],
+    cap: usize,
+) -> Vec<DateTime<Utc>> {
+    let from_u = from.unwrap_or(DateTime::<Utc>::MIN_UTC);
+    let to_u = to.unwrap_or(DateTime::<Utc>::MAX_UTC);
+    let mut out: Vec<DateTime<Utc>> = Vec::new();
+    for_each(rule, dtstart, to, |occ| {
+        if occ < from_u || exdates.contains(&occ) {
+            return false;
+        }
+        out.push(occ);
+        out.len() >= cap
+    });
+    for &r in rdates {
+        if r >= from_u && r < to_u && !exdates.contains(&r) && !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out.truncate(cap);
+    out
+}
+
 // ── Test ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -501,6 +562,69 @@ mod tests {
         assert!(parse("FREQ=DAILY;INTERVAL=0").is_none());
         assert!(parse("BYDAY=MO").is_none()); // tanpa FREQ
         assert!(parse("bukan rrule").is_none());
+    }
+
+    #[test]
+    fn exdate_skips_and_rdate_adds() {
+        let rule = p("FREQ=WEEKLY;COUNT=4");
+        // DTSTART Senin 2026-01-05 10:00 +07 → occurrence UTC 03:00.
+        let ex = [DateTime::parse_from_rfc3339("2026-01-12T03:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc)];
+        let rd = [
+            DateTime::parse_from_rfc3339("2026-01-14T03:00:00+00:00")
+                .unwrap()
+                .with_timezone(&Utc),
+            // RDATE yang sama dengan EXDATE → EXDATE menang, tidak masuk.
+            ex[0],
+        ];
+        let got = expand_ex(
+            &rule,
+            dtstart(),
+            Some(
+                DateTime::parse_from_rfc3339("2026-01-01T00:00:00+00:00")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            ),
+            Some(
+                DateTime::parse_from_rfc3339("2026-02-01T00:00:00+00:00")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            ),
+            &ex,
+            &rd,
+            10,
+        )
+        .iter()
+        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+        .collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            vec![
+                "2026-01-05 03:00",
+                "2026-01-14 03:00",
+                "2026-01-19 03:00",
+                "2026-01-26 03:00"
+            ]
+        );
+        // overlaps_ex: jendela hanya berisi occurrence ter-EXDATE → false.
+        assert!(!overlaps_ex(
+            &rule,
+            dtstart(),
+            TimeDelta::minutes(30),
+            Some(
+                DateTime::parse_from_rfc3339("2026-01-12T00:00:00+00:00")
+                    .unwrap()
+                    .with_timezone(&Utc)
+            ),
+            Some(
+                DateTime::parse_from_rfc3339("2026-01-13T00:00:00+00:00")
+                    .unwrap()
+                    .with_timezone(&Utc)
+            ),
+            &ex,
+            &[],
+        ));
     }
 
     #[test]

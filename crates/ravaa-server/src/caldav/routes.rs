@@ -40,9 +40,9 @@ mod q {
         "SELECT id, name, description, color, ctag FROM Calendar WHERE id = ? AND ownerId = ?";
     pub const SELECT_EVENTS: &str =
         "SELECT id, uid, title, description, location, startAt, endAt, \
-         allDay, rrule, alarms, status, etag, updatedAt FROM CalendarEvent WHERE calendarId = ?";
+         allDay, rrule, alarms, status, etag, ics, updatedAt FROM CalendarEvent WHERE calendarId = ?";
     pub const SELECT_EVENT: &str = "SELECT id, uid, title, description, location, startAt, endAt, \
-         allDay, rrule, alarms, status, etag, updatedAt FROM CalendarEvent \
+         allDay, rrule, alarms, status, etag, ics, updatedAt FROM CalendarEvent \
          WHERE id = ? AND calendarId = ?";
     pub const INSERT_EVENT: &str = "INSERT INTO CalendarEvent (id, calendarId, uid, etag, ics, \
          title, description, location, startAt, endAt, allDay, rrule, alarms, attendees, status, \
@@ -65,10 +65,10 @@ mod q {
          \"ctag\" FROM \"Calendar\" WHERE \"id\" = $1 AND \"ownerId\" = $2";
     pub const SELECT_EVENTS: &str = "SELECT \"id\", \"uid\", \"title\", \"description\", \
          \"location\", \"startAt\", \"endAt\", \"allDay\", \"rrule\", \"alarms\", \"status\", \
-         \"etag\", \"updatedAt\" FROM \"CalendarEvent\" WHERE \"calendarId\" = $1";
+         \"etag\", \"ics\", \"updatedAt\" FROM \"CalendarEvent\" WHERE \"calendarId\" = $1";
     pub const SELECT_EVENT: &str = "SELECT \"id\", \"uid\", \"title\", \"description\", \
          \"location\", \"startAt\", \"endAt\", \"allDay\", \"rrule\", \"alarms\", \"status\", \
-         \"etag\", \"updatedAt\" FROM \"CalendarEvent\" \
+         \"etag\", \"ics\", \"updatedAt\" FROM \"CalendarEvent\" \
          WHERE \"id\" = $1 AND \"calendarId\" = $2";
     pub const INSERT_EVENT: &str = "INSERT INTO \"CalendarEvent\" (\"id\", \"calendarId\", \
          \"uid\", \"etag\", \"ics\", \"title\", \"description\", \"location\", \"startAt\", \
@@ -111,6 +111,9 @@ struct EventRow {
     alarms: String,
     status: String,
     etag: Option<String>,
+    /// ICS mentah tersimpan (sumber EXDATE/RDATE — kolom terurai tidak
+    /// punya tempat untuk keduanya).
+    ics: Option<String>,
     updated_at: String,
 }
 
@@ -122,6 +125,7 @@ impl EventRow {
             .iter()
             .filter_map(|a| a.get("minutes").and_then(|m| m.as_i64()))
             .collect();
+        let parsed = self.ics.as_deref().and_then(ics::parse_ics);
         ics::VEvent {
             uid: self.uid.clone(),
             summary: self.title.clone(),
@@ -131,6 +135,14 @@ impl EventRow {
             end: self.end_at.clone(),
             all_day: self.all_day,
             rrule: self.rrule.clone(),
+            exdates: parsed
+                .as_ref()
+                .map(|p| p.exdates.clone())
+                .unwrap_or_default(),
+            rdates: parsed
+                .as_ref()
+                .map(|p| p.rdates.clone())
+                .unwrap_or_default(),
             alarms,
             status: self.status.clone(),
         }
@@ -167,6 +179,7 @@ async fn fetch_events(state: &AppState, cal_id: &str) -> Result<Vec<EventRow>, s
             alarms: r.get("alarms"),
             status: r.get("status"),
             etag: r.get("etag"),
+            ics: r.get("ics"),
             updated_at: r.get("updatedAt"),
         })
         .collect())
@@ -195,6 +208,7 @@ async fn fetch_event(
         alarms: r.get("alarms"),
         status: r.get("status"),
         etag: r.get("etag"),
+        ics: r.get("ics"),
         updated_at: r.get("updatedAt"),
     }))
 }
@@ -688,7 +702,21 @@ fn in_range(e: &EventRow, start: &Option<DateTime<Utc>>, end: &Option<DateTime<U
 
     if let Some(rr) = e.rrule.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         if let Some(rule) = rrule::parse(rr) {
-            return rrule::overlaps(&rule, s_off, en - s, *start, *end);
+            // EXDATE/RDATE dibaca dari ICS mentah tersimpan.
+            let to_utc = |list: &[String]| -> Vec<DateTime<Utc>> {
+                list.iter()
+                    .filter_map(|v| {
+                        DateTime::parse_from_rfc3339(v)
+                            .ok()
+                            .map(|d| d.with_timezone(&Utc))
+                    })
+                    .collect()
+            };
+            let (exdates, rdates) = match e.ics.as_deref().and_then(ics::parse_ics) {
+                Some(p) => (to_utc(&p.exdates), to_utc(&p.rdates)),
+                None => (Vec::new(), Vec::new()),
+            };
+            return rrule::overlaps_ex(&rule, s_off, en - s, *start, *end, &exdates, &rdates);
         }
     }
 

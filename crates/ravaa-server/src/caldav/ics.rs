@@ -25,6 +25,10 @@ pub struct VEvent {
     pub end: Option<String>,
     pub all_day: bool,
     pub rrule: Option<String>,
+    /// Occurrence yang dikecualikan (EXDATE, RFC3339) — di-skip ekspansi.
+    pub exdates: Vec<String>,
+    /// Occurrence tambahan di luar RRULE (RDATE, RFC3339).
+    pub rdates: Vec<String>,
     /// Offset pengingat dalam menit sebelum mulai (dari VALARM TRIGGER)
     pub alarms: Vec<i64>,
     pub status: String,
@@ -141,6 +145,15 @@ fn vevent_str(e: &VEvent) -> String {
     if let Some(r) = &e.rrule {
         if !r.is_empty() {
             lines.push(format!("RRULE:{r}"));
+        }
+    }
+    for (name, list) in [("EXDATE", &e.exdates), ("RDATE", &e.rdates)] {
+        for v in list {
+            match fmt_dt(v, e.all_day) {
+                Some(s) if e.all_day => lines.push(format!("{name};VALUE=DATE:{s}")),
+                Some(s) => lines.push(format!("{name}:{s}")),
+                None => lines.push(format!("{name}:{v}")),
+            }
         }
     }
     if !e.status.is_empty() {
@@ -347,6 +360,22 @@ pub fn parse_ics(body: &str) -> Option<VEvent> {
             "DESCRIPTION" => ev.description = Some(ics_unescape(value)),
             "LOCATION" => ev.location = Some(ics_unescape(value)),
             "RRULE" => ev.rrule = Some(value.trim().to_string()),
+            // EXDATE/RDATE boleh multi-nilai (koma) dan/atau multi-baris;
+            // tiap nilai diparse seperti DTSTART (hormati TZID/VALUE=DATE).
+            "EXDATE" => {
+                for part in value.split(',') {
+                    if let Some((iso, _)) = parse_dt(part.trim(), tzid) {
+                        ev.exdates.push(iso);
+                    }
+                }
+            }
+            "RDATE" => {
+                for part in value.split(',') {
+                    if let Some((iso, _)) = parse_dt(part.trim(), tzid) {
+                        ev.rdates.push(iso);
+                    }
+                }
+            }
             "STATUS" => ev.status = value.trim().to_string(),
             "DTSTART" => {
                 if let Some((iso, all_day)) = parse_dt(value, tzid) {
@@ -397,6 +426,8 @@ mod tests {
             end: Some("2026-12-22T03:00:00+00:00".into()),
             all_day: false,
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".into()),
+            exdates: vec!["2026-12-29T02:00:00+00:00".into()],
+            rdates: vec!["2026-12-31T02:00:00+00:00".into()],
             alarms: vec![10, 1440],
             status: "CONFIRMED".into(),
         }
@@ -413,6 +444,23 @@ mod tests {
         assert_eq!(parsed.start, "2026-12-22T02:00:00+00:00");
         assert_eq!(parsed.rrule.as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
         assert_eq!(parsed.alarms, vec![10, 1440]);
+    }
+
+    #[test]
+    fn parse_exdate_rdate_and_roundtrip() {
+        let raw = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u1\r\nDTSTART:20260105T100000Z\r\nDTEND:20260105T110000Z\r\nSUMMARY:Rapat\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20260112T100000Z,20260119T100000Z\r\nRDATE:20260114T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
+        let ev = parse_ics(raw).expect("parse");
+        assert_eq!(ev.exdates.len(), 2);
+        assert_eq!(ev.rdates.len(), 1);
+        let out = crate::caldav::ics::to_ics(&[ev]);
+        assert!(
+            out.contains("EXDATE:20260112T100000Z"),
+            "EXDATE keluar: {out}"
+        );
+        assert!(
+            out.contains("RDATE:20260114T100000Z"),
+            "RDATE keluar: {out}"
+        );
     }
 
     #[test]
