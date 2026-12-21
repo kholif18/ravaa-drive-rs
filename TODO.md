@@ -13,6 +13,8 @@
 > `cargo llvm-cov --tests`) dan fixture test in-memory bersama selesai —
 > lihat Phase 5 & Known Issues. Gate: `cargo test` **142 passed / 0 failed**,
 > clippy bersih untuk build default DAN `--features postgres`.
+> Batch coverage lanjutan hari yang sama (recent/share_link/create/
+> bytes/wopi/office): total **81,58%**, gate **147 passed / 0 failed**.
 
 ---
 
@@ -393,9 +395,16 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       lama sudah hilang; sisa = cabang S3/fallback fir).
       Tetap rendah wajar: `google_calendar.rs` 30,59% (sisa besar butuh
       OAuth/Google nyata), `main.rs`/`migrate.rs` 0% (entrypoint/
-      subcommand). Modul terendah berikutnya bila mau lanjut:
-      `recent.rs` 63,83%, `share_link.rs` 64,84%, `webdav/path.rs` 66,47%,
-      `wopi.rs` 66,60%, `office.rs` 66,67%.
+      subcommand). Batch lanjutan 22 Des 2026 (`recent_edge_smoke`,
+      `share_link_edge_smoke`, `files_create_bytes_smoke`,
+      `office_wopi_edge_smoke`) → total **81,58%**; modul sasaran:
+      recent 63,83%→90,43%, share_link 64,84%→83,88%,
+      create 66,67%→85,71%, bytes 68,54%→87,54%,
+      wopi 66,60%→83,96%, office 66,67%→92,73%.
+      Modul terendah berikutnya bila mau lanjut: `webdav/path.rs` 66,47%,
+      `admin/tokens.rs` 67,82%, `js.rs` 68,48%,
+      `files/routes/bulk_download.rs` 69,61%, `admin/plugins.rs` 70,99%,
+      `admin/users.rs` 71,58%, `files/routes/chunk.rs` 71,61%.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
 

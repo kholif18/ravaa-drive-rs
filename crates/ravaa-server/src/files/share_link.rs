@@ -30,6 +30,7 @@ pub fn hash_link_password(password: &str) -> String {
 }
 
 /// Hasil `validateLinkAccess`.
+#[derive(Debug)]
 pub struct LinkAccess {
     pub share: ShareRow,
 }
@@ -208,6 +209,7 @@ pub async fn validate_link_access(
 }
 
 /// Hasil `resolveFolderToken`.
+#[derive(Debug)]
 pub struct FolderTokenAccess {
     pub owner_user_id: String,
     pub permission: String, // "view" | "edit"
