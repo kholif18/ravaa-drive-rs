@@ -84,6 +84,18 @@ pub async fn login(
 
     let window = Duration::from_secs(state.config.login_lockout_minutes as u64 * 60);
     let lock = window;
+    // Lockout per-email (lama) + per-IP (baru): ambang IP = 4× lipat
+    // ambang email (min. 20) — menyaring credential stuffing lintas akun
+    // tanpa mengunci pengguna sah di balik NAT yang sama terlalu cepat.
+    let ip_key = format!("ip:{}", crate::auth::client_ip(&headers));
+    let max_ip = (state.config.max_login_attempts * 4).max(20);
+    if !state.login_attempts.allowed(&ip_key, window) {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "success": false, "error": "Terlalu banyak percobaan login. Coba lagi nanti.", "field": "email" })),
+        )
+            .into_response());
+    }
     if !state.login_attempts.allowed(&email, window) {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
@@ -100,6 +112,9 @@ pub async fn login(
     let row = match row {
         Some(r) => r,
         None => {
+            state
+                .login_attempts
+                .record_failure(&ip_key, max_ip, window, lock);
             return Ok((
                 StatusCode::UNAUTHORIZED,
                 Json(
@@ -116,6 +131,9 @@ pub async fn login(
     #[cfg(not(feature = "postgres"))]
     let is_active_col = "isActive";
     if !row.get::<bool, _>(is_active_col) {
+        state
+            .login_attempts
+            .record_failure(&ip_key, max_ip, window, lock);
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": "Akun dinonaktifkan, hubungi admin", "field": "email" })),
@@ -130,6 +148,9 @@ pub async fn login(
         state
             .login_attempts
             .record_failure(&email, state.config.max_login_attempts, window, lock);
+        state
+            .login_attempts
+            .record_failure(&ip_key, max_ip, window, lock);
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Password salah", "field": "password" })),
@@ -345,6 +366,7 @@ pub struct MobileLoginBody {
 )]
 pub async fn mobile_login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<MobileLoginBody>,
 ) -> ApiResult<Response> {
     use base64::Engine;
@@ -373,6 +395,16 @@ pub async fn mobile_login(
     }
 
     let window = Duration::from_secs(state.config.login_lockout_minutes as u64 * 60);
+    // Lockout per-IP sama seperti login web (ambang 4× ambang email).
+    let ip_key = format!("ip:{}", crate::auth::client_ip(&headers));
+    let max_ip = (state.config.max_login_attempts * 4).max(20);
+    if !state.login_attempts.allowed(&ip_key, window) {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "success": false, "error": "Terlalu banyak percobaan login. Coba lagi nanti." })),
+        )
+            .into_response());
+    }
     if !state.login_attempts.allowed(&email, window) {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
@@ -396,7 +428,12 @@ pub async fn mobile_login(
 
     let row = match row {
         Some(r) if r.get::<bool, _>("isActive") => r,
-        _ => return Ok(bad_credentials()),
+        _ => {
+            state
+                .login_attempts
+                .record_failure(&ip_key, max_ip, window, window);
+            return Ok(bad_credentials());
+        }
     };
 
     let hash: String = row.get("password");
@@ -407,6 +444,9 @@ pub async fn mobile_login(
             window,
             window,
         );
+        state
+            .login_attempts
+            .record_failure(&ip_key, max_ip, window, window);
         return Ok(bad_credentials());
     }
     state.login_attempts.reset(&email);

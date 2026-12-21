@@ -272,6 +272,30 @@ pub fn extract_token_from_headers(headers: &axum::http::HeaderMap) -> Option<Str
     }
 }
 
+/// IP klien untuk rate-limit login per-IP: entri pertama
+/// `x-forwarded-for`, lalu `x-real-ip`, selain itu `"direct"`.
+/// Kepercayaan pada header forwarded mengikuti pola deployment yang
+/// sudah ada (`cookie_secure` membaca `x-forwarded-proto`).
+pub fn client_ip(headers: &axum::http::HeaderMap) -> String {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff
+            .split(',')
+            .next()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            return first.to_string();
+        }
+    }
+    if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        let real = real.trim();
+        if !real.is_empty() {
+            return real.to_string();
+        }
+    }
+    "direct".to_string()
+}
+
 /// Resolusi sesi dari header saja (tanpa guard) — `None` bila belum login.
 pub async fn user_from_headers(
     state: &AppState,
