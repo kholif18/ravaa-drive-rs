@@ -1,6 +1,8 @@
 # Ravaa-Drive (Rust) — Home Server (mini PC, 1 app container + Collabora)
-# Image dari Docker Hub: kholif18/ravaa-drive-rs:latest (build di PC dev,
-# tinggal pull di mini PC — RAM kecil, jangan build di sana).
+# Image dari Docker Hub: kholif18/ravaa-drive-rs:latest (build di PC dev
+# dengan `docker build -t kholif18/ravaa-drive-rs:latest .` — varian
+# default SQLite — lalu push/pull di mini PC; RAM kecil, jangan build
+# di sana). JWT_SECRET wajib diisi di .env (min. 32 karakter).
 # Jalankan: docker compose -f docker-compose.home.yml up -d
 #
 # Beda dengan versi Node lama:
