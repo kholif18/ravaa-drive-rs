@@ -332,7 +332,7 @@ pub async fn google_callback(
 
     #[cfg(not(feature = "postgres"))]
     sqlx::query(
-        "INSERT INTO CalendarConnection (id, ownerId, provider, accountEmail, accessToken, refreshToken, expiresAt, scope, createdAt, updatedAt) VALUES (?, ?, 'google', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(ownerId, provider) DO UPDATE SET accountEmail=COALESCE(excluded.accountEmail, accountEmail), accessToken=excluded.accessToken, refreshToken=COALESCE(excluded.refreshToken, refreshToken), expiresAt=excluded.expiresAt, scope=excluded.scope, updatedAt=excluded.updatedAt"
+        "INSERT INTO CalendarConnection (id, ownerId, provider, accountEmail, accessToken, refreshToken, expiresAt, scope, createdAt, updatedAt) VALUES (?, ?, 'google', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(ownerId, provider) DO UPDATE SET accountEmail=COALESCE(excluded.accountEmail, accountEmail), accessToken=excluded.accessToken, refreshToken=COALESCE(excluded.refreshToken, refreshToken), expiresAt=excluded.expiresAt, scope=excluded.scope, updatedAt=excluded.updatedAt"
     )
     .bind(&id).bind(&state_claim.user_id).bind(account_email.as_deref()).bind(access_token).bind(refresh_token).bind(expires_at.to_string()).bind(scope).bind(&now).bind(&now)
     .execute(&state.db).await.map_err(ApiError::Sqlx)?;
