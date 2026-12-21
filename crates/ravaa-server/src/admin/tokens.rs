@@ -328,3 +328,17 @@ fn parse_js_date_str(s: &str) -> Option<i64> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::base64url;
+
+    #[test]
+    fn base64url_chunk_lengths() {
+        assert_eq!(base64url(&[]), "");
+        assert_eq!(base64url(&[0xFF]), "_w", "1 byte → 2 char tanpa padding");
+        assert_eq!(base64url(&[0xFF, 0xFF]), "__8", "2 byte → 3 char");
+        assert_eq!(base64url(&[0, 0, 0]), "AAAA", "3 byte → 4 char");
+        assert_eq!(base64url(b"hello"), "aGVsbG8", "vektor umum base64url");
+    }
+}

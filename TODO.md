@@ -15,6 +15,8 @@
 > clippy bersih untuk build default DAN `--features postgres`.
 > Batch coverage lanjutan hari yang sama (recent/share_link/create/
 > bytes/wopi/office): total **81,58%**, gate **147 passed / 0 failed**.
+> Batch 3 (webdav/path, admin/tokens, js, bulk_download, chunk):
+> total **82,71%**, gate **160 passed / 0 failed**.
 
 ---
 
@@ -401,10 +403,16 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       recent 63,83%→90,43%, share_link 64,84%→83,88%,
       create 66,67%→85,71%, bytes 68,54%→87,54%,
       wopi 66,60%→83,96%, office 66,67%→92,73%.
-      Modul terendah berikutnya bila mau lanjut: `webdav/path.rs` 66,47%,
-      `admin/tokens.rs` 67,82%, `js.rs` 68,48%,
-      `files/routes/bulk_download.rs` 69,61%, `admin/plugins.rs` 70,99%,
-      `admin/users.rs` 71,58%, `files/routes/chunk.rs` 71,61%.
+      Batch 3 (22 Des 2026; `webdav_path_edge_smoke`,
+      `admin_tokens_edge_smoke`, unit test `js.rs` + `tokens::base64url`,
+      `chunk_edge_smoke`, `bulk_download_edge_smoke`) → total
+      **82,71%**; modul sasaran: webdav/path 66,47%→92,81%,
+      admin/tokens 67,82%→86,12%, js 68,48%→97,93%,
+      bulk_download 69,61%→83,75%, chunk 71,61%→89,41%.
+      Modul terendah berikutnya bila mau lanjut: `admin/plugins.rs`
+      70,99%, `admin/users.rs` 71,58%, `files/routes/search.rs` 72,09%,
+      `profile.rs` 72,20%, `auth/mod.rs` 75,00%, `user.rs` 75,00%,
+      `todos.rs` 75,30%, `files/routes/comments.rs` 75,44%.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
 
