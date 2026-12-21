@@ -76,6 +76,7 @@ export default function MySharesPage() {
   const [expiryShare, setExpiryShare] = useState<Share | null>(null);
   const [expiryDate, setExpiryDate] = useState("");
   const [revokeShare, setRevokeShare] = useState<Share | null>(null);
+  const [tab, setTab] = useState<"active" | "revoked">("active");
 
   const fetchUser = useCallback(async () => {
     try {
@@ -86,7 +87,8 @@ export default function MySharesPage() {
 
   const fetchShares = useCallback(async () => {
     try {
-      const res = await getJson<{ data: { shares: Share[] } }>("/api/share?scope=mine");
+      const scope = tab === "active" ? "mine" : "mine-revoked";
+      const res = await getJson<{ data: { shares: Share[] } }>(`/api/share?scope=${scope}`);
       setShares(res?.data.shares ?? []);
       setError(null);
     } catch (e) {
@@ -94,7 +96,7 @@ export default function MySharesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [tab]);
 
   useEffect(() => {
     void fetchUser();
@@ -193,6 +195,35 @@ export default function MySharesPage() {
             Everything you have shared with other people, groups, or public links.
           </p>
 
+          <div
+            className={cn(
+              "inline-flex rounded-lg border p-0.5 mb-4",
+              isDark ? "border-white/10 bg-[#141414]" : "border-slate-300 bg-white"
+            )}
+          >
+            {(
+              [
+                ["active", "Active"],
+                ["revoked", "Revoked"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                onClick={() => setTab(value)}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-sm",
+                  tab === value
+                    ? "bg-blue-500 text-white"
+                    : isDark
+                      ? "text-zinc-400 hover:text-zinc-100"
+                      : "text-slate-500 hover:text-slate-800"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {error && (
             <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
               {error}
@@ -214,8 +245,12 @@ export default function MySharesPage() {
           ) : shares.length === 0 ? (
             <EmptyState
               icon={<Share2 className="w-12 h-12" />}
-              title="No shares yet"
-              description="Files and folders you share will appear here"
+              title={tab === "active" ? "No active shares" : "No revoked shares"}
+              description={
+                tab === "active"
+                  ? "Files and folders you share will appear here"
+                  : "Shares you have revoked will appear here as history"
+              }
             />
           ) : (
             <div className="space-y-2">
@@ -339,7 +374,7 @@ export default function MySharesPage() {
                           )}
                         </button>
                       )}
-                      {share.item && !revoked && (
+                      {share.item && (
                         <button
                           onClick={() =>
                             setDialogItem({ id: share.item!.id, type: share.item!.type, name: share.item!.name })
@@ -348,25 +383,27 @@ export default function MySharesPage() {
                             "p-2 rounded-lg",
                             isDark ? "text-zinc-400 hover:bg-[#232323]" : "text-slate-500 hover:bg-slate-100"
                           )}
-                          title="Manage who this is shared with"
+                          title={
+                            revoked
+                              ? "Share again (creates a new share — revoked ones cannot be revived)"
+                              : "Manage who this is shared with"
+                          }
                         >
                           <Share2 className="w-4 h-4" />
                         </button>
                       )}
-                      {!revoked && (
-                        <button
-                          onClick={() => setRevokeShare(share)}
-                          className={cn(
-                            "p-2 rounded-lg",
-                            isDark
-                              ? "text-zinc-400 hover:bg-red-500/10 hover:text-red-400"
-                              : "text-slate-500 hover:bg-red-50 hover:text-red-500"
-                          )}
-                          title="Revoke share"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      <button
+                        onClick={() => setRevokeShare(share)}
+                        className={cn(
+                          "p-2 rounded-lg",
+                          isDark
+                            ? "text-zinc-400 hover:bg-red-500/10 hover:text-red-400"
+                            : "text-slate-500 hover:bg-red-50 hover:text-red-500"
+                        )}
+                        title={revoked ? "Hapus permanen dari riwayat" : "Revoke share"}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 );
@@ -446,14 +483,16 @@ export default function MySharesPage() {
       {revokeShare && (
         <Modal onClose={() => setRevokeShare(null)} size="sm">
           <ModalHeader
-            title="Revoke this share?"
+            title={revokeShare.revokedAt ? "Hapus permanen?" : "Revoke this share?"}
             subtitle={revokeShare.item?.name}
             onClose={() => setRevokeShare(null)}
             icon={<Send className="w-4 h-4" />}
           />
           <ModalBody>
             <p className={cn("px-4 py-4 text-sm", isDark ? "text-zinc-400" : "text-slate-600")}>
-              Access will be removed immediately. This cannot be undone — share the item again to restore access.
+              {revokeShare.revokedAt
+                ? "Share ini sudah dicabut dan hanya tersisa sebagai riwayat. Hapus permanen dari daftar?"
+                : "Access will be removed immediately. This cannot be undone — share the item again (a new share) to restore access."}
             </p>
           </ModalBody>
           <ModalFooter>
@@ -473,7 +512,7 @@ export default function MySharesPage() {
               onClick={() => void handleRevoke(revokeShare)}
               className="px-3 py-1.5 rounded-lg text-sm bg-red-500 hover:bg-red-600 text-white disabled:opacity-50"
             >
-              Revoke
+              {revokeShare.revokedAt ? "Hapus Permanen" : "Revoke"}
             </button>
           </ModalFooter>
         </Modal>

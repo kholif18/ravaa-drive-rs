@@ -586,10 +586,21 @@ pub async fn list(
     match scope {
         "mine" => {
             binds.push(user.id.clone());
+            // Tab Aktif di My Shares: yang sudah direvoke disembunyikan
+            // (link di-revoke secara soft → barisnya masih ada).
             sql.push_str(if pg {
-                "\"sharedById\" = $1"
+                "\"sharedById\" = $1 AND \"revokedAt\" IS NULL"
             } else {
-                "sharedById = ?"
+                "sharedById = ? AND revokedAt IS NULL"
+            });
+        }
+        "mine-revoked" => {
+            binds.push(user.id.clone());
+            // Tab Revoked di My Shares: khusus riwayat yang sudah dicabut.
+            sql.push_str(if pg {
+                "\"sharedById\" = $1 AND \"revokedAt\" IS NOT NULL"
+            } else {
+                "sharedById = ? AND revokedAt IS NOT NULL"
             });
         }
         "with-me" => {
@@ -659,7 +670,7 @@ pub struct ListQuery {
     folder_id: Option<String>,
     #[serde(rename = "noteId")]
     note_id: Option<String>,
-    /// Arah list: `mine` | `with-me` (kosong = perilaku lama campuran).
+    /// Arah list: `mine` (aktif) | `mine-revoked` | `with-me` (kosong = lama).
     scope: Option<String>,
 }
 
@@ -974,10 +985,11 @@ pub async fn remove(
     Extension(user): Extension<AuthUser>,
     Path(share_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"sharedById\", \"visibility\", \"shareToken\", \"sharedWithId\" FROM \"Share\" WHERE \"id\" = $1"
+    let pg = cfg!(feature = "postgres");
+    let row = sqlx::query(if pg {
+        "SELECT \"sharedById\", \"visibility\", \"shareToken\", \"sharedWithId\", \"revokedAt\" FROM \"Share\" WHERE \"id\" = $1"
     } else {
-        "SELECT sharedById, visibility, shareToken, sharedWithId FROM Share WHERE id = ?"
+        "SELECT sharedById, visibility, shareToken, sharedWithId, revokedAt FROM Share WHERE id = ?"
     })
     .bind(&share_id)
     .fetch_optional(&state.db)
@@ -988,6 +1000,31 @@ pub async fn remove(
     };
     if row.get::<String, _>("sharedById") != user.id {
         return Err(ApiError::forbidden("Access denied"));
+    }
+
+    // Sudah direvoke sebelumnya (tab Revoked di My Shares): DELETE lagi
+    // berarti hapus permanen dari riwayat — baris benar-benar dibuang.
+    // (Masih satu jalur autentikasi pemilik; respons tetap tanpa data.)
+    let already_revoked = if pg {
+        row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("revokedAt")
+            .map(|v| v.is_some())
+            .unwrap_or(false)
+    } else {
+        row.try_get::<Option<String>, _>("revokedAt")
+            .map(|v| v.is_some())
+            .unwrap_or(false)
+    };
+    if already_revoked {
+        sqlx::query(if pg {
+            "DELETE FROM \"Share\" WHERE \"id\" = $1"
+        } else {
+            "DELETE FROM Share WHERE id = ?"
+        })
+        .bind(&share_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::Sqlx)?;
+        return Ok(Json(json!({ "success": true })));
     }
 
     let visibility = row.get::<String, _>("visibility");

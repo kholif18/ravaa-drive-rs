@@ -394,6 +394,23 @@ async fn my_shares_flow() {
     .await;
     assert_eq!(st, StatusCode::CONFLICT);
 
+    // Setelah revoke, link hilang dari My Shares (scope=mine); direct +
+    // grup tetap ada (2).
+    let (st, v) = get_json(&app, "/api/share?scope=mine", &t_owner).await;
+    assert_eq!(st, StatusCode::OK);
+    let mine = v["data"]["shares"].as_array().expect("shares");
+    assert_eq!(mine.len(), 2, "link revoked hilang dari mine: {v}");
+    assert!(mine.iter().all(|s| s["id"] != link_id));
+    // Tab Revoked: hanya link yang sudah dicabut.
+    let (st, v) = get_json(&app, "/api/share?scope=mine-revoked", &t_owner).await;
+    assert_eq!(st, StatusCode::OK);
+    let revoked = v["data"]["shares"].as_array().expect("revoked shares");
+    assert_eq!(revoked.len(), 1, "mine-revoked: {v}");
+    assert_eq!(revoked[0]["id"], link_id);
+    assert!(revoked[0]["revokedAt"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+
     // Shared with me (guest): file direct + folder via GRUP, keduanya
     // membawa enrichment share.sharedBy + permission.
     let (st, v) = get_json(&app, "/api/files/shared", &t_guest).await;
@@ -491,4 +508,32 @@ async fn my_shares_flow() {
         .filter_map(|t| t.as_str())
         .collect();
     assert_eq!(sf2_types, vec!["link"]);
+
+    // DELETE kedua pada share yang sudah revoked = hapus permanen dari
+    // riwayat (tab Revoked kosong lagi); PATCH tetap tidak bisa menghidupkan.
+    let (st, _) = send_json(
+        &app,
+        "DELETE",
+        &format!("/api/share/{link_id}"),
+        &t_owner,
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, v) = get_json(&app, "/api/share?scope=mine-revoked", &t_owner).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["data"]["shares"].as_array().unwrap().len(), 0);
+    let (st, _) = send_json(
+        &app,
+        "PATCH",
+        &format!("/api/share/{link_id}"),
+        &t_owner,
+        serde_json::json!({ "permission": "edit" }),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::NOT_FOUND,
+        "share yang sudah dihapus permanen tidak bisa dihidupkan"
+    );
 }
