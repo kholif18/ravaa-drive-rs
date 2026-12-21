@@ -107,21 +107,18 @@ async fn stream_body_to_file(body: Body, path: &StdPath) -> Result<i64, std::io:
 /// koneksi di-reset di tengah jalan dan klien gagal total
 /// ("An unexpected error (0)...") alih-alih membaca 401 lalu retry
 /// dengan kredensial. File kecil tidak terpengaruh karena body-nya
-/// keburu habis terkirim ke buffer socket. Dibatasi 64 MiB supaya
-/// body raksasa tak-auth tetap diputus.
+/// keburu habis terkirim ke buffer socket.
+///
+/// Sengaja TANPA batas ukuran: body dibuang sebagai stream (memori
+/// tetap), dan ukuran keseluruhan sudah dibatasi
+/// `RequestBodyLimitLayer` global (10 GiB). Batas drain 64 MiB sempat
+/// dicoba (21 Des 2026) — terbukti memutus retry untuk file video
+/// ratusan MB yang sah dari klien terpercaya di LAN.
 async fn drain_body(body: Body) {
-    const DRAIN_CAP: i64 = 64 * 1024 * 1024;
-    let mut drained = 0i64;
     let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(bytes) => {
-                drained += bytes.len() as i64;
-                if drained > DRAIN_CAP {
-                    break;
-                }
-            }
-            Err(_) => break,
+        if chunk.is_err() {
+            break;
         }
     }
 }
