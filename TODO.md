@@ -66,13 +66,15 @@
   lagi mengembalikan listing root (RFC 4918: Depth-1 pada file =
   Depth-0) yang merusak atribusi ukuran di davfs2. Upload davfs2
   terlihat di server dengan jeda ±10 dtk (cache davfs2 by design);
-  delete langsung terpropagasi. GVfs (`gio`) tidak mendukung `dav://`
-  di mesin ini (backend gvfs-dav tidak terpasang).
-- [ ] Sisa klien GUI yang butuh mesin masing-masing (keputusan user
-      21 Des 2026: **Finder dilewati** — tidak ada perangkat Apple):
+  delete langsung terpropagasi.
+- [x] **Nautilus/GVfs teruji 21 Des 2026**: setelah `gvfs-backends`
+      terpasang, mount `dav://` via `gio` (backend yang sama dengan
+      Nautilus GUI) lulus siklus penuh — list/mkdir/copy/cat/info
+      (ukuran benar)/move/remove — dan terverifikasi dari sisi server.
+- [ ] Sisa klien GUI (keputusan user 21 Des 2026: **Finder dilewati** —
+      tidak ada perangkat Apple; **Explorer disiapkan user nanti**):
       Windows Explorer (butuh mesin/VM Windows) dan Cyberduck
-      (Linux via flatpak dimungkinkan, belum terpasang). Nautilus/GVfs
-      menunggu paket `gvfs-backends` terpasang di mesin dev.
+      (Linux via flatpak dimungkinkan, belum terpasang di mesin dev).
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
@@ -300,8 +302,11 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       (enrichment pemilik/izin + share grup) — pola OxiCloud
 - [x] Berbagi file vault antar-user (key wrapping per penerima RSA-OAEP)
       — **selesai 21 Des 2026** (lihat Fase 1 di atas)
-- [ ] Sisa E2E: enkripsi untuk file Drive reguler, preview/search
-      WebDAV untuk vault (vault memang terpisah dari Drive by design)
+- [x] Preview file vault terdekripsi — **selesai 21 Des 2026**: tombol
+      mata mendekripsi di browser lalu menampilkan gambar/PDF/teks
+      tanpa mengunduh (dekripsi tetap hanya di browser)
+- [ ] Sisa E2E (tertunda by design, vault memang terpisah dari Drive):
+      enkripsi untuk file Drive reguler dan search/WebDAV untuk vault
 
 **Effort**: Very High (6-8 weeks)  
 **Risk**: Key recovery - lost password = lost data (need backup key mechanism)
@@ -368,10 +373,14 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] CI: run all tests on PR, fail on regression — workflow CI aktif
       untuk push/PR (backend, backend-postgres+pg_smoke, frontend build+test)
 - [ ] Coverage target: 80%+ line coverage — **baseline terukur 21 Des 2026:
-      69,65% lines** (diukur `cargo llvm-cov --tests --skip thumb_flow`;
-      tarpaulin mentok timeout 2× di mesin ini). Terendah: `google_calendar.rs`
-      15,9% (butuh OAuth nyata), `main.rs`/`migrate.rs` 0% (entrypoint/subcommand),
-      `wopi.rs` 57,9%, `share_link.rs` 52,6%. Naikkan bertahap dengan test tertarget.
+      69,3% lines** (`cargo llvm-cov --tests -- --skip thumb_flow`;
+      tarpaulin mentok timeout 2× di mesin ini). Batch test tertarget
+      21 Des 2026 menaikkan `wopi.rs` (token kedaluwarsa) dan jalur
+      password/`maxViews`/revoke `share_link.rs` (handler unduhan kini
+      terkunci memetakan LinkError → 403 generik), resize avatar, dan
+      body builder event Google. Terendah tetap: `google_calendar.rs`
+      (butuh OAuth nyata), `main.rs`/`migrate.rs` 0% (entrypoint/subcommand).
+      Naikkan bertahap dengan test tertarget.
 
 **Effort**: Ongoing (2-3 weeks initial setup, then continuous)
 
