@@ -68,8 +68,11 @@
   terlihat di server dengan jeda ±10 dtk (cache davfs2 by design);
   delete langsung terpropagasi. GVfs (`gio`) tidak mendukung `dav://`
   di mesin ini (backend gvfs-dav tidak terpasang).
-- [ ] Sisa klien GUI yang butuh mesin masing-masing: macOS Finder,
-      Windows Explorer, Cyberduck.
+- [ ] Sisa klien GUI yang butuh mesin masing-masing (keputusan user
+      21 Des 2026: **Finder dilewati** — tidak ada perangkat Apple):
+      Windows Explorer (butuh mesin/VM Windows) dan Cyberduck
+      (Linux via flatpak dimungkinkan, belum terpasang). Nautilus/GVfs
+      menunggu paket `gvfs-backends` terpasang di mesin dev.
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
