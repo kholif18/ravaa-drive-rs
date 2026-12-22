@@ -68,32 +68,16 @@ systemd, PostgreSQL, S3, dan Collabora lengkap ada di
 ### Akun admin pertama
 
 Tidak ada halaman registrasi (by design — akun hanya dibuat admin).
-Setelah server pertama kali jalan (skema DB dibuat otomatis) dan
-dihentikan, sisipkan admin lewat Python (butuh modul `bcrypt`:
-`pip install bcrypt`), lalu jalankan server lagi dan login:
+Buat akun pertama lewat subcommand binary (menjalankan migrasi DB
+bila belum ada; aman dijalankan kapan pun — email yang sudah ada
+diperbarui password & role-nya):
 
 ```bash
-python3 - <<'PY'
-import sqlite3, secrets, string
-from datetime import datetime, timezone
-import bcrypt
-
-db = sqlite3.connect("data/ravaa.db")
-uid = "c" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(24))
-now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
-pw = bcrypt.hashpw("GANTI_DENGAN_PASSWORD_KUAT".encode(), bcrypt.gensalt(rounds=12)).decode()
-db.execute(
-    'INSERT INTO "User" (id,email,password,"fullName",role,"storageLimit","storageUsed","isActive","createdAt","updatedAt") '
-    "VALUES (?,?,?,?,?,5368709120,0,1,?,?)",
-    (uid, "admin@contoh.local", pw, "Admin", "admin", now, now),
-)
-db.commit()
-print("admin dibuat:", uid)
-PY
+./target/release/ravaa-drive create-admin admin@contoh.local 'GANTI_DENGAN_PASSWORD_KUAT' Admin
+./target/release/ravaa-drive create-user  tes@contoh.local  'password-tes'  "Tes User"
 ```
 
-Ganti email & password contoh sebelum menjalankan; `storageLimit`
-bisa diubah belakangan dari panel Admin → Users.
+`storageLimit` bisa diubah belakangan dari panel Admin → Users.
 
 ## Pengembangan
 

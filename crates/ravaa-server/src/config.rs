@@ -165,6 +165,12 @@ impl Config {
                     .collect(),
             ),
         };
+        if is_production && matches!(cors_origins, CorsOrigins::Any) {
+            tracing::warn!(
+                "ALLOWED_CORS_ORIGINS=* di production — API menerima panggilan lintas origin \
+                 mana pun; set origin eksplisit (mis. https://drive.example.com) di .env"
+            );
+        }
 
         let max_body_size = env_or("MAX_BODY_SIZE", "107374182400") // 100 GiB (safety valve per-request; batas nyata = kuota user + disk)
             .parse()
