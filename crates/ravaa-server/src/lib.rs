@@ -562,20 +562,91 @@ pub fn build_app(state: AppState) -> Router {
 }
 
 fn cors_layer(origins: &CorsOrigins) -> tower_http::cors::CorsLayer {
-    use tower_http::cors::{AllowOrigin, CorsLayer};
+    use axum::http::HeaderName;
+    use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
     match origins {
         CorsOrigins::Any => CorsLayer::permissive(),
         CorsOrigins::List(list) => {
             let allowed: Vec<axum::http::HeaderValue> =
                 list.iter().filter_map(|o| o.parse().ok()).collect();
+            // PERBAIKI (panic production): `allow_credentials(true)` tak boleh
+            // digabung `allow_headers/allow_methods(Any)` — tower-http
+            // assert-panic saat layer dipasang. Daftarkan eksplisit semua
+            // verb/header yang dipakai SPA & klien API.
             let mut layer = CorsLayer::new()
-                .allow_methods(tower_http::cors::Any)
-                .allow_headers(tower_http::cors::Any)
+                .allow_methods(AllowMethods::list([
+                    axum::http::Method::GET,
+                    axum::http::Method::POST,
+                    axum::http::Method::PUT,
+                    axum::http::Method::PATCH,
+                    axum::http::Method::DELETE,
+                    axum::http::Method::HEAD,
+                    axum::http::Method::OPTIONS,
+                ]))
+                .allow_headers(AllowHeaders::list([
+                    HeaderName::from_static("accept"),
+                    HeaderName::from_static("authorization"),
+                    HeaderName::from_static("content-type"),
+                    HeaderName::from_static("if-none-match"),
+                    HeaderName::from_static("range"),
+                    HeaderName::from_static("x-cron-secret"),
+                ]))
+                .expose_headers([
+                    HeaderName::from_static("accept-ranges"),
+                    HeaderName::from_static("content-disposition"),
+                    HeaderName::from_static("content-length"),
+                    HeaderName::from_static("content-range"),
+                    HeaderName::from_static("etag"),
+                ])
                 .allow_origin(AllowOrigin::list(allowed));
             if !list.is_empty() {
                 layer = layer.allow_credentials(true);
             }
             layer
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{header, Request, StatusCode};
+    use tower::ServiceExt;
+
+    /// Regresi panic production: CORS List + credentials harus bisa
+    /// dipasang dan menjawab preflight (sebelumnya panic di
+    /// `ensure_usable_cors_rules` tower-http saat start).
+    #[tokio::test]
+    async fn cors_list_with_credentials_does_not_panic() {
+        let app = Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .layer(cors_layer(&CorsOrigins::List(vec![
+                "http://192.168.10.21:2713".to_string(),
+            ])));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/")
+                    .header(header::ORIGIN, "http://192.168.10.21:2713")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                    .header(
+                        header::ACCESS_CONTROL_REQUEST_HEADERS,
+                        "content-type, authorization",
+                    )
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some(&"http://192.168.10.21:2713".parse().unwrap())
+        );
+        assert_eq!(
+            res.headers().get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS),
+            Some(&"true".parse().unwrap())
+        );
     }
 }
