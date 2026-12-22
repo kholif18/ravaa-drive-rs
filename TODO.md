@@ -24,6 +24,12 @@
 > Gate sesi ini: `cargo fmt --check` ✓ · `cargo clippy -D warnings` ✓ ·
 > `cargo test` **160 passed / 0 failed** · Vitest **35 passed** ·
 > `npm run build` ✓ · SDK Python 11 test + uji live ✓ · SDK Go 10 test ✓.
+>
+> Catatan 22 Des 2026 (batch migrasi): fetch→helper `lib/api.ts`
+> batch 2 (Recent/Starred/Trash/Photos/Drive/Duplicates) selesai;
+> keputusan CalDAV-client (tetap REST API) & sisa-E2E (vault tetap
+> terpisah) dicatat di Phase 2/4; Explorer tetap ditunda atas
+> permintaan user. Rust tidak berubah di batch ini.
 
 ---
 
@@ -93,7 +99,8 @@
     bersih; terverifikasi sukses.
 - [ ] Sisa klien GUI (keputusan user 21 Des 2026: **Finder dilewati** —
       tidak ada perangkat Apple; **Cyberduck dibatalkan** — tidak
-      terpakai; **Explorer disiapkan user nanti**):
+      terpakai; **Explorer disiapkan user nanti** — dikonfirmasi lagi
+      22 Des 2026: Explorer nanti saja):
       Windows Explorer (butuh mesin/VM Windows, disiapkan user).
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
@@ -133,7 +140,13 @@
 - [x] Sinkronisasi kalender & event via **Google Calendar REST API** (`calendarList` + `events`), id ter-isolasi per user
 - [x] UI Connect Google + tombol **Sync Now** + status di `Calendar.tsx`
 - [x] Unit test `isolated_calendar_id` / `isolated_event_id` + `GET /api/calendar/google/status` di `calendar_smoke`
-- [ ] **Keputusan**: CalDAV client (`sync-collection` RFC 6578, `PUT/DELETE/If-Match`) — saat ini TIDAK dipakai, sinkron memakai REST API. Buat hanya bila butuh sync dua arah penuh / live update.
+- [x] **Keputusan (22 Des 2026)**: sinkron Google tetap memakai REST API
+      (sudah teruji live create/update/delete); CalDAV client
+      (`sync-collection` RFC 6578, `PUT/DELETE/If-Match`) **tidak dibuat
+      sekarang**. Pemicu buat ulang: butuh live update mendekati
+      real-time, Google men-deprecate REST API yang dipakai, atau target
+      sinkronisasi menjadi server CalDAV pihak ketiga (bukan Google).
+      Sisi server CalDAV/CardDAV sendiri sudah selesai (Fase 3).
 - [x] Parser iCalendar/RRULE sendiri tanpa crate eksternal (recurrence + VALARM)
   - **Selesai 20 Des 2026**: parser VEVENT+VALARM sudah ada di
     `caldav/ics.rs`; ekspansi recurrence ditambah di `caldav/rrule.rs` —
@@ -331,12 +344,15 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       (`lib/vault-search.ts` + `vault-search.test.ts`, input cari dan
       empty-state hasil di halaman Vault); server tetap zero-knowledge
       (kueri tidak pernah dikirim ke server).
-- [ ] Sisa E2E (tertunda by design, vault memang terpisah dari Drive):
-      enkripsi untuk file Drive reguler (mematahkan preview/search/
-      WebDAV/office yang butuh plaintext server-side) dan WebDAV untuk
-      vault (klien WebDAV tidak memegang kunci vault — tidak mungkin
-      zero-knowledge di sisi server; jalur resmi tetap unduh/dekripsi
-      di browser)
+- [x] **Keputusan sisa E2E (22 Des 2026)**: vault tetap terpisah dari
+      Drive (by design). Enkripsi file Drive reguler tidak dikerjakan
+      untuk sekarang karena mematahkan preview/search/WebDAV/office
+      yang butuh plaintext server-side; WebDAV untuk vault tidak
+      mungkin zero-knowledge di sisi server (klien WebDAV tidak
+      memegang kunci vault) — jalur resmi tetap unduh/dekripsi di
+      browser + pencarian client-side di atas. Tinjau ulang hanya bila
+      tujuan produk berubah (mis. menerima hilangnya fitur
+      server-side itu untuk file Drive biasa).
 
 **Effort**: Very High (6-8 weeks)  
 **Risk**: Key recovery - lost password = lost data (need backup key mechanism)
@@ -373,10 +389,16 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       nyata: login cookie, list/buat folder, search, jalur error 401).
 - [x] SDK Go — **selesai 22 Des 2026**: `sdk/go/` package `ravaa`
       (stdlib saja; 10 test `httptest` incl. cookie flow, Bearer, error).
-- [ ] Sisa bertahap: migrasi halaman frontend lain (Drive/Notes/admin
-      dst. masih memakai `fetch` mentah di sebagian tempat) ke helper
-      `lib/api.ts`, dan publikasi paket SDK ke registry (PyPI/npm/go
-      modules publik) bila dibutuhkan — pasca-1.0.0
+- [x] Migrasi halaman frontend batch 2 — **selesai 22 Des 2026**:
+      Recent, Starred, Trash, Photos, Drive, Duplicates bermigrasi
+      penuh dari `fetch` mentah ke helper `lib/api.ts` (perilaku lama
+      dipertahankan termasuk pesan error plugin-blocked; fetch
+      biner/blob tetap mentah secara sah).
+- [ ] Sisa bertahap: migrasi halaman/komponen lain (Notes, Profile,
+      Calendar, Folder, Preview, Office, admin/*, dan fetch JSON di
+      komponen drive) ke helper `lib/api.ts`, dan publikasi paket SDK
+      ke registry (PyPI/npm) bila dibutuhkan — pasca-1.0.0; langkah
+      release SDK didokumentasikan di `sdk/README.md`
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.

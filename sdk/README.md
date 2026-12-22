@@ -61,3 +61,18 @@ contacts, vault (key-package, list files). Sisanya (calendar,
 share, admin, trash, dst.) lewat method generik
 (`request`/`Do`/`post`/`get`/…) — path & bentuk body mengikuti
 OpenAPI server.
+
+## Release ke registry (pasca-1.0.0)
+
+Belum dipublikasikan — langkahnya bila dibutuhkan:
+
+- **Python (PyPI):** bump `sdk/python/pyproject.toml`, jalankan test,
+  `python -m build`, unggah dengan `twine upload` memakai token PyPI.
+- **Go:** modul `sdk/go` sudah terbaca sebagai
+  `github.com/kholif18/ravaa-drive/sdk/go`; publikasi cukup dengan
+  menandai (tag) rilis repo — Go modules mengambil dari proxy atas
+  tag tersebut. Uji dulu dengan `GOPROXY=direct go get …@<tag>`.
+- **TypeScript (npm):** `RavaDriveClient` saat ini tinggal di
+  `frontend/src/lib/api.ts` (terikat SPA). Paket npm mandiri butuh
+  ekstraksi ke folder paket tersendiri dengan build tsc terpisah —
+  kerjakan hanya bila ada pemakai Node di luar repo ini.
