@@ -160,7 +160,8 @@ export default function AdminSettingsPage() {
                   </Field>
                   <Field label="OAuth Redirect URI" isDark={isDark}>
                     <input
-                      value={settings.google_oauth_redirect_uri || "http://localhost:2713/api/calendar/google/callback"}
+                      value={settings.google_oauth_redirect_uri || ""}
+                      placeholder="https://drive.contoh.com/api/calendar/google/callback"
                       onChange={e => setSettings(prev => ({ ...prev, google_oauth_redirect_uri: e.target.value }))}
                       className={cn("w-full px-3 py-2 text-sm rounded-lg border", isDark ? "bg-[#232323] border-white/[0.04] text-white" : "bg-white border-slate-300 text-slate-900")}
                     />

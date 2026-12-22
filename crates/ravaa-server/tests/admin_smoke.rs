@@ -433,6 +433,17 @@ async fn settings_and_stats() {
     );
     // Belum ada kredensial Google → configured false, secret kosong.
     assert_eq!(data["google_oauth_configured"], false, "{v}");
+    // Redirect URI kosong di DB → GET menampilkan URI efektif dari APP_URL
+    // (bukan localhost karangan UI).
+    std::env::set_var("APP_URL", "https://drive.example.test");
+    let (st, v) = req(&app, "GET", "/api/admin/settings", Some(&admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["data"]["google_oauth_redirect_uri"],
+        "https://drive.example.test/api/calendar/google/callback",
+        "{v}"
+    );
+    std::env::remove_var("APP_URL");
     assert_eq!(data["maintenance_mode"], "0");
     assert_eq!(data["default_storage_limit"], "5368709120");
 

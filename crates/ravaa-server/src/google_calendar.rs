@@ -71,6 +71,31 @@ fn verify_state(secret: &[u8], state: &str) -> Option<OAuthState> {
         .map(|d| d.claims)
 }
 
+/// Redirect URI efektif: setting DB → env `GOOGLE_OAUTH_REDIRECT_URI`
+/// → `APP_URL` + path callback → localhost (dev). Dipakai bersama oleh
+/// `oauth_config` (yang dikirim ke Google) dan halaman Admin Settings
+/// (yang ditampilkan) agar keduanya tidak pernah berbeda — dulu UI
+/// mem-fallback sendiri ke localhost sehingga nilai tampil ≠ dipakai.
+pub(crate) fn effective_redirect_uri(stored: Option<&str>) -> String {
+    if let Some(v) = stored.filter(|s| !s.trim().is_empty()) {
+        return v.to_string();
+    }
+    if let Ok(v) = std::env::var("GOOGLE_OAUTH_REDIRECT_URI") {
+        if !v.trim().is_empty() {
+            return v;
+        }
+    }
+    if let Ok(base) = std::env::var("APP_URL") {
+        if !base.trim().is_empty() {
+            return format!(
+                "{}/api/calendar/google/callback",
+                base.trim_end_matches('/')
+            );
+        }
+    }
+    "http://localhost:2713/api/calendar/google/callback".to_string()
+}
+
 async fn oauth_config(state: &AppState) -> Result<(String, String, String), ApiError> {
     async fn setting(state: &AppState, key: &str) -> Option<String> {
         #[cfg(feature = "postgres")]
@@ -101,21 +126,8 @@ async fn oauth_config(state: &AppState) -> Result<(String, String, String), ApiE
         Some(v) => v,
         None => std::env::var("GOOGLE_OAUTH_CLIENT_SECRET").unwrap_or_default(),
     };
-    let redirect = match setting(state, "google_oauth_redirect_uri").await {
-        Some(v) => v,
-        None => std::env::var("GOOGLE_OAUTH_REDIRECT_URI")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                std::env::var("APP_URL").ok().map(|base| {
-                    format!(
-                        "{}/api/calendar/google/callback",
-                        base.trim_end_matches('/')
-                    )
-                })
-            })
-            .unwrap_or_else(|| "http://localhost:2713/api/calendar/google/callback".to_string()),
-    };
+    let redirect =
+        effective_redirect_uri(setting(state, "google_oauth_redirect_uri").await.as_deref());
 
     if client_id.trim().is_empty() {
         return Err(ApiError::bad_request(

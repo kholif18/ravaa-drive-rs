@@ -48,9 +48,15 @@ async fn attach_google_settings(state: &AppState, settings: &mut Value) {
             json!(get_setting(state, "google_oauth_client_id").await),
         );
         obj.insert("google_oauth_client_secret".to_string(), json!(""));
+        // Tampilkan redirect URI *efektif* (DB kosong → turunan APP_URL):
+        // nilai inilah yang benar-benar dikirim ke Google — UI tak boleh
+        // mengarang localhost sendiri (jebakan mismatch saat disimpan).
+        let stored_redirect = get_setting(state, "google_oauth_redirect_uri").await;
         obj.insert(
             "google_oauth_redirect_uri".to_string(),
-            json!(get_setting(state, "google_oauth_redirect_uri").await),
+            json!(crate::google_calendar::effective_redirect_uri(Some(
+                &stored_redirect
+            ))),
         );
         obj.insert(
             "google_oauth_enabled".to_string(),
