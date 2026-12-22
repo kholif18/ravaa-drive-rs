@@ -20,6 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -50,7 +51,7 @@ export function MobileNav({ isAdmin }: MobileNavProps) {
   const [showMore, setShowMore] = useState(false);
   const [enabledPlugins, setEnabledPlugins] = useState<string[] | null>(null);
   useEffect(() => {
-    fetch("/api/user/plugins").then(r=>r.json()).then(d=>{ if(d.success) setEnabledPlugins(d.data.plugins); }).catch(()=>setEnabledPlugins([]));
+    getJson<{ data: { plugins: string[] } }>("/api/user/plugins").then(d=>{ if(d) setEnabledPlugins(d.data.plugins); }).catch(()=>setEnabledPlugins([]));
   }, []);
   const hasPlugin = (id: string) => {
     if (isAdmin) return true;

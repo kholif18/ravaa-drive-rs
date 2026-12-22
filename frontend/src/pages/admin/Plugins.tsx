@@ -5,6 +5,7 @@ import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
+import { ApiError, getJson, patchJson } from "@/lib/api";
 import {
   Puzzle,
   Info,
@@ -41,9 +42,8 @@ export default function AdminPluginsPage() {
 
   const fetchPlugins = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/plugins");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { plugins: any[]; stats: any } }>("/api/admin/plugins");
+      if (data) {
         setPlugins(data.data.plugins);
         setStats(data.data.stats);
       }
@@ -61,25 +61,16 @@ export default function AdminPluginsPage() {
   const togglePlugin = async (pluginId: string, enabled: boolean) => {
     setIsToggling(pluginId);
     try {
-      const res = await fetch("/api/admin/plugins", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pluginId, enabled }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        const plugin = plugins.find((p) => p.id === pluginId);
-        toast.success(
-          enabled ? "Plugin enabled" : "Plugin disabled",
-          plugin ? `"${plugin.name}" has been ${enabled ? "enabled" : "disabled"}.` : undefined
-        );
-        fetchPlugins();
-      } else {
-        toast.error("Failed to toggle plugin", data.error);
-      }
-    } catch (error) {
-      console.error("Failed to toggle plugin:", error);
-      toast.error("Failed to toggle plugin", "Please check your connection and try again.");
+      await patchJson("/api/admin/plugins", { pluginId, enabled });
+      const plugin = plugins.find((p) => p.id === pluginId);
+      toast.success(
+        enabled ? "Plugin enabled" : "Plugin disabled",
+        plugin ? `"${plugin.name}" has been ${enabled ? "enabled" : "disabled"}.` : undefined
+      );
+      fetchPlugins();
+    } catch (e: any) {
+      console.error("Failed to toggle plugin:", e);
+      toast.error("Failed to toggle plugin", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsToggling(null);
     }

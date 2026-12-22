@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { formatFileSize, cn } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 
 interface AdminStats {
@@ -56,9 +57,8 @@ export default function AdminDashboardPage() {
 
   const fetchStats = useCallback(async () => {
     try {
-      const response = await fetch("/api/admin/stats");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { stats: any } }>("/api/admin/stats");
+      if (data) {
         setStats(data.data.stats);
       }
     } catch (error) {

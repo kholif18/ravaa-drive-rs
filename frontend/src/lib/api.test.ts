@@ -4,6 +4,7 @@ import {
   RavaDriveClient,
   deleteJson,
   getJson,
+  getJsonStrict,
   postJson,
   putJson,
 } from "./api";
@@ -78,6 +79,27 @@ describe("helper same-origin", () => {
     await expect(getJson("/api/auth/me")).resolves.toBeNull();
   });
 
+  it("ApiError membawa envelope mentah (diskriminator ekstra server)", async () => {
+    stubFetch(() =>
+      fakeResponse(409, { success: false, error: "konflik", code: "plugin", needsPassword: true })
+    );
+    const err = await postJson("/api/share", {}).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).body).toMatchObject({ code: "plugin", needsPassword: true });
+  });
+
+  it("getJsonStrict melempar pada 401 alih-alih null (body terbaca)", async () => {
+    stubFetch(() =>
+      fakeResponse(401, { success: false, error: "Password required", needsPassword: true })
+    );
+    const err = await getJsonStrict("/api/shared/abc").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(401);
+    expect((err as ApiError).body).toMatchObject({ needsPassword: true });
+    // Kontras dengan getJson yang mengembalikan null pada 401.
+    await expect(getJson("/api/shared/abc")).resolves.toBeNull();
+  });
+
   it("getJson melempar ApiError pada error selain 401", async () => {
     stubFetch(() => fakeResponse(500, { success: false, error: "Internal server error" }));
     await expect(getJson("/api/files")).rejects.toMatchObject({ status: 500 });
@@ -95,6 +117,13 @@ describe("helper same-origin", () => {
         }) as unknown as Response
     );
     await expect(deleteJson("/api/files/1")).resolves.toMatchObject({ success: true });
+  });
+
+  it("deleteJson mengirim body JSON bila diberikan (DELETE ber-body lama)", async () => {
+    const calls = stubFetch(() => fakeResponse(200, { success: true }));
+    await deleteJson("/api/admin/storage-locations", { id: "loc1" });
+    expect(calls[0].init.method).toBe("DELETE");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "loc1" });
   });
 });
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { cn } from "@/lib/utils";
+import { postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useUpload } from "@/components/providers/upload-provider";
 
@@ -96,7 +97,7 @@ export function IdleLogout() {
           loggedOutRef.current = true;
           (async () => {
             try {
-              await fetch("/api/auth/logout", { method: "POST" });
+              await postJson("/api/auth/logout", {}).catch(() => undefined);
             } finally {
               navigate("/login");
               void refresh();

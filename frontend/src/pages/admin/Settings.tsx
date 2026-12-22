@@ -5,6 +5,7 @@ import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
+import { ApiError, getJson, patchJson } from "@/lib/api";
 import { Save } from "lucide-react";
 
 interface Settings {
@@ -36,9 +37,8 @@ export default function AdminSettingsPage() {
 
   const fetchSettings = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/settings");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: any }>("/api/admin/settings");
+      if (data) {
         setSettings(data.data);
       }
     } catch (error) {
@@ -55,31 +55,22 @@ export default function AdminSettingsPage() {
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      const res = await fetch("/api/admin/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          maintenance_mode: settings.maintenance_mode,
-          maintenance_block_shares: settings.maintenance_block_shares,
-          default_storage_limit: settings.default_storage_limit,
-          sync_mode: settings.sync_mode || "server_wins",
-          sync_poll_interval: settings.sync_poll_interval || "300",
-          file_version_retention: settings.file_version_retention || "10",
-          google_oauth_client_id: settings.google_oauth_client_id || "",
-          google_oauth_client_secret: settings.google_oauth_client_secret || "",
-          google_oauth_redirect_uri: settings.google_oauth_redirect_uri || "",
-          google_oauth_enabled: settings.google_oauth_enabled || "1",
-        }),
+      await patchJson("/api/admin/settings", {
+        maintenance_mode: settings.maintenance_mode,
+        maintenance_block_shares: settings.maintenance_block_shares,
+        default_storage_limit: settings.default_storage_limit,
+        sync_mode: settings.sync_mode || "server_wins",
+        sync_poll_interval: settings.sync_poll_interval || "300",
+        file_version_retention: settings.file_version_retention || "10",
+        google_oauth_client_id: settings.google_oauth_client_id || "",
+        google_oauth_client_secret: settings.google_oauth_client_secret || "",
+        google_oauth_redirect_uri: settings.google_oauth_redirect_uri || "",
+        google_oauth_enabled: settings.google_oauth_enabled || "1",
       });
-      const data = await res.json();
-      if (data.success) {
-        toast.success("Settings saved", "Admin settings have been updated.");
-      } else {
-        toast.error("Failed to save settings", data.error);
-      }
-    } catch (error) {
-      console.error("Failed to save settings:", error);
-      toast.error("Failed to save settings", "Please check your connection and try again.");
+      toast.success("Settings saved", "Admin settings have been updated.");
+    } catch (e: any) {
+      console.error("Failed to save settings:", e);
+      toast.error("Failed to save settings", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsSaving(false);
     }

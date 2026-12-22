@@ -21,6 +21,7 @@ import {
   Redo2,
 } from "lucide-react";
 import { cn, isMarkdownFile } from "@/lib/utils";
+import { ApiError, putJson } from "@/lib/api";
 
 const MAX_TEXT_BYTES = 1024 * 1024; // 1 MB — must match the PUT route
 
@@ -109,6 +110,7 @@ export function TextPreview({
       setError(null);
       setSaveError(null);
       try {
+        // Konten teks mentah (bukan envelope JSON) — fetch mentah yang sah.
         const response = await fetch(rawUrl);
         if (!response.ok) {
           setError(`Failed to load content (${response.status})`);
@@ -156,31 +158,7 @@ export function TextPreview({
       const url = token
         ? `/api/files/${fileId}/content?token=${token}`
         : `/api/files/${fileId}/content`;
-      const response = await fetch(url, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: draft, updatedAt: loadedUpdatedAtRef.current }),
-      });
-      const data = await response.json().catch(() => null);
-
-      if (response.status === 409) {
-        setSaveError(
-          "The file has changed since you opened it. Reload the file first."
-        );
-        return;
-      }
-      if (response.status === 413) {
-        setSaveError("File size exceeds the 1 MB limit.");
-        return;
-      }
-      if (response.status === 403) {
-        setSaveError("You do not have permission to edit this file.");
-        return;
-      }
-      if (!response.ok || !data?.success) {
-        setSaveError(data?.error || "Failed to save changes.");
-        return;
-      }
+      const data = await putJson<{ data: { file?: { updatedAt?: string } } }>(url, { content: draft, updatedAt: loadedUpdatedAtRef.current });
 
       // Saved — the old bytes are now a version in the version dialog.
       // Update the conflict baseline from the SERVER's response (it returns
@@ -202,8 +180,19 @@ export function TextPreview({
         setSaveState("idle");
         onModeChange("view");
       }, 700);
-    } catch {
-      setSaveError("Failed to save changes. Please try again.");
+    } catch (e: any) {
+      // Cabang status lama (409/413/403) dipertahankan lewat ApiError.
+      if (e instanceof ApiError && e.status === 409) {
+        setSaveError("The file has changed since you opened it. Reload the file first.");
+      } else if (e instanceof ApiError && e.status === 413) {
+        setSaveError("File size exceeds the 1 MB limit.");
+      } else if (e instanceof ApiError && e.status === 403) {
+        setSaveError("You do not have permission to edit this file.");
+      } else if (e instanceof ApiError) {
+        setSaveError(e.message || "Failed to save changes.");
+      } else {
+        setSaveError("Failed to save changes. Please try again.");
+      }
     } finally {
       setIsSaving(false);
     }

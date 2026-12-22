@@ -6,6 +6,7 @@
 //! `app/shared/layout.tsx`).
 
 import { useState, useEffect, useCallback } from "react";
+import { ApiError, getJsonStrict } from "@/lib/api";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Download,
@@ -71,19 +72,15 @@ export default function SharedPreviewPage() {
         // ?file= lets the API return the file wherever it lives in the
         // shared tree (root or any subfolder) plus its containing folder
         // for sibling navigation.
-        const res = await fetch(`/api/shared/${token}?file=${encodeURIComponent(fileId)}`);
-        if (res.status === 503) {
+        const data = await getJsonStrict<{ data: { share: any } }>(`/api/shared/${token}?file=${encodeURIComponent(fileId)}`);
+        setShare(data.data.share);
+      } catch (e: any) {
+        // 503 = mode maintenance (pengganti redirect server lama).
+        if (e instanceof ApiError && e.status === 503) {
           navigate("/maintenance", { replace: true });
           return;
         }
-        const data = await res.json();
-        if (data.success) {
-          setShare(data.data.share);
-        } else {
-          setError(data.error);
-        }
-      } catch {
-        setError("Failed to load shared content");
+        setError(e instanceof ApiError ? e.message : "Failed to load shared content");
       } finally {
         setIsLoading(false);
       }

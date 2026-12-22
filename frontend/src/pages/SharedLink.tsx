@@ -27,6 +27,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn, formatFileSize, isImageFile, isVideoFile } from "@/lib/utils";
+import { ApiError, getJsonStrict } from "@/lib/api";
 import { collectDroppedFiles, toUploadFiles } from "@/lib/drop";
 import { KoraFileIcon, KoraFolderIcon } from "@/components/drive/kora-icon";
 import { useTheme } from "@/components/providers/theme-provider";
@@ -256,30 +257,29 @@ export default function SharedLinkPage() {
         if (folderId) params.set("folder", folderId);
         if (pw) params.set("password", pw);
         const url = `/api/shared/${token}${params.toString() ? `?${params.toString()}` : ""}`;
-        const res = await fetch(url);
-        // 503 = maintenance_block_shares (pengganti redirect server /maintenance).
-        if (res.status === 503) {
+        const data = await getJsonStrict<{ data: { share: any; ancestors?: any[] } }>(url);
+        setShare(data.data.share);
+        setCurrentFolder(data.data.share.folder);
+        setAncestors(data.data.ancestors || []);
+        setError(null);
+        setNeedsPassword(false);
+        setPasswordError(null);
+      } catch (e: any) {
+        // 503 = maintenance_block_shares (pengganti redirect server
+        // /maintenance); body 401 membawa needsPassword (ApiError.body).
+        if (e instanceof ApiError && e.status === 503) {
           navigate("/maintenance", { replace: true });
           return;
         }
-        const data = await res.json();
-        if (data.success) {
-          setShare(data.data.share);
-          setCurrentFolder(data.data.share.folder);
-          setAncestors(data.data.ancestors || []);
-          setError(null);
-          setNeedsPassword(false);
-          setPasswordError(null);
+        const body: any = e instanceof ApiError ? e.body : null;
+        if (body?.needsPassword || (e instanceof ApiError && e.status === 401)) {
+          setNeedsPassword(true);
+          setPasswordError(e instanceof ApiError ? e.message : "Password required");
+        } else if (e instanceof ApiError) {
+          setError(e.message);
         } else {
-          if (data.needsPassword || res.status === 401) {
-            setNeedsPassword(true);
-            setPasswordError(data.error || "Password required");
-          } else {
-            setError(data.error);
-          }
+          setError("Failed to load shared content");
         }
-      } catch {
-        setError("Failed to load shared content");
       }
     },
     [token, passwordInput, navigate]

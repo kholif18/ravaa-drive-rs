@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ChevronRight, Home, Loader2 } from "lucide-react";
 import { KoraFolderIcon } from "./kora-icon";
 import { cn } from "@/lib/utils";
+import { ApiError, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -37,9 +38,8 @@ export function BulkMoveDialog({ ids, onClose, onComplete }: BulkMoveDialogProps
     params.set("folderId", parentId || "root");
 
     try {
-      const res = await fetch(`/api/files?${params}`);
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { folders: FolderItem[] } }>(`/api/files?${params}`);
+      if (data) {
         const all: FolderItem[] = data.data.folders || [];
         const blocked = new Set(ids);
         setFolders(all.filter((f) => !blocked.has(f.id)));
@@ -68,20 +68,11 @@ export function BulkMoveDialog({ ids, onClose, onComplete }: BulkMoveDialogProps
     setIsMoving(true);
     setError(null);
     try {
-      const response = await fetch("/api/files/bulk-move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, folderId: currentFolderId }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        onComplete();
-      } else {
-        setError(data.error || "Failed to move items");
-      }
-    } catch (err) {
-      console.error("Failed to move:", err);
-      setError("An error occurred. Please try again.");
+      await postJson("/api/files/bulk-move", { ids, folderId: currentFolderId });
+      onComplete();
+    } catch (e: any) {
+      console.error("Failed to move:", e);
+      setError(e instanceof ApiError ? e.message : "An error occurred. Please try again.");
     } finally {
       setIsMoving(false);
     }

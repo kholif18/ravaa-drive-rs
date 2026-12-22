@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Copy, Check, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody } from "@/components/ui/modal";
 
@@ -63,9 +64,10 @@ export function ShareDialog({ note, onClose }: ShareDialogProps) {
     params.set("noteId", note.id);
     params.set("shareableType", "note");
     params.set("shareableId", note.id);
-    const res = await fetch(`/api/share?${params}`);
-    const data = await res.json();
-    if (data.success) setShares(data.data.shares);
+    try {
+      const data = await getJson<{ data: { shares: Share[] } }>(`/api/share?${params}`);
+      if (data) setShares(data.data.shares);
+    } catch {}
   };
 
   useEffect(() => { fetchShares(); }, [note.id]);
@@ -80,12 +82,9 @@ export function ShareDialog({ note, onClose }: ShareDialogProps) {
         const days = parseInt(expiresIn);
         if (!isNaN(days)) payload.expiresAt = new Date(Date.now() + days * 86400000).toISOString();
       }
-      const res = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const text = await res.text();
-      let data: any = null;
-      try { data = text ? JSON.parse(text) : null; } catch { setError(`Server error: ${text.slice(0,100)}`); return; }
-      if (res.ok && data?.success) { setEmail(""); fetchShares(); } else setError(data?.error || `Error ${res.status}`);
-    } catch { setError("Failed to share"); } finally { setIsLoading(false); }
+      await postJson("/api/share", payload);
+      setEmail(""); fetchShares();
+    } catch (e: any) { setError(e instanceof ApiError ? e.message : "Failed to share"); } finally { setIsLoading(false); }
   };
 
   const handleCreateLink = async () => {
@@ -103,23 +102,18 @@ export function ShareDialog({ note, onClose }: ShareDialogProps) {
         const v = parseInt(maxViews);
         if (!isNaN(v)) payload.maxViews = v;
       }
-      const res = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const text = await res.text();
-      let data: any = null;
-      try { data = text ? JSON.parse(text) : null; } catch { setError(`Server error: ${text.slice(0,100)}`); return; }
-      if (res.ok && data?.success) {
-        const link = `${window.location.origin}/s/${data.data.share.shareToken}`;
-        await navigator.clipboard.writeText(link);
-        setJustCreatedLink(link);
-        setCopied(true);
-        fetchShares();
-        setTimeout(() => setCopied(false), 2000);
-      } else setError(data.error);
+      const data = await postJson<{ data: { share: { shareToken: string } } }>("/api/share", payload);
+      const link = `${window.location.origin}/s/${data.data.share.shareToken}`;
+      await navigator.clipboard.writeText(link);
+      setJustCreatedLink(link);
+      setCopied(true);
+      fetchShares();
+      setTimeout(() => setCopied(false), 2000);
     } catch (e: any) { setError(e.message); } finally { setIsLoading(false); }
   };
 
   const handleRevoke = async (id: string) => {
-    await fetch(`/api/share/${id}`, { method: "DELETE" });
+    await deleteJson(`/api/share/${id}`).catch(() => undefined);
     fetchShares();
   };
 

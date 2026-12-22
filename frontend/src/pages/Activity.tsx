@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { cn } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { Clock, FileText, Folder, Trash2, Share2, Upload, Edit3 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -41,19 +42,17 @@ export default function ActivityPage() {
   const [user, setUser] = useState<UserInfo | null>(null);
 
   useEffect(() => {
-    fetch("/api/auth/me", { credentials: "include" })
-      .then((r) => r.json())
+    getJson<{ data: { user: UserInfo } }>("/api/auth/me")
       .then((d) => {
-        if (d.success) setUser(d.data.user as UserInfo);
+        if (d) setUser(d.data.user);
       })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    fetch("/api/activity?limit=50")
-      .then((r) => r.json())
+    getJson<{ data: { activities: Activity[] } }>("/api/activity?limit=50")
       .then((d) => {
-        if (d.success) setActivities(d.data.activities as Activity[]);
+        if (d) setActivities(d.data.activities);
       })
       .finally(() => setIsLoading(false));
   }, []);

@@ -3,6 +3,7 @@ import { X, File, Calendar, HardDrive, Tag, Cloud, History, MessageCircle, Send,
 import { formatFileSize, formatDate, isImageFile, isVideoFile } from "@/lib/utils";
 import { useTheme } from "@/components/providers/theme-provider";
 import { cn } from "@/lib/utils";
+import { deleteJson, getJson, postJson } from "@/lib/api";
 import { KoraFileIcon } from "./kora-icon";
 import { VersionsDialog } from "./versions-dialog";
 
@@ -55,28 +56,30 @@ export function DetailsPanel({ file, onClose }: DetailsPanelProps) {
 
 
   useEffect(() => {
-    fetch(`/api/files/${file.id}/tags`, { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setTags(d.data.tags); }).catch(()=>{});
-    fetch(`/api/files/${file.id}/comments`, { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setComments(d.data.comments); }).catch(()=>{});
+    getJson<{ data: { tags: any[] } }>(`/api/files/${file.id}/tags`).then(d=>{ if(d) setTags(d.data.tags); }).catch(()=>{});
+    getJson<{ data: { comments: any[] } }>(`/api/files/${file.id}/comments`).then(d=>{ if(d) setComments(d.data.comments); }).catch(()=>{});
   }, [file.id]);
 
   const handleAddTag = async () => {
     if (!newTag.trim()) return;
-    const res = await fetch(`/api/files/${file.id}/tags`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: newTag.trim() }) });
-    const data = await res.json();
-    if (data.success) { setTags([...tags, data.data.tag]); setNewTag(""); }
+    try {
+      const data = await postJson<{ data: { tag: any } }>(`/api/files/${file.id}/tags`, { name: newTag.trim() });
+      setTags([...tags, data.data.tag]); setNewTag("");
+    } catch {}
   };
   const handleDeleteTag = async (tag: any) => {
-    await fetch(`/api/files/${file.id}/tags?tagId=${tag.id}`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/files/${file.id}/tags?tagId=${tag.id}`).catch(() => undefined);
     setTags(tags.filter(t => t.id !== tag.id));
   };
   const handleAddComment = async () => {
     if (!newComment.trim()) return;
-    const res = await fetch(`/api/files/${file.id}/comments`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ content: newComment.trim() }) });
-    const data = await res.json();
-    if (data.success) { setComments([data.data.comment, ...comments]); setNewComment(""); }
+    try {
+      const data = await postJson<{ data: { comment: any } }>(`/api/files/${file.id}/comments`, { content: newComment.trim() });
+      setComments([data.data.comment, ...comments]); setNewComment("");
+    } catch {}
   };
   const handleDeleteComment = async (id: string) => {
-    await fetch(`/api/files/${file.id}/comments/${id}`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/files/${file.id}/comments/${id}`).catch(() => undefined);
     setComments(comments.filter(c => c.id !== id));
   };
 

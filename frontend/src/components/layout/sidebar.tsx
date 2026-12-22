@@ -20,6 +20,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn, formatFileSize } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useSidebar } from "@/components/providers/sidebar-provider";
 import type { User } from "@/auth";
@@ -41,16 +42,14 @@ export function Sidebar({ user }: { user: User }) {
   const [liveLimit, setLiveLimit] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch("/api/user/plugins")
-      .then((res) => res.json())
+    getJson<{ data: { plugins: string[] } }>("/api/user/plugins")
       .then((data) => {
-        if (data.success) setEnabledPlugins(data.data.plugins);
+        if (data) setEnabledPlugins(data.data.plugins);
       })
       .catch(() => setEnabledPlugins([]));
-    fetch("/api/files/storage-stats")
-      .then((res) => res.json())
+    getJson<{ data: { used: number | string; limit: number | string } }>("/api/files/storage-stats")
       .then((data) => {
-        if (data.success) {
+        if (data) {
           setLiveUsed(Number(data.data.used));
           setLiveLimit(Number(data.data.limit));
         }

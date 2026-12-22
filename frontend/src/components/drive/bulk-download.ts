@@ -4,6 +4,7 @@
  * right-click menu and the mobile bottom bar "⋯ More" menu.
  */
 export async function bulkDownload(ids: string[]): Promise<void> {
+  // Respons biner (blob ZIP) — fetch mentah yang sah (helper khusus JSON).
   const res = await fetch("/api/files/bulk-download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

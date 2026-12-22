@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileText, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ApiError, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -36,22 +37,11 @@ export function CreateTextFileModal({
 
     try {
       const url = `/api/files/create${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), folderId }),
-      });
-
-      const data = await response.json();
-
-      if (!data.success) {
-        setError(data.error || "Failed to create file");
-        return;
-      }
+      const data = await postJson<{ data: { file: any } }>(url, { name: name.trim(), folderId });
 
       onCreated(data.data.file);
-    } catch {
-      setError("An error occurred. Please try again.");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "An error occurred. Please try again.");
     } finally {
       setIsLoading(false);
     }

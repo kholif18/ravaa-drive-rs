@@ -25,6 +25,7 @@ import { useUpload } from "@/components/providers/upload-provider";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { isInternalItemDrag } from "@/hooks/use-item-drag";
 import { cn } from "@/lib/utils";
+import { ApiError, getJson, patchJson, postJson } from "@/lib/api";
 import { FolderOpen, Upload, FolderPlus, Trash2, RotateCcw } from "lucide-react";
 
 interface FileItem {
@@ -108,9 +109,8 @@ function FolderContent({ folderId }: { folderId: string }) {
 
   const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { user: UserInfo } }>("/api/auth/me");
+      if (data) {
         setUser(data.data.user);
       }
     } catch {}
@@ -119,18 +119,24 @@ function FolderContent({ folderId }: { folderId: string }) {
   const fetchData = useCallback(async () => {
     try {
       // Fetch folder info + files in parallel — cuts load time nearly in half.
-      const [folderResponse, response] = await Promise.all([
-        fetch(`/api/folders/${folderId}`),
-        fetch(`/api/files?folderId=${folderId}`),
+      const [folderSettled, filesSettled] = await Promise.allSettled([
+        getJson<{ data: { folder: any; permission?: "owner" | "edit" | "view" } }>(`/api/folders/${folderId}`),
+        getJson<{ data: { files: FileItem[]; folders: FolderItem[] } }>(`/api/files?folderId=${folderId}`),
       ]);
 
-      const folderData = await folderResponse.json();
-      if (!folderData.success) {
+      const folderData = folderSettled.status === "fulfilled" ? folderSettled.value : null;
+      if (!folderData) {
         // Folder gone (e.g. permanently deleted from trash) → back to trash.
-        navigate("/drive/trash");
+        // Gagal network (non-ApiError) tidak menavigasi — hanya dicatat,
+        // sama seperti Promise.all lama yang menolak ke catch luar.
+        if (folderSettled.status === "rejected" && !(folderSettled.reason instanceof ApiError)) {
+          console.error("Failed to fetch data:", folderSettled.reason);
+        } else {
+          navigate("/drive/trash");
+        }
         return;
       }
-      if (folderData.success) {
+      if (folderData) {
         setFolderInfo(folderData.data.folder);
         setPermission(folderData.data.permission || "owner");
         setIsTrashed(folderData.data.folder.isTrashed ?? false);
@@ -143,10 +149,14 @@ function FolderContent({ folderId }: { folderId: string }) {
         setBreadcrumbs(crumbs);
       }
 
-      const data = await response.json();
-      if (data.success) {
-        setFiles(data.data.files);
-        setFolders(data.data.folders);
+      if (filesSettled.status === "fulfilled") {
+        const data = filesSettled.value;
+        if (data) {
+          setFiles(data.data.files);
+          setFolders(data.data.folders);
+        }
+      } else if (!(filesSettled.reason instanceof ApiError)) {
+        console.error("Failed to fetch data:", filesSettled.reason);
       }
     } catch (error) {
       console.error("Failed to fetch data:", error);
@@ -272,15 +282,8 @@ function FolderContent({ folderId }: { folderId: string }) {
 
   const handleBulkDelete = useCallback(async (ids: string[]) => {
     try {
-      const response = await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        fetchData();
-      }
+      await postJson("/api/files/bulk-delete", { ids });
+      fetchData();
     } catch (error) {
       console.error("Failed to delete:", error);
     }
@@ -289,11 +292,7 @@ function FolderContent({ folderId }: { folderId: string }) {
   // Restore this trashed folder (and any trashed ancestors) from the banner.
   const handleRestoreFromTrash = useCallback(async () => {
     try {
-      await fetch("/api/files/trash", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [folderId], action: "restore" }),
-      });
+      await patchJson("/api/files/trash", { ids: [folderId], action: "restore" }).catch(() => undefined);
       setIsTrashed(false);
       fetchData();
     } catch {}
@@ -304,11 +303,7 @@ function FolderContent({ folderId }: { folderId: string }) {
     try {
       const ids =
         trashDeleteTarget.kind === "folder" ? [folderId] : trashDeleteTarget.ids;
-      await fetch("/api/files/trash", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, action: "delete" }),
-      });
+      await patchJson("/api/files/trash", { ids, action: "delete" }).catch(() => undefined);
       if (trashDeleteTarget.kind === "folder") {
         navigate("/drive/trash");
       } else {
@@ -327,11 +322,7 @@ function FolderContent({ folderId }: { folderId: string }) {
   // ActionBar destructive button in trash mode (no selection confirm there).
   const handleTrashActionBarDelete = useCallback(async (ids: string[]) => {
     try {
-      await fetch("/api/files/trash", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, action: "delete" }),
-      });
+      await patchJson("/api/files/trash", { ids, action: "delete" });
     } catch {}
   }, []);
 
@@ -352,20 +343,11 @@ function FolderContent({ folderId }: { folderId: string }) {
   const handleDropMove = useCallback(async (ids: string[], targetFolderId: string | null) => {
     if (ids.length === 0) return;
     try {
-      const res = await fetch("/api/files/bulk-move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, folderId: targetFolderId }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        clearSelection();
-        fetchData();
-      } else {
-        console.error("Move failed:", data.error);
-      }
+      await postJson("/api/files/bulk-move", { ids, folderId: targetFolderId });
+      clearSelection();
+      fetchData();
     } catch (error) {
-      console.error("Move failed:", error);
+      console.error("Move failed:", error instanceof ApiError ? error.message : error);
     }
   }, [clearSelection, fetchData]);
 

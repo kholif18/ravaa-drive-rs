@@ -5,6 +5,7 @@ import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { EventTimeGrid } from "@/components/calendar/time-grid";
 import { cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 
 interface CalendarInfo { id: string; name: string; color: string; timezone: string; isVisible: boolean; provider?: string }
 interface CalendarEvent {
@@ -107,20 +108,21 @@ export default function CalendarPage() {
 
   async function loadEvents() {
     const { from, to } = eventWindow();
-    const eRes = await fetch(
-      `/api/calendar-events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-      { credentials: "include" }
-    ).then(r => r.json()).catch(() => ({ success: false }));
-    if (eRes.success) setEvents(eRes.data.events);
+    try {
+      const eRes = await getJson<{ data: { events: CalendarEvent[] } }>(
+        `/api/calendar-events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+      );
+      if (eRes) setEvents(eRes.data.events);
+    } catch {}
   }
 
   async function load() {
     const [cRes, gRes] = await Promise.all([
-      fetch("/api/calendars", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
-      fetch("/api/calendar/google/status", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
+      getJson<{ data: { calendars: CalendarInfo[] } }>("/api/calendars").catch(() => null),
+      getJson<{ data: { configured: boolean; connected: boolean; accountEmail?: string | null } }>("/api/calendar/google/status").catch(() => null),
     ]);
-    if (cRes.success) setCalendars(cRes.data.calendars);
-    if (gRes.success) setGoogleStatus(gRes.data);
+    if (cRes) setCalendars(cRes.data.calendars);
+    if (gRes) setGoogleStatus(gRes.data);
     await loadEvents();
   }
   useEffect(() => { load(); }, []);
@@ -136,7 +138,7 @@ export default function CalendarPage() {
   }, [searchParams]);
 
   async function createCalendar() {
-    await fetch("/api/calendars", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: "Kalender Saya", color: "#3b82f6" }) });
+    await postJson("/api/calendars", { name: "Kalender Saya", color: "#3b82f6" }).catch(() => undefined);
     load();
   }
 
@@ -190,15 +192,18 @@ export default function CalendarPage() {
 
   async function connectGoogle() {
     setConnectingGoogle(true);
-    const res = await fetch("/api/calendar/google/connect", { credentials: "include" })
-      .then(r => r.json())
-      .catch(() => ({ success: false, error: "Gagal membuka Google OAuth" }));
-    setConnectingGoogle(false);
-    if (!res.success) {
-      setSaveError(String(res.error || "Google OAuth belum dikonfigurasi"));
-      return;
+    try {
+      const res = await getJson<{ data: { authorizationUrl: string } }>("/api/calendar/google/connect");
+      setConnectingGoogle(false);
+      if (!res) {
+        setSaveError("Google OAuth belum dikonfigurasi");
+        return;
+      }
+      window.location.assign(res.data.authorizationUrl);
+    } catch (e: any) {
+      setConnectingGoogle(false);
+      setSaveError(String(e instanceof ApiError ? e.message : "Gagal membuka Google OAuth"));
     }
-    window.location.assign(res.data.authorizationUrl);
   }
 
   async function handleSyncGoogle() {
@@ -206,23 +211,21 @@ export default function CalendarPage() {
     setSyncingGoogle(true);
     setSaveError("");
     try {
-      const r = await fetch('/api/calendar/google/sync', { method: 'POST', credentials: 'include' })
-        .then(v => v.json())
-        .catch(() => ({ success: false, error: 'Sync gagal' }));
-      if (r.success) {
-        setGoogleNotice(`Google sinkron: ${r.data.importedCalendars} kalender, ${r.data.importedEvents} event`);
-        await load();
-      } else {
-        setSaveError(r.error || 'Sinkronisasi Google gagal');
-      }
+      const r = await postJson<{ data: { importedCalendars: number; importedEvents: number } }>('/api/calendar/google/sync', {});
+      setGoogleNotice(`Google sinkron: ${r.data.importedCalendars} kalender, ${r.data.importedEvents} event`);
+      await load();
+    } catch (e: any) {
+      setSaveError(e instanceof ApiError ? e.message : 'Sync gagal');
     } finally {
       setSyncingGoogle(false);
     }
   }
 
   async function disconnectGoogle() {
-    const res = await fetch("/api/calendar/google", { method: "DELETE", credentials: "include" }).then(r => r.json()).catch(() => ({ success: false }));
-    if (res.success) load();
+    try {
+      await deleteJson("/api/calendar/google");
+      load();
+    } catch {}
   }
 
   async function saveEvent() {
@@ -240,18 +243,14 @@ export default function CalendarPage() {
 
     let calendarId = editingEvent ? editingEvent.calendarId : (formCalendarId || calendars[0]?.id);
     if (!calendarId) {
-      const created = await fetch("/api/calendars", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ name: "Kalender Saya", color: "#3b82f6", timezone: "Asia/Jakarta" }),
-      }).then(r => r.json()).catch(() => ({ success: false, error: "Gagal membuat kalender" }));
-      if (!created.success) {
-        setSaveError(String(created.error || "Gagal membuat kalender"));
+      try {
+        const created = await postJson<{ data: { calendar: CalendarInfo } }>("/api/calendars", { name: "Kalender Saya", color: "#3b82f6", timezone: "Asia/Jakarta" });
+        calendarId = created.data.calendar.id;
+        setCalendars(prev => [created.data.calendar, ...prev]);
+      } catch (e: any) {
+        setSaveError(String(e instanceof ApiError ? e.message : "Gagal membuat kalender"));
         return;
       }
-      calendarId = created.data.calendar.id;
-      setCalendars(prev => [created.data.calendar, ...prev]);
     }
 
     const startAt = new Date(`${startDate}T${startTime}:00`).toISOString();
@@ -266,7 +265,7 @@ export default function CalendarPage() {
     }
 
     setSaving(true);
-    const body = JSON.stringify({
+    const body = {
       ...(editingEvent ? {} : { calendarId }),
       title: title.trim(),
       // String kosong (bukan null) saat edit — backend memakai COALESCE,
@@ -290,20 +289,21 @@ export default function CalendarPage() {
         return editingEvent ? (built ?? "") : built;
       })(),
       attendees: [],
-    });
+    };
 
-    const saved = await fetch(editingEvent ? `/api/calendar-events/${editingEvent.id}` : "/api/calendar-events", {
-      method: editingEvent ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body,
-    }).then(r => r.json()).catch(() => ({ success: false, error: "Tidak dapat menyimpan event" }));
-
-    setSaving(false);
-    if (!saved.success) {
-      setSaveError(String(saved.error || "Tidak dapat menyimpan event"));
+    try {
+      if (editingEvent) {
+        await patchJson(`/api/calendar-events/${editingEvent.id}`, body);
+      } else {
+        await postJson("/api/calendar-events", body);
+      }
+    } catch (e: any) {
+      setSaving(false);
+      setSaveError(String(e instanceof ApiError ? e.message : "Tidak dapat menyimpan event"));
       return;
     }
+
+    setSaving(false);
 
     setShowCreate(false);
     setEditingEvent(null);
@@ -314,7 +314,7 @@ export default function CalendarPage() {
   }
 
   async function deleteEvent(id: string) {
-    await fetch(`/api/calendar-events/${id}`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/calendar-events/${id}`).catch(() => undefined);
     setShowCreate(false); setEditingEvent(null); setDetail(null); await load();
   }
 

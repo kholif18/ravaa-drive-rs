@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Header } from "@/components/layout/header";
 import { KoraFileIcon } from "@/components/drive/kora-icon";
 import { formatFileSize, formatDate, cn } from "@/lib/utils";
+import { ApiError, getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { STORAGE_CATEGORIES } from "@/lib/file-categories";
 import type { StorageCategoryKey } from "@/lib/file-categories";
@@ -54,12 +55,11 @@ export default function StorageStatsPage() {
 
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch("/api/files/storage-stats");
-      const data = await res.json();
-      if (data.success) setStats(data.data);
-      else setError(data.error || "Failed to load storage stats");
-    } catch {
-      setError("Failed to load storage stats");
+      const data = await getJson<{ data: any }>("/api/files/storage-stats");
+      if (data) setStats(data.data);
+      else setError("Failed to load storage stats");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to load storage stats");
     } finally {
       setIsLoading(false);
     }
@@ -68,10 +68,9 @@ export default function StorageStatsPage() {
   useEffect(() => {
     Promise.all([
       fetchStats(),
-      fetch("/api/auth/me")
-        .then((res) => res.json())
+      getJson<{ data: { user: any } }>("/api/auth/me")
         .then((data) => {
-          if (data.success) setUser(data.data.user);
+          if (data) setUser(data.data.user);
         })
         .catch(() => {}),
     ]);

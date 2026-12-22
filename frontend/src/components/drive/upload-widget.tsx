@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, useImperativeHandle } from "r
 import { X, ChevronUp, ChevronDown, CheckCircle, AlertCircle, Copy, RefreshCw, XCircle, SkipForward } from "lucide-react";
 import { formatFileSize } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
@@ -264,9 +265,8 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
       // Resume: ask server offset
       let offset = 0;
       try {
-        const r = await fetch(uploadUrl(`/api/files/chunk?fileId=${encodeURIComponent(item.id)}`), { cache: "no-store" });
-        const j = await r.json().catch(() => null);
-        if (j?.success) offset = Number(j.data?.offset || 0);
+        const j = await getJson<{ data: { offset?: number } }>(uploadUrl(`/api/files/chunk?fileId=${encodeURIComponent(item.id)}`)).catch(() => null);
+        if (j) offset = Number(j.data?.offset || 0);
       } catch {}
       let startChunk = Math.floor(offset / CHUNK_SIZE);
       // clamp progress to already uploaded

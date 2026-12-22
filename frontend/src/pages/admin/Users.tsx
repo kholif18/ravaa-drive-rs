@@ -9,6 +9,7 @@ import { useToast } from "@/components/providers/toast-provider";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Plus, Pencil, Trash2, Loader2, Eye, EyeOff } from "lucide-react";
 import { cn, formatFileSize, formatDate } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -42,19 +43,17 @@ export default function AdminUsersPage() {
   const [headerUser, setHeaderUser] = useState<HeaderUser | null>(null);
 
   useEffect(() => {
-    fetch("/api/auth/me", { credentials: "include" })
-      .then((r) => r.json())
+    getJson<{ data: { user: HeaderUser } }>("/api/auth/me")
       .then((d) => {
-        if (d.success) setHeaderUser(d.data.user);
+        if (d) setHeaderUser(d.data.user);
       })
       .catch(() => {});
   }, []);
 
   const fetchUsers = useCallback(async () => {
     try {
-      const response = await fetch("/api/admin/users");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { users: UserItem[] } }>("/api/admin/users");
+      if (data) {
         setUsers(data.data.users);
       }
     } catch (error) {
@@ -76,17 +75,12 @@ export default function AdminUsersPage() {
     if (!deleteTarget) return;
     const target = deleteTarget;
     try {
-      const res = await fetch(`/api/admin/users/${target.id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (data.success) {
-        toast.success("User deleted", `"${target.fullName || target.email}" has been removed.`);
-        fetchUsers();
-      } else {
-        toast.error("Failed to delete user", data.error);
-      }
-    } catch (error) {
-      console.error("Failed to delete user:", error);
-      toast.error("Failed to delete user", "Please check your connection and try again.");
+      await deleteJson(`/api/admin/users/${target.id}`);
+      toast.success("User deleted", `"${target.fullName || target.email}" has been removed.`);
+      fetchUsers();
+    } catch (e: any) {
+      console.error("Failed to delete user:", e);
+      toast.error("Failed to delete user", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setDeleteTarget(null);
     }
@@ -368,7 +362,6 @@ function UserModal({
 
     try {
       const url = user ? `/api/admin/users/${user.id}` : "/api/admin/users";
-      const method = user ? "PATCH" : "POST";
 
       const body: Record<string, unknown> = {
         email,
@@ -382,17 +375,10 @@ function UserModal({
         body.password = password;
       }
 
-      const response = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const data = await response.json();
-
-      if (!data.success) {
-        toast.error("Failed to save user", data.error);
-        return;
+      if (user) {
+        await patchJson(url, body);
+      } else {
+        await postJson(url, body);
       }
 
       toast.success(
@@ -400,8 +386,8 @@ function UserModal({
         `"${email}" has been saved.`
       );
       onComplete();
-    } catch {
-      toast.error("Failed to save user", "Please check your connection and try again.");
+    } catch (e: any) {
+      toast.error("Failed to save user", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsLoading(false);
     }

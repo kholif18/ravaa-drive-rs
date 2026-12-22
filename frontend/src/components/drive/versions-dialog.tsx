@@ -4,6 +4,7 @@ import { Modal, ModalHeader, ModalBody } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { KoraFileIcon } from "./kora-icon";
 import { cn, formatFileSize, formatDate } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 
 interface VersionItem {
@@ -46,16 +47,15 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
 
   const fetchVersions = useCallback(async () => {
     try {
-      const res = await fetch(`/api/files/${fileId}/versions`);
-      const json = await res.json();
-      if (json.success) {
+      const json = await getJson<{ data: any }>(`/api/files/${fileId}/versions`);
+      if (json) {
         setData(json.data);
         setError(null);
       } else {
-        setError(json.error || "Failed to load versions");
+        setError("Failed to load versions");
       }
-    } catch {
-      setError("Failed to load versions");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to load versions");
     } finally {
       setIsLoading(false);
     }
@@ -68,18 +68,11 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
   const handleRestore = async (version: VersionItem) => {
     setRestoringId(version.id);
     try {
-      const res = await fetch(`/api/files/${fileId}/versions/${version.id}/restore`, {
-        method: "POST",
-      });
-      const json = await res.json();
-      if (json.success) {
-        await fetchVersions();
-        onChanged?.();
-      } else {
-        setError(json.error || "Failed to restore version");
-      }
-    } catch {
-      setError("Failed to restore version");
+      await postJson(`/api/files/${fileId}/versions/${version.id}/restore`, {});
+      await fetchVersions();
+      onChanged?.();
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to restore version");
     } finally {
       setRestoringId(null);
     }
@@ -88,18 +81,11 @@ export function VersionsDialog({ fileId, fileName, onClose, onChanged }: Version
   const handleDeleteVersion = async () => {
     if (!deleteTarget) return;
     try {
-      const res = await fetch(`/api/files/${fileId}/versions/${deleteTarget.id}`, {
-        method: "DELETE",
-      });
-      const json = await res.json();
-      if (json.success) {
-        setDeleteTarget(null);
-        await fetchVersions();
-      } else {
-        setError(json.error || "Failed to delete version");
-      }
-    } catch {
-      setError("Failed to delete version");
+      await deleteJson(`/api/files/${fileId}/versions/${deleteTarget.id}`);
+      setDeleteTarget(null);
+      await fetchVersions();
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to delete version");
     }
   };
 

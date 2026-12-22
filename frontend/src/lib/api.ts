@@ -41,11 +41,19 @@ export interface ApiEnvelope {
 export class ApiError extends Error {
   readonly status: number;
   readonly field?: string;
+  /**
+   * Envelope JSON mentah dari server bila ada — endpoint tertentu
+   * membawa diskriminator ekstra di luar `error`/`field` (mis.
+   * `code` pada Office, `needsPassword` pada shared link) yang
+   * pemanggil masih butuhkan setelah kegagalan.
+   */
+  readonly body?: unknown;
 
-  constructor(status: number, message: string, field?: string) {
+  constructor(status: number, message: string, field?: string, body?: unknown) {
     super(message);
     this.status = status;
     this.field = field;
+    this.body = body;
   }
 }
 
@@ -87,7 +95,7 @@ async function requestJson<T>(
     ? res.json().catch(() => ({ success: res.ok }))
     : res.json())) as ApiEnvelope;
   if (!res.ok || !data.success) {
-    throw new ApiError(res.status, data.error ?? "Request gagal", data.field);
+    throw new ApiError(res.status, data.error ?? "Request gagal", data.field, data);
   }
   return data as T;
 }
@@ -118,9 +126,16 @@ export async function patchJson<T = ApiEnvelope>(path: string, body: unknown): P
   }) as Promise<T>;
 }
 
-/** DELETE JSON tanpa body; melempar ApiError bila !success. */
-export async function deleteJson<T = ApiEnvelope>(path: string): Promise<T> {
-  return requestJson<T>(defaultCore, path, { method: "DELETE" }, {
+/**
+ * DELETE JSON; melempar ApiError bila !success. Body opsional —
+ * beberapa endpoint DELETE lama memakai body (mis.
+ * `DELETE /api/admin/storage-locations` `{id}`).
+ */
+export async function deleteJson<T = ApiEnvelope>(path: string, body?: unknown): Promise<T> {
+  return requestJson<T>(defaultCore, path, {
+    method: "DELETE",
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  }, {
     tolerateBadJson: true,
   }) as Promise<T>;
 }
@@ -128,6 +143,16 @@ export async function deleteJson<T = ApiEnvelope>(path: string): Promise<T> {
 /** GET JSON; null bila 401 (belum sesi). */
 export async function getJson<T = ApiEnvelope>(path: string): Promise<T | null> {
   return requestJson<T>(defaultCore, path, {}, { nullOn401: true });
+}
+
+/**
+ * GET JSON yang **melempar** ApiError juga pada 401 (seperti
+ * `RavaDriveClient.get`) — untuk endpoint yang body 401-nya masih
+ * dibutuhkan pemanggil (mis. `needsPassword` pada shared link,
+ * `code` pada Office).
+ */
+export async function getJsonStrict<T = ApiEnvelope>(path: string): Promise<T> {
+  return requestJson<T>(defaultCore, path, {}) as Promise<T>;
 }
 
 // ── SDK client (di luar browser / same-origin absolut) ────────────────────
@@ -191,9 +216,12 @@ export class RavaDriveClient {
     }) as Promise<T>;
   }
 
-  /** DELETE JSON tanpa body; melempar ApiError bila !success. */
-  delete<T = ApiEnvelope>(path: string): Promise<T> {
-    return requestJson<T>(this.core, path, { method: "DELETE" }, {
+  /** DELETE JSON; body opsional; melempar ApiError bila !success. */
+  delete<T = ApiEnvelope>(path: string, body?: unknown): Promise<T> {
+    return requestJson<T>(this.core, path, {
+      method: "DELETE",
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    }, {
       tolerateBadJson: true,
     }) as Promise<T>;
   }

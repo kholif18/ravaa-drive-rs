@@ -8,6 +8,7 @@ import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
@@ -79,23 +80,30 @@ export default function NotesPage() {
     if (search) q.set("q", search);
     if (filterPinned) q.set("pinned", "true");
     if (showTrash) q.set("trash", "true");
-    const [nRes, nbRes, countRes] = await Promise.all([
-      fetch(`/api/notes?${q}`, { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false, error: "fetch failed" })),
-      fetch("/api/notebooks", { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
-      fetch(`/api/notes`, { credentials: "include" }).then(r => r.json()).catch(() => ({ data: { notes: [] } })),
+    // Helper melempar ApiError — plugin-blocked tetap dideteksi dari
+    // teks error; kegagalan fetch lain berarti hasil itu dilewati
+    // (state lama dipertahankan), sama seperti fallback envelope lama.
+    const settled = await Promise.allSettled([
+      getJson<{ data: { notes: any[] } }>(`/api/notes?${q}`),
+      getJson<{ data: { notebooks?: any[]; lists: any[] } }>("/api/notebooks"),
+      getJson<{ data: { notes: any[] } }>(`/api/notes`),
     ]);
-    if ((nRes as any).error && String((nRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
-    if ((nbRes as any).error && String((nbRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
-    if (nRes.success) setNotes(nRes.data.notes);
-    const notebooks = nbRes.data.notebooks || nbRes.data.lists || [];
-    if (nbRes.success) setNotebooks(notebooks);
+    for (const s of [settled[0], settled[1]]) {
+      if (s.status === "rejected" && s.reason instanceof ApiError && s.reason.message.includes("Plugin")) { setPluginBlocked(true); return; }
+    }
+    const nRes = settled[0].status === "fulfilled" ? settled[0].value : null;
+    const nbRes = settled[1].status === "fulfilled" ? settled[1].value : null;
+    const countRes = settled[2].status === "fulfilled" ? settled[2].value : null;
+    if (nRes) setNotes(nRes.data.notes);
+    const notebooks = nbRes?.data.notebooks || nbRes?.data.lists || [];
+    if (nbRes) setNotebooks(notebooks);
     // Initialize expanded with root notebooks (depth 0)
     const roots = new Set<string>();
     notebooks.forEach((nb: any) => {
       if (!nb.parentId) roots.add(nb.id);
     });
     setExpanded(roots);
-    if (countRes.success) {
+    if (countRes) {
       const map: Record<string, number> = {};
       (countRes.data.notes as any[]).forEach((n: any) => {
         if (n.notebookId) map[n.notebookId] = (map[n.notebookId] || 0) + 1;
@@ -104,17 +112,20 @@ export default function NotesPage() {
     }
     
     // Auto-seed jika user pertama kali (kosong)
-    if (nRes.success && nbRes.success && nRes.data.notes.length === 0 && nbRes.data.lists.length === 0) {
+    if (nRes && nbRes && nRes.data.notes.length === 0 && (nbRes.data.lists?.length ?? 0) === 0) {
       await seedDefaultContent();
       // Reload after seed
-      const [nRes2, nbRes2, cRes2] = await Promise.all([
-        fetch(`/api/notes`, { credentials: "include" }).then(r => r.json()).catch(() => ({ data: { notes: [] } })),
-        fetch("/api/notebooks", { credentials: "include" }).then(r => r.json()).catch(() => ({ data: { lists: [] } })),
-        fetch(`/api/notes`, { credentials: "include" }).then(r => r.json()).catch(() => ({ data: { notes: [] } })),
+      const settled2 = await Promise.allSettled([
+        getJson<{ data: { notes: any[] } }>(`/api/notes`),
+        getJson<{ data: { lists: any[] } }>("/api/notebooks"),
+        getJson<{ data: { notes: any[] } }>(`/api/notes`),
       ]);
-      if (nRes2.success) setNotes(nRes2.data.notes);
-      if (nbRes2.success) setNotebooks(nbRes2.data.lists);
-      if (cRes2.success) {
+      const nRes2 = settled2[0].status === "fulfilled" ? settled2[0].value : null;
+      const nbRes2 = settled2[1].status === "fulfilled" ? settled2[1].value : null;
+      const cRes2 = settled2[2].status === "fulfilled" ? settled2[2].value : null;
+      if (nRes2) setNotes(nRes2.data.notes);
+      if (nbRes2) setNotebooks(nbRes2.data.lists);
+      if (cRes2) {
         const map: Record<string, number> = {};
         (cRes2.data.notes as any[]).forEach((n: any) => {
           if (n.notebookId) map[n.notebookId] = (map[n.notebookId] || 0) + 1;
@@ -126,15 +137,13 @@ export default function NotesPage() {
   
   async function seedDefaultContent() {
     // Create "Ravaa Link Note" notebook
-    const nbRes = await fetch("/api/notebooks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ name: "Ravaa Link Note", color: "#3b82f6" }),
-    });
-    const nbData = await nbRes.json();
-    if (!nbData.success) return;
-    const notebookId = nbData.data.list?.id || nbData.data.notebook?.id;
+    let notebookId: string | undefined;
+    try {
+      const nbData = await postJson<{ data: { list?: { id: string }; notebook?: { id: string } } }>("/api/notebooks", { name: "Ravaa Link Note", color: "#3b82f6" });
+      notebookId = nbData.data.list?.id || nbData.data.notebook?.id;
+    } catch {
+      return;
+    }
     if (!notebookId) return;
     
     // Create welcome note — guideline seperti Joplin untuk user baru
@@ -182,18 +191,13 @@ Klik checkbox di **preview** untuk toggle selesai (auto-save).
 Hapus note ini setelah paham, atau duplikat sebagai template. Selamat mencatat!
 `;
 
-    await fetch("/api/notes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        title: "Ravaa Link Note",
-        content: welcomeContent,
-        notebookId: notebookId,
-        tags: "welcome,guide",
-        isPinned: true,
-      }),
-    });
+    await postJson("/api/notes", {
+      title: "Ravaa Link Note",
+      content: welcomeContent,
+      notebookId: notebookId,
+      tags: "welcome,guide",
+      isPinned: true,
+    }).catch(() => undefined);
   }
   useEffect(() => { load(); }, [activeNotebook, search, filterPinned, showTrash]);
   useEffect(() => {
@@ -222,11 +226,7 @@ Hapus note ini setelah paham, atau duplikat sebagai template. Selamat mencatat!
       const isTestHello = !legacy.content || legacy.content.trim() === "Test" || legacy.content.trim() === "Hello" || legacy.content.trim() === "Test\nHello" || legacy.content.trim() === "Test Hello";
       const targetTitle = isTestHello ? "Ravaa Link Note" : "Ravaa Notes";
       if (legacy.title !== targetTitle) {
-        fetch(`/api/notes/${legacy.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify(isTestHello ? {
+        patchJson(`/api/notes/${legacy.id}`, isTestHello ? {
             title: targetTitle,
             content: `# Ravaa Link Note
 
@@ -273,28 +273,23 @@ Klik checkbox di **preview** untuk toggle selesai (auto striketrough + auto-save
 
 ---
 Hapus note ini setelah paham, atau jadikan template untuk share ke pelanggan toko via LINK.`
-          } : { title: targetTitle }),
-        }).then(() => load());
+          } : { title: targetTitle }).then(() => load()).catch(() => undefined);
       } else if (isTestHello && legacy.content.trim().length < 50) {
-        fetch(`/api/notes/${legacy.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ content: `# Ravaa Link Note
+        patchJson(`/api/notes/${legacy.id}`, { content: `# Ravaa Link Note
 
 Selamat datang di **Ravaa Notes** — Ravaa style notes untuk ekosistem Ravaa.
 
 ## Apa itu Ravaa Link Note?
-Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis dibuat saat akun pertama kali mengakses Ravaa Notes.` }),
-        }).then(() => load());
+Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis dibuat saat akun pertama kali mengakses Ravaa Notes.` }).then(() => load()).catch(() => undefined);
       }
     }
   }, [notes]);
 
   async function create() {
-    const res = await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ title: "Untitled", content: "", notebookId: activeNotebook, tags: "" }) });
-    const data = await res.json();
-    if (data.success) { load(); setSelected(data.data.note); }
+    try {
+      const data = await postJson<{ data: { note: any } }>("/api/notes", { title: "Untitled", content: "", notebookId: activeNotebook, tags: "" });
+      load(); setSelected(data.data.note);
+    } catch {}
   }
   const [saveStatus, setSaveStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
@@ -302,14 +297,9 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
     if (!selected) return;
     setSaveStatus(null);
     try {
-      const res = await fetch(`/api/notes/${selected.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ title, content, tags: tagsInput }) });
-      const data = await res.json();
-      if (data.success) {
-        setSaveStatus({ type: "success", message: "Note saved successfully" });
-        load();
-      } else {
-        setSaveStatus({ type: "error", message: data.error || "Failed to save note" });
-      }
+      await patchJson(`/api/notes/${selected.id}`, { title, content, tags: tagsInput });
+      setSaveStatus({ type: "success", message: "Note saved successfully" });
+      load();
     } catch (e: any) {
       setSaveStatus({ type: "error", message: e.message || "Failed to save note" });
     }
@@ -339,12 +329,9 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
     // auto save
     setTimeout(async () => {
       if (selected) {
-        await fetch(`/api/notes/${selected.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ content: newContent }),
-        });
+        // Perilaku lama: muat ulang walau server menolak (fetch lama
+        // tidak memeriksa success).
+        await patchJson(`/api/notes/${selected.id}`, { content: newContent }).catch(() => undefined);
         load();
       }
     }, 100);
@@ -362,6 +349,8 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
       if (selected?.id) form.append("noteId", selected.id);
       // Upload via notes proxy -> Drive Ravaa Notes/{noteId} biar gak campur My Drive
       try {
+        // FormData multipart — fetch mentah yang sah di sini:
+        // helper lib/api.ts khusus JSON.
         const res = await fetch("/api/upload-proxy", {
           method: "POST",
           credentials: "include",
@@ -382,12 +371,12 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
     input.click();
   }
   async function del(id: string) {
-    await fetch(`/api/notes/${id}`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/notes/${id}`).catch(() => undefined);
     setSelected(null); load();
   }
 
   async function handleMove(note: any, targetNotebookId: string | null) {
-    await fetch(`/api/notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ notebookId: targetNotebookId }) });
+    await patchJson(`/api/notes/${note.id}`, { notebookId: targetNotebookId }).catch(() => undefined);
     setMoveNote(null);
     // Update selected if it's the moved note
     if (selected?.id === note.id) setSelected({ ...selected, notebookId: targetNotebookId });
@@ -418,15 +407,15 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
     if (note) handleMove(note, notebookId);
   }
   async function restore(id: string) {
-    await fetch(`/api/notes/${id}/restore`, { method: "POST", credentials: "include" });
+    await postJson(`/api/notes/${id}/restore`, {}).catch(() => undefined);
     load();
   }
   async function permanentDel(id: string) {
-    await fetch(`/api/notes/${id}/permanent`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/notes/${id}/permanent`).catch(() => undefined);
     setSelected(null); setConfirmDelete(null); load();
   }
   async function togglePin(n: any) {
-    await fetch(`/api/notes/${n.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ isPinned: !n.isPinned }) });
+    await patchJson(`/api/notes/${n.id}`, { isPinned: !n.isPinned }).catch(() => undefined);
     load();
   }
 
@@ -509,7 +498,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
                 onKeyDown={async (e) => {
                   if (e.key === "Enter") {
                     if (editingName.trim()) {
-                      await fetch(`/api/notebooks/${nb.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: editingName.trim() }) });
+                      await patchJson(`/api/notebooks/${nb.id}`, { name: editingName.trim() }).catch(() => undefined);
                       load();
                     }
                     setEditingNotebook(null);
@@ -519,7 +508,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
                 }}
                 onBlur={async () => {
                   if (editingName.trim() && editingName.trim() !== nb.name) {
-                    await fetch(`/api/notebooks/${nb.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: editingName.trim() }) });
+                    await patchJson(`/api/notebooks/${nb.id}`, { name: editingName.trim() }).catch(() => undefined);
                     load();
                   }
                   setEditingNotebook(null);
@@ -530,7 +519,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
               <button
                 onClick={async () => {
                   if (editingName.trim()) {
-                    await fetch(`/api/notebooks/${nb.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: editingName.trim() }) });
+                    await patchJson(`/api/notebooks/${nb.id}`, { name: editingName.trim() }).catch(() => undefined);
                     load();
                   }
                   setEditingNotebook(null);
@@ -605,12 +594,12 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
       toast.error("Tidak bisa pindah ke dalam diri sendiri");
       return;
     }
-    await fetch(`/api/notebooks`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ id: draggedId, parentId: targetId }) });
+    await patchJson(`/api/notebooks`, { id: draggedId, parentId: targetId }).catch(() => undefined);
     load();
   }
 
   useEffect(() => {
-    fetch("/api/auth/me", { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setDriveUser(d.data.user); }).catch(()=>{});
+    getJson<{ data: { user: any } }>("/api/auth/me").then(d=>{ if(d) setDriveUser(d.data.user); }).catch(()=>{});
   }, []);
 
   if (pluginBlocked) {
@@ -1173,7 +1162,7 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
         variant="danger"
         onConfirm={async () => {
           if (!confirmNotebookDelete) return;
-          await fetch(`/api/notebooks/${confirmNotebookDelete}`, { method: "DELETE", credentials: "include" });
+          await deleteJson(`/api/notebooks/${confirmNotebookDelete}`).catch(() => undefined);
           setConfirmNotebookDelete(null);
           if (activeNotebook === confirmNotebookDelete) setActiveNotebook(null);
           load();
@@ -1193,9 +1182,11 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
               if (gp?.parentId) { toast.error("Maximum depth", "Notebook maksimal 2 level."); return; }
             }
           }
-          const res = await fetch("/api/notebooks", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name, parentId }) });
-          const data = await res.json();
-          if (!res.ok) toast.error("Gagal membuat notebook", data.error);
+          try {
+            await postJson("/api/notebooks", { name, parentId });
+          } catch (e: any) {
+            toast.error("Gagal membuat notebook", e?.message);
+          }
           setShowNewNotebookPrompt(false);
           setNewNotebookParent(null);
           load();

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { KoraFolderIcon } from "./kora-icon";
 import { cn } from "@/lib/utils";
+import { ApiError, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -32,22 +33,11 @@ export function CreateFolderModal({
 
     try {
       const url = `/api/folders${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), parentId: folderId }),
-      });
-
-      const data = await response.json();
-
-      if (!data.success) {
-        setError(data.error || "Failed to create folder");
-        return;
-      }
+      await postJson(url, { name: name.trim(), parentId: folderId });
 
       onComplete();
-    } catch {
-      setError("An error occurred. Please try again.");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "An error occurred. Please try again.");
     } finally {
       setIsLoading(false);
     }

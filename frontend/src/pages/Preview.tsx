@@ -5,6 +5,7 @@
 //! lightbox gambar, share & version history.
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { ApiError, getJson, patchJson } from "@/lib/api";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Download,
@@ -82,20 +83,23 @@ export default function PreviewPage() {
 
   const fetchFile = useCallback(async () => {
     try {
-      const response = await fetch(`/api/files/${fileId}`);
-      const data = await response.json();
-
-      if (data.success) {
+      const data = await getJson<{ data: { file: any; canEdit?: boolean } }>(`/api/files/${fileId}`);
+      if (!data) {
+        // 401: helper mengembalikan null (dulu cabang else success=false).
+        setError("Unauthorized");
+        return;
+      }
+      {
         const fileInfo = data.data.file;
         setFile(fileInfo);
         setCanEdit(!!data.data.canEdit);
 
-        // Fetch siblings
+        // Fetch siblings — gagal di sini tidak menggagalkan preview
+        // file (perilaku lama melempar ke catch luar).
         const folderParam = fileInfo.folderId || "root";
-        const siblingsRes = await fetch(`/api/files?folderId=${folderParam}`);
-        const siblingsData = await siblingsRes.json();
-
-        if (siblingsData.success) {
+        try {
+          const siblingsData = await getJson<{ data: { folders: { id: string; name: string }[]; files: FileListItem[] } }>(`/api/files?folderId=${folderParam}`);
+          if (siblingsData) {
           const allFiles: FileListItem[] = [
             ...siblingsData.data.folders.map((f: { id: string; name: string }) => ({
               id: f.id,
@@ -107,12 +111,11 @@ export default function PreviewPage() {
           setSiblings(allFiles);
           const idx = allFiles.findIndex((f) => f.id === fileId);
           setCurrentIndex(idx);
-        }
-      } else {
-        setError(data.error || "File not found");
+          }
+        } catch {}
       }
-    } catch {
-      setError("Failed to load file");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to load file");
     } finally {
       setIsLoading(false);
     }
@@ -205,22 +208,14 @@ export default function PreviewPage() {
 
   const handleStar = async () => {
     if (!file) return;
-    await fetch(`/api/files/${fileId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isStarred: !file.isStarred }),
-    });
+    await patchJson(`/api/files/${fileId}`, { isStarred: !file.isStarred }).catch(() => undefined);
     setFile({ ...file, isStarred: !file.isStarred });
   };
 
   // Move to trash immediately — no confirmation (recoverable from trash).
   const handleDelete = async () => {
     if (!file) return;
-    await fetch(`/api/files/${fileId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isTrashed: true }),
-    });
+    await patchJson(`/api/files/${fileId}`, { isTrashed: true }).catch(() => undefined);
     router("/drive");
   };
 

@@ -5,6 +5,7 @@ import { useAuth } from "@/auth";
 import { Search, Grid, List, Upload, FolderPlus, FileText, FileSpreadsheet, Presentation, LogOut, X, ArrowUpDown, Check, Sun, Moon, PanelLeftClose, PanelLeftOpen, User } from "lucide-react";
 import type { OfficeTemplateKind } from "@/lib/office-templates";
 import { cn, formatFileSize } from "@/lib/utils";
+import { getJson, postJson } from "@/lib/api";
 import { SearchDropdown } from "@/components/drive/search-dropdown";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useSidebar } from "@/components/providers/sidebar-provider";
@@ -80,7 +81,7 @@ export function Header({
   const [fetchedUser, setFetchedUser] = useState<HeaderProps["user"]>(null);
   useEffect(() => {
     if (propUser) return;
-    fetch("/api/auth/me", { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setFetchedUser(d.data.user); }).catch(()=>{});
+    getJson<{ data: { user: any } }>("/api/auth/me").then(d=>{ if(d) setFetchedUser(d.data.user); }).catch(()=>{});
   }, [propUser]);
   const user = propUser ?? fetchedUser;
   const [searchQuery, setSearchQuery] = useState("");
@@ -137,7 +138,7 @@ export function Header({
   }, []);
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await postJson("/api/auth/logout", {}).catch(() => undefined);
     navigate("/login");
     void refresh();
   };

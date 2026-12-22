@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { postJson } from "@/lib/api";
 import type { DragEvent } from "react";
 
 /**
@@ -35,12 +36,8 @@ export function parseDraggedItemIds(e: DragEvent): string[] | null {
 /** Sends the dragged ids to the bulk-move API. Returns success. */
 export async function moveItemsToFolder(ids: string[], folderId: string | null): Promise<boolean> {
   try {
-    const res = await fetch("/api/files/bulk-move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, folderId }),
-    });
-    return res.ok;
+    await postJson("/api/files/bulk-move", { ids, folderId });
+    return true;
   } catch {
     return false;
   }

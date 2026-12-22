@@ -4,6 +4,7 @@ import { Header } from "@/components/layout/header";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn, formatFileSize } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 import { Upload, Save, Trash2, Lock, Eye, EyeOff, Check, X, Cloud, RefreshCw } from "lucide-react";
 
 interface UserProfile {
@@ -35,9 +36,8 @@ export default function ProfilePage() {
 
   const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { user: UserProfile } }>("/api/auth/me");
+      if (data) {
         setUser(data.data.user);
         setFullName(data.data.user.fullName || "");
       }
@@ -48,9 +48,8 @@ export default function ProfilePage() {
 
   useEffect(() => {
     fetchUser();
-    fetch("/api/calendar/google/status", { credentials: "include" })
-      .then(r => r.json())
-      .then(d => { if (d.success) setGoogleStatus(d.data); })
+    getJson<{ data: { configured: boolean; connected: boolean; accountEmail?: string | null } }>("/api/calendar/google/status")
+      .then(d => { if (d) setGoogleStatus(d.data); })
       .catch(() => {});
   }, [fetchUser]);
 
@@ -60,44 +59,36 @@ export default function ProfilePage() {
 
   const connectGoogle = async () => {
     setConnectingGoogle(true);
-    const res = await fetch("/api/calendar/google/connect", { credentials: "include" })
-      .then(r => r.json())
-      .catch(() => ({ success: false, error: "Gagal membuka Google OAuth" }));
-    setConnectingGoogle(false);
-    if (!res.success) {
-      toast.error("Google Calendar", res.error || "OAuth belum dikonfigurasi");
-      return;
+    try {
+      const res = await getJson<{ data: { authorizationUrl: string } }>("/api/calendar/google/connect");
+      setConnectingGoogle(false);
+      if (!res) {
+        toast.error("Google Calendar", "OAuth belum dikonfigurasi");
+        return;
+      }
+      window.location.assign(res.data.authorizationUrl);
+    } catch (e: any) {
+      setConnectingGoogle(false);
+      toast.error("Google Calendar", e?.message || "Gagal membuka Google OAuth");
     }
-    window.location.assign(res.data.authorizationUrl);
   };
 
   const disconnectGoogle = async () => {
-    const res = await fetch("/api/calendar/google", { method: "DELETE", credentials: "include" })
-      .then(r => r.json())
-      .catch(() => ({ success: false }));
-    if (res.success) {
+    try {
+      await deleteJson("/api/calendar/google");
       setGoogleStatus(prev => ({ ...(prev || { configured: true, connected: false }), connected: false, accountEmail: null }));
       toast.success("Google Calendar diputus", "Sinkronisasi Google dihentikan.");
-    }
+    } catch {}
   };
 
   const handleSaveProfile = async () => {
     setIsSaving(true);
     try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fullName }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setUser((prev) => (prev ? { ...prev, ...data.data } : prev));
-        toast.success("Profile updated", "Your info has been saved.");
-      } else {
-        toast.error("Failed to update profile", data.error);
-      }
-    } catch {
-      toast.error("Failed to update profile", "Please check your connection and try again.");
+      const data = await patchJson<{ data: Partial<UserProfile> }>("/api/profile", { fullName });
+      setUser((prev) => (prev ? { ...prev, ...data.data } : prev));
+      toast.success("Profile updated", "Your info has been saved.");
+    } catch (e: any) {
+      toast.error("Failed to update profile", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsSaving(false);
     }
@@ -119,22 +110,13 @@ export default function ProfilePage() {
 
     setIsSaving(true);
     try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setCurrentPassword("");
-        setNewPassword("");
-        setConfirmPassword("");
-        toast.success("Password changed", "Use your new password on next login.");
-      } else {
-        toast.error("Failed to change password", data.error);
-      }
-    } catch {
-      toast.error("Failed to change password", "Please check your connection and try again.");
+      await patchJson("/api/profile", { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success("Password changed", "Use your new password on next login.");
+    } catch (e: any) {
+      toast.error("Failed to change password", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsSaving(false);
     }
@@ -144,6 +126,7 @@ export default function ProfilePage() {
     const formData = new FormData();
     formData.append("file", file);
     try {
+      // FormData multipart — fetch mentah yang sah (helper khusus JSON).
       const res = await fetch("/api/profile/avatar", { method: "POST", body: formData });
       const data = await res.json();
       if (data.success) {
@@ -159,14 +142,15 @@ export default function ProfilePage() {
 
   const handleAvatarDelete = async () => {
     try {
-      const res = await fetch("/api/profile/avatar", { method: "DELETE" });
-      const data = await res.json();
-      if (data.success) {
-        setUser((prev) => (prev ? { ...prev, avatarPath: null } : prev));
-        toast.success("Avatar removed");
+      await deleteJson("/api/profile/avatar");
+      setUser((prev) => (prev ? { ...prev, avatarPath: null } : prev));
+      toast.success("Avatar removed");
+    } catch (e: any) {
+      // Lama: kegagalan HTTP senyap (hanya network yang ditampilkan) —
+      // pertahankan: ApiError tidak ditampilkan.
+      if (!(e instanceof ApiError)) {
+        toast.error("Failed to remove avatar", "Please check your connection and try again.");
       }
-    } catch {
-      toast.error("Failed to remove avatar", "Please check your connection and try again.");
     }
   };
 
@@ -360,7 +344,7 @@ export default function ProfilePage() {
 
                 {googleStatus?.connected ? (
                   <div className="mt-4 grid grid-cols-2 gap-2">
-                    <button onClick={async () => { const r = await fetch('/api/calendar/google/sync', { method: 'POST', credentials: 'include' }).then(v => v.json()).catch(() => ({ success: false, error: 'Sync gagal' })); if (r.success) toast.success('Google sinkron', `${r.data.importedCalendars} kalender, ${r.data.importedEvents} event diperbarui.`); else toast.error('Sinkronisasi gagal', r.error); }} className="h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4"/>Sync Now</button>
+                    <button onClick={async () => { try { const r = await postJson<{ data: { importedCalendars: number; importedEvents: number } }>('/api/calendar/google/sync', {}); toast.success('Google sinkron', `${r.data.importedCalendars} kalender, ${r.data.importedEvents} event diperbarui.`); } catch (e: any) { toast.error('Sinkronisasi gagal', e?.message || 'Sync gagal'); } }} className="h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4"/>Sync Now</button>
                     <button onClick={disconnectGoogle} className="h-10 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 text-sm font-medium">Putuskan</button>
                   </div>
                 ) : (
@@ -501,13 +485,12 @@ export default function ProfilePage() {
 function ConnectedDevicesSection({ isDark }: { isDark: boolean }) {
   const [devices, setDevices] = useState<any[]>([]);
   useEffect(() => {
-    fetch("/api/user/tokens", { credentials: "include" })
-      .then(r => r.json())
-      .then(d => { if (d.success) setDevices(d.data.tokens); })
+    getJson<{ data: { tokens: any[] } }>("/api/user/tokens")
+      .then(d => { if (d) setDevices(d.data.tokens); })
       .catch(() => {});
   }, []);
   const handleRevoke = async (id: string) => {
-    await fetch(`/api/user/tokens?id=${id}`, { method: "DELETE", credentials: "include" });
+    await deleteJson(`/api/user/tokens?id=${id}`).catch(() => undefined);
     setDevices(devices.filter((d: any) => d.id !== id));
   };
   return (

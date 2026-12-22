@@ -15,6 +15,7 @@ import {
   PenLine,
 } from "lucide-react";
 import { cn, formatFileSize, isImageFile, isVideoFile, isPdfFile, isOfficeFile, isTextFile } from "@/lib/utils";
+import { patchJson, postJson } from "@/lib/api";
 import { saveScrollPosition } from "@/lib/scroll-preserve";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useSelection, useSelectedItem } from "@/components/providers/selection-provider";
@@ -198,11 +199,7 @@ const FolderCard = memo(function FolderCard({
   // trashed folder chain above this folder.
   const handleRestoreFolder = useCallback(async () => {
     try {
-      await fetch("/api/files/trash", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [folder.id], action: "restore" }),
-      });
+      await patchJson("/api/files/trash", { ids: [folder.id], action: "restore" }).catch(() => undefined);
       onRefresh();
     } catch {}
   }, [folder.id, onRefresh]);
@@ -235,13 +232,8 @@ const FolderCard = memo(function FolderCard({
       setOptimisticName(newName.trim());
       setIsRenaming(false);
       try {
-        const res = await fetch(`/api/folders/${folder.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: newName.trim() }),
-        });
-        if (res.ok) onRefresh();
-        else setOptimisticName(optimisticName);
+        await patchJson(`/api/folders/${folder.id}`, { name: newName.trim() });
+        onRefresh();
       } catch {
         setOptimisticName(optimisticName);
       }
@@ -335,12 +327,8 @@ const FolderCard = memo(function FolderCard({
   // "Make a copy": duplicate this folder (with its whole subtree) next to it.
   const handleCopy = useCallback(async () => {
     try {
-      const res = await fetch("/api/files/copy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [{ id: folder.id, type: "folder" }] }),
-      });
-      if (res.ok) onRefresh();
+      await postJson("/api/files/copy", { ids: [{ id: folder.id, type: "folder" }] });
+      onRefresh();
     } catch {}
   }, [folder.id, onRefresh]);
 
@@ -348,15 +336,9 @@ const FolderCard = memo(function FolderCard({
   const handleBulkCopy = useCallback(async () => {
     const ids = getSelectedItems().map((s) => ({ id: s.id, type: s.type }));
     try {
-      const res = await fetch("/api/files/copy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      if (res.ok) {
-        clearSelection();
-        onRefresh();
-      }
+      await postJson("/api/files/copy", { ids });
+      clearSelection();
+      onRefresh();
     } catch {}
   }, [getSelectedItems, clearSelection, onRefresh]);
 
@@ -369,11 +351,7 @@ const FolderCard = memo(function FolderCard({
       return;
     }
     try {
-      await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
+      await postJson("/api/files/bulk-delete", { ids }).catch(() => undefined);
       clearSelection();
       onRefresh();
     } catch {}
@@ -641,13 +619,8 @@ const FileCard = memo(function FileCard({
       setOptimisticName(newName.trim());
       setIsRenaming(false);
       try {
-        const res = await fetch(`/api/files/${file.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: newName.trim() }),
-        });
-        if (res.ok) onRefresh();
-        else setOptimisticName(optimisticName);
+        await patchJson(`/api/files/${file.id}`, { name: newName.trim() });
+        onRefresh();
       } catch {
         setOptimisticName(optimisticName);
       }
@@ -660,13 +633,8 @@ const FileCard = memo(function FileCard({
     const newStarred = !optimisticStarred;
     setOptimisticStarred(newStarred);
     try {
-      const res = await fetch(`/api/files/${file.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isStarred: newStarred }),
-      });
-      if (res.ok) onRefresh();
-      else setOptimisticStarred(!newStarred);
+      await patchJson(`/api/files/${file.id}`, { isStarred: newStarred });
+      onRefresh();
     } catch {
       setOptimisticStarred(!newStarred);
     }
@@ -674,11 +642,7 @@ const FileCard = memo(function FileCard({
 
   // Move to trash immediately — no confirmation (recoverable from trash).
   const handleDelete = useCallback(async () => {
-    await fetch(`/api/files/${file.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isTrashed: true }),
-    });
+    await patchJson(`/api/files/${file.id}`, { isTrashed: true }).catch(() => undefined);
     onRefresh();
   }, [file.id, onRefresh]);
 
@@ -688,23 +652,15 @@ const FileCard = memo(function FileCard({
 
   // Trash only: restore a single file back to its original folder.
   const handleRestore = useCallback(async () => {
-    await fetch("/api/files/trash", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: [file.id], action: "restore" }),
-    });
+    await patchJson("/api/files/trash", { ids: [file.id], action: "restore" }).catch(() => undefined);
     onRefresh();
   }, [file.id, onRefresh]);
 
   // "Make a copy": duplicate this file in the same folder (Google Drive style).
   const handleCopy = useCallback(async () => {
     try {
-      const res = await fetch("/api/files/copy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [{ id: file.id, type: "file" }] }),
-      });
-      if (res.ok) onRefresh();
+      await postJson("/api/files/copy", { ids: [{ id: file.id, type: "file" }] });
+      onRefresh();
     } catch {}
   }, [file.id, onRefresh]);
 
@@ -712,15 +668,9 @@ const FileCard = memo(function FileCard({
   const handleBulkCopy = useCallback(async () => {
     const ids = getSelectedItems().map((s) => ({ id: s.id, type: s.type }));
     try {
-      const res = await fetch("/api/files/copy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      if (res.ok) {
-        clearSelection();
-        onRefresh();
-      }
+      await postJson("/api/files/copy", { ids });
+      clearSelection();
+      onRefresh();
     } catch {}
   }, [getSelectedItems, clearSelection, onRefresh]);
 
@@ -733,11 +683,7 @@ const FileCard = memo(function FileCard({
       return;
     }
     try {
-      await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
+      await postJson("/api/files/bulk-delete", { ids }).catch(() => undefined);
       clearSelection();
       onRefresh();
     } catch {}
@@ -746,11 +692,7 @@ const FileCard = memo(function FileCard({
   // Trash only: bulk restore every selected file.
   const handleBulkRestore = useCallback(async () => {
     const ids = getSelectedItems().map((s) => s.id);
-    await fetch("/api/files/trash", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, action: "restore" }),
-    });
+    await patchJson("/api/files/trash", { ids, action: "restore" }).catch(() => undefined);
     clearSelection();
     onRefresh();
   }, [getSelectedItems, clearSelection, onRefresh]);

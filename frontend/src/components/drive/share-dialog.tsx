@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Mail, Link, Copy, Check, Trash2, Globe, Lock, Clock, Eye, Download, Users, Shield, Calendar } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody } from "@/components/ui/modal";
 
@@ -80,16 +81,17 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
       params.set("shareableId", singleId);
     }
 
-    const res = await fetch(`/api/share?${params}`);
-    const data = await res.json();
-    if (data.success) {
-      setShares(data.data.shares);
-    }
+    try {
+      const data = await getJson<{ data: { shares: Share[] } }>(`/api/share?${params}`);
+      if (data) {
+        setShares(data.data.shares);
+      }
+    } catch {}
   };
 
   useEffect(() => {
     fetchShares();
-    fetch("/api/groups", { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setGroups(d.data.groups); }).catch(()=>{});
+    getJson<{ data: { groups: any[] } }>("/api/groups").then(d=>{ if(d) setGroups(d.data.groups); }).catch(()=>{});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [singleId, singleType, isBulk]);
 
@@ -103,10 +105,9 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
       else if (singleType === "folder") payload.folderId = singleId;
       else if (singleType === "note") payload.noteId = singleId;
       if (singleType && singleId) { payload.shareableType = singleType; payload.shareableId = singleId; }
-      const res = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const data = await res.json();
-      if (data.success) { setSelectedGroup(""); fetchShares(); } else setError(data.error);
-    } catch { setError("Failed to share"); } finally { setIsLoading(false); }
+      await postJson("/api/share", payload);
+      setSelectedGroup(""); fetchShares();
+    } catch (e: any) { setError(e instanceof ApiError ? e.message : "Failed to share"); } finally { setIsLoading(false); }
   };
 
   const handleShareWithEmail = async () => {
@@ -136,38 +137,19 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
       }
 
       if (isBulk) {
-        const res = await fetch("/api/files/bulk-share", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ids: items.map((item) => item.id),
-            email: email.trim(),
-            permission,
-          }),
+        await postJson("/api/files/bulk-share", {
+          ids: items.map((item) => item.id),
+          email: email.trim(),
+          permission,
         });
-        const data = await res.json();
-        if (data.success) {
-          onClose();
-        } else {
-          setError(data.error);
-        }
+        onClose();
       } else {
-        const res = await fetch("/api/share", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-
-        if (data.success) {
-          setEmail("");
-          fetchShares();
-        } else {
-          setError(data.error);
-        }
+        await postJson("/api/share", payload);
+        setEmail("");
+        fetchShares();
       }
-    } catch {
-      setError("Failed to share");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to share");
     } finally {
       setIsLoading(false);
     }
@@ -207,24 +189,18 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
       if (isBulk) {
         const links = await Promise.all(
           items.map(async (item) => {
-            const res = await fetch("/api/share", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                shareableType: item.type,
-                shareableId: item.id,
-                fileId: item.type === "file" ? item.id : undefined,
-                folderId: item.type === "folder" ? item.id : undefined,
-                visibility: "LINK",
-                permission,
-                password: password.trim() || undefined,
-                expiresAt: payload.expiresAt,
-                maxViews: payload.maxViews,
-                allowDownload,
-              }),
+            const data = await postJson<{ data: { share: { shareToken: string } } }>("/api/share", {
+              shareableType: item.type,
+              shareableId: item.id,
+              fileId: item.type === "file" ? item.id : undefined,
+              folderId: item.type === "folder" ? item.id : undefined,
+              visibility: "LINK",
+              permission,
+              password: password.trim() || undefined,
+              expiresAt: payload.expiresAt,
+              maxViews: payload.maxViews,
+              allowDownload,
             });
-            const data = await res.json();
-            if (!data.success) throw new Error(data.error || "Failed to create link");
             return `${window.location.origin}/s/${data.data.share.shareToken}`;
           })
         );
@@ -232,23 +208,14 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
       } else {
-        const res = await fetch("/api/share", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
+        const data = await postJson<{ data: { share: { shareToken: string } } }>("/api/share", payload);
 
-        if (data.success) {
-          const link = `${window.location.origin}/s/${data.data.share.shareToken}`;
-          await navigator.clipboard.writeText(link);
-          setJustCreatedLink(link);
-          setCopied(true);
-          fetchShares();
-          setTimeout(() => setCopied(false), 2000);
-        } else {
-          setError(data.error);
-        }
+        const link = `${window.location.origin}/s/${data.data.share.shareToken}`;
+        await navigator.clipboard.writeText(link);
+        setJustCreatedLink(link);
+        setCopied(true);
+        fetchShares();
+        setTimeout(() => setCopied(false), 2000);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create link");
@@ -271,7 +238,7 @@ export function ShareDialog({ items, fileName, onClose }: ShareDialogProps) {
   };
 
   const handleRevoke = async (shareId: string) => {
-    await fetch(`/api/share/${shareId}`, { method: "DELETE" });
+    await deleteJson(`/api/share/${shareId}`).catch(() => undefined);
     fetchShares();
   };
 

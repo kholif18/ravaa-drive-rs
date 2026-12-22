@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Header } from "@/components/layout/header";
 import { formatFileSize, cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import {
@@ -61,17 +62,16 @@ export default function AdminStoragePage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/storage-locations");
-      const json = await res.json();
-      if (json.success) {
+      const json = await getJson<{ data: { locations: StorageLocation[]; mounts: any[] } }>("/api/admin/storage-locations");
+      if (json) {
         setLocations(json.data.locations);
         setMounts(json.data.mounts);
         setError(null);
       } else {
-        setError(json.error || "Failed to load storage info");
+        setError("Failed to load storage info");
       }
-    } catch {
-      setError("Failed to load storage info");
+    } catch (e: any) {
+      setError(e instanceof ApiError ? e.message : "Failed to load storage info");
     } finally {
       setIsLoading(false);
     }
@@ -84,21 +84,12 @@ export default function AdminStoragePage() {
   const addPath = async (pathToAdd: string) => {
     setBusyId(pathToAdd);
     try {
-      const res = await fetch("/api/admin/storage-locations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: pathToAdd }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        toast.success("Location added", `"${pathToAdd}" added. New uploads will use the disk with the most free space.`);
-        setManualPath("");
-        await fetchData();
-      } else {
-        toast.error("Failed to add location", json.error);
-      }
-    } catch {
-      toast.error("Failed to add location", "Please check your connection and try again.");
+      await postJson("/api/admin/storage-locations", { path: pathToAdd });
+      toast.success("Location added", `"${pathToAdd}" added. New uploads will use the disk with the most free space.`);
+      setManualPath("");
+      await fetchData();
+    } catch (e: any) {
+      toast.error("Failed to add location", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setBusyId(null);
     }
@@ -107,20 +98,11 @@ export default function AdminStoragePage() {
   const removeLocation = async (loc: StorageLocation) => {
     setBusyId(loc.id);
     try {
-      const res = await fetch("/api/admin/storage-locations", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: loc.id }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        toast.success("Location removed", `"${loc.path}" has been removed.`);
-        await fetchData();
-      } else {
-        toast.error("Failed to remove location", json.error);
-      }
-    } catch {
-      toast.error("Failed to remove location", "Please check your connection and try again.");
+      await deleteJson("/api/admin/storage-locations", { id: loc.id });
+      toast.success("Location removed", `"${loc.path}" has been removed.`);
+      await fetchData();
+    } catch (e: any) {
+      toast.error("Failed to remove location", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setBusyId(null);
     }
@@ -147,25 +129,16 @@ export default function AdminStoragePage() {
   const toggleDefaultStorage = async (enabled: boolean) => {
     setBusyId("default");
     try {
-      const res = await fetch("/api/admin/storage-locations", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ defaultEnabled: enabled }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        toast.success(
-          "Storage settings updated",
-          enabled
-            ? "System disk (Default) is accepting uploads again."
-            : "System disk is now System only — new uploads go to other disks."
-        );
-        await fetchData();
-      } else {
-        toast.error("Failed to update settings", json.error);
-      }
-    } catch {
-      toast.error("Failed to update settings", "Please check your connection and try again.");
+      await patchJson("/api/admin/storage-locations", { defaultEnabled: enabled });
+      toast.success(
+        "Storage settings updated",
+        enabled
+          ? "System disk (Default) is accepting uploads again."
+          : "System disk is now System only — new uploads go to other disks."
+      );
+      await fetchData();
+    } catch (e: any) {
+      toast.error("Failed to update settings", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setBusyId(null);
     }
@@ -181,24 +154,15 @@ export default function AdminStoragePage() {
     if (!moveSource || !moveTarget) return;
     setIsMoving(true);
     try {
-      const res = await fetch("/api/admin/storage-locations/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fromId: moveSource.id, toId: moveTarget }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        toast.success(
-          "Files moved",
-          `Moved ${json.data.movedFiles} file${json.data.movedFiles === 1 ? "" : "s"} & ${json.data.movedVersions} version${json.data.movedVersions === 1 ? "" : "s"} to the target. Source is now empty — you can remove it from this panel.`
-        );
-        setMoveSource(null);
-        await fetchData();
-      } else {
-        toast.error("Failed to move files", json.error);
-      }
-    } catch {
-      toast.error("Failed to move files", "Please check your connection and try again.");
+      const json = await postJson<{ data: { movedFiles: number; movedVersions: number } }>("/api/admin/storage-locations/move", { fromId: moveSource.id, toId: moveTarget });
+      toast.success(
+        "Files moved",
+        `Moved ${json.data.movedFiles} file${json.data.movedFiles === 1 ? "" : "s"} & ${json.data.movedVersions} version${json.data.movedVersions === 1 ? "" : "s"} to the target. Source is now empty — you can remove it from this panel.`
+      );
+      setMoveSource(null);
+      await fetchData();
+    } catch (e: any) {
+      toast.error("Failed to move files", e instanceof ApiError ? e.message : "Please check your connection and try again.");
     } finally {
       setIsMoving(false);
     }

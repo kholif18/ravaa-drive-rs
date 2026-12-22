@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
@@ -51,9 +52,8 @@ export function SearchDropdown({ query, onQueryChange, onClose }: SearchDropdown
     const debounce = setTimeout(async () => {
       setIsLoading(true);
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
-        const data = await res.json();
-        if (data.success) {
+        const data = await getJson<{ data: { folders: any[]; files: any[] } }>(`/api/search?q=${encodeURIComponent(query)}`);
+        if (data) {
           const items: SearchResult[] = [
             ...data.data.folders.map((f: any) => ({ id: f.id, name: f.name, type: "folder" as const })),
             ...data.data.files.map((f: any) => ({

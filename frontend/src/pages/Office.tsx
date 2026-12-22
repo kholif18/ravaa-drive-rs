@@ -11,6 +11,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { useTheme } from "@/components/providers/theme-provider";
 import { cn } from "@/lib/utils";
+import { ApiError, getJsonStrict } from "@/lib/api";
 
 export default function OfficePage() {
   const { fileId = "" } = useParams();
@@ -38,15 +39,27 @@ export default function OfficePage() {
     (async () => {
       try {
         const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-        const res = await fetch(`/api/office/${fileId}${qs}`);
-        const j = await res.json().catch(() => null);
-        if (cancelled) return;
-        if (j?.success && j.data?.url) {
-          // Mirror `redirect(finalUrl)` — pindah penuh ke server Collabora.
-          window.location.href = j.data.url as string;
-          return;
+        // Respons office memakai diskriminator `code` di luar envelope
+        // standar — ApiError.body mempertahankan body mentahnya.
+        let jcode: string | undefined;
+        let jerror: string | undefined;
+        try {
+          const j = await getJsonStrict<any>(`/api/office/${fileId}${qs}`);
+          if (cancelled) return;
+          if (j?.success && j.data?.url) {
+            // Mirror `redirect(finalUrl)` — pindah penuh ke server Collabora.
+            window.location.href = j.data.url as string;
+            return;
+          }
+          jcode = j?.code as string | undefined;
+          jerror = j?.error;
+        } catch (e: any) {
+          if (cancelled) return;
+          const body: any = e instanceof ApiError ? e.body : null;
+          jcode = body?.code;
+          jerror = body?.error ?? (e instanceof ApiError ? e.message : undefined);
         }
-        switch (j?.code as string | undefined) {
+        switch (jcode) {
           case "unauthenticated":
             navigate(`/login?from=${encodeURIComponent(`/office/${fileId}`)}`, { replace: true });
             return;
@@ -70,7 +83,7 @@ export default function OfficePage() {
             // discovery_failed / internal — pesan dari server (memuat URL office).
             setScreen({
               title: "Editor tidak dapat dijalankan",
-              desc: j?.error ?? "Server office tidak merespons. Periksa apakah container Collabora berjalan, lalu coba lagi.",
+              desc: jerror ?? "Server office tidak merespons. Periksa apakah container Collabora berjalan, lalu coba lagi.",
             });
             return;
         }

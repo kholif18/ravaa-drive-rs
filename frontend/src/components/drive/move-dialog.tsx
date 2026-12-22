@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ChevronRight, Home, Loader2 } from "lucide-react";
 import { KoraFolderIcon } from "./kora-icon";
 import { cn } from "@/lib/utils";
+import { getJson, patchJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 
@@ -37,9 +38,8 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
     params.set("folderId", parentId || "root");
 
     try {
-      const res = await fetch(`/api/files?${params}`);
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { folders: any[] } }>(`/api/files?${params}`);
+      if (data) {
         setFolders(data.data.folders);
       }
     } catch {}
@@ -63,11 +63,9 @@ export function MoveDialog({ fileId, fileName, onClose, onComplete }: MoveDialog
   const handleMove = async () => {
     setIsMoving(true);
     try {
-      await fetch(`/api/files/${fileId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folderId: currentFolderId }),
-      });
+      // Perilaku lama: onComplete jalan walau server menolak
+      // (fetch lama tidak memeriksa respons).
+      await patchJson(`/api/files/${fileId}`, { folderId: currentFolderId }).catch(() => undefined);
       onComplete();
     } catch {} finally {
       setIsMoving(false);
