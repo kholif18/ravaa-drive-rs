@@ -6,6 +6,13 @@ versi mengikuti [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Diperbaiki
+
+- Konfigurasi Collabora untuk akses LAN HTTP langsung:
+  `ssl.termination=false` (sebelumnya `true` membuat browser mencoba
+  TLS ke port plain sehingga editor tidak termuat; terverifikasi
+  lewat build lokal CODE 26.04 + uji browser sungguhan).
+
 ## [1.1.0] — 2026-12-22
 
 ### Ditambahkan

@@ -43,11 +43,14 @@ services:
       retries: 3
       start_period: 20s
 
+  # ssl.termination=false: akses browser LAN HTTP langsung. Set true
+  # hanya bila Collabora diletakkan di balik reverse proxy HTTPS
+  # (dengan true pada HTTP polos, editor gagal termuat — teruji).
   collabora:
     image: collabora/code:latest
     restart: unless-stopped
     environment:
-      extra_params: --o:ssl.enable=false --o:ssl.termination=true --o:wopi.host[0]=app --o:net.post_allow.host[0]=. --o:storage.wopi.host[0]=app
+      extra_params: --o:ssl.enable=false --o:ssl.termination=false --o:wopi.host[0]=app --o:net.post_allow.host[0]=. --o:storage.wopi.host[0]=app
       username: ${COLLABORA_ADMIN_USER:-admin}
       password: ${COLLABORA_ADMIN_PASSWORD:-admin}
       DONT_GEN_SSL_CERT: "true"
