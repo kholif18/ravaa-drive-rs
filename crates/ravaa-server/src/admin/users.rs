@@ -447,6 +447,18 @@ pub async fn delete(
     .execute(&state.db)
     .await
     .map_err(|e| {
+        // FK RESTRICT (File/Folder.ownerId dsb.): pengguna masih punya
+        // data — konflik bisnis (409), bukan kesalahan server. Dulu
+        // semua error jadi 500 generik sehingga alasan tak terlihat.
+        let fk = matches!(&e, sqlx::Error::Database(db)
+            if db.code().as_deref() == Some("23503"))
+            || e.to_string().to_ascii_lowercase().contains("foreign key");
+        if fk {
+            return ApiError::conflict(
+                "Pengguna masih memiliki data (file, folder, catatan, atau aktivitas). \
+                 Hapus atau pindahkan data tersebut dulu sebelum menghapus pengguna.",
+            );
+        }
         tracing::error!(error = %e, "admin delete user");
         ApiError::internal_leaky("Internal server error")
     })?;

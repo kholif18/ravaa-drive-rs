@@ -334,6 +334,40 @@ async fn users_flow() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(v, json!({ "success": true }));
 
+    // DELETE pengguna yang masih punya file → 409 pesan jelas (bukan 500):
+    // FK RESTRICT File.ownerId menahan DELETE sampai datanya bersih.
+    insert_user(
+        &pool,
+        "fk1",
+        "fk1@ravaa.local",
+        "user",
+        "2026-01-01T00:00:00.000+00:00",
+    )
+    .await;
+    let now = db::prisma_now();
+    sqlx::query(
+        "INSERT INTO File (id, name, folderId, ownerId, filePath, mimeType, fileSize, isStarred, isTrashed, createdAt, updatedAt) \
+         VALUES ('fk-file', 'f.txt', NULL, 'fk1', 'fk1/f.txt', 'text/plain', 1, 0, 0, ?, ?)",
+    )
+    .bind(&now)
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .expect("insert file fk1");
+    let (st, v) = req(&app, "DELETE", "/api/admin/users/fk1", Some(&admin), None).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("masih memiliki data"),
+        "{v}"
+    );
+    // Setelah file-nya dihapus, DELETE pengguna berhasil.
+    sqlx::query("DELETE FROM File WHERE id = 'fk-file'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (st, v) = req(&app, "DELETE", "/api/admin/users/fk1", Some(&admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+
     // user biasa tak bisa DELETE.
     let (st, v) = req(&app, "DELETE", "/api/admin/users/usr1", Some(&user), None).await;
     assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
