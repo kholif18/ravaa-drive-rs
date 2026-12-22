@@ -144,8 +144,20 @@ pub async fn launch(
 
     // Dokumen discovery — `urlsrc` template berganti tiap rilis CODE, jadi
     // diambil saat runtime (fetch server-side ala `fetch()` Next lama;
-    // browser tak perlu tahu CORS-nya).
-    let xml = fetch_discovery(&collabora_url).await.map_err(|()| {
+    // browser tak perlu tahu CORS-nya). Fetch memakai URL internal bila
+    // diset (COLLABORA_INTERNAL_URL, mis. http://collabora:9980 antar
+    // container) — URL browser publik (tunnel) tak selalu terjangkau
+    // dari LAN sendiri (hairpin NAT), sedangkan URL hasil akhir tetap
+    // memakai URL browser di bawah.
+    let fetch_url = {
+        let internal = wopi::get_collabora_internal_url();
+        if internal.is_empty() {
+            collabora_url.clone()
+        } else {
+            internal
+        }
+    };
+    let xml = fetch_discovery(&fetch_url).await.map_err(|()| {
         ApiError::coded(
             StatusCode::BAD_GATEWAY,
             format!(

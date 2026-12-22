@@ -36,10 +36,11 @@ use ravaa_server::wopi;
 use std::sync::Arc;
 use tower::ServiceExt;
 
-const ENV_KEYS: [&str; 6] = [
+const ENV_KEYS: [&str; 7] = [
     "COLLABORA_URL",
     "COLLABORA_URL_LAN",
     "COLLABORA_URL_TUNNEL",
+    "COLLABORA_INTERNAL_URL",
     "APP_URL",
     "WOPI_INTERNAL_URL",
     "COLLABORA_WOPI_SECRET",
@@ -741,6 +742,29 @@ async fn office_wopi_permission_url_and_launch_edges() {
         "placeholder bersih: {url}"
     );
     assert!(url.contains("WOPISrc="), "WOPISrc tetap ditambah: {url}");
+
+    // ── Fetch internal terpisah dari URL browser publik tak terjangkau ─
+    // (hairpin NAT: dari LAN, URL publik sendiri tak ter-resolve balik;
+    // discovery diambil dari COLLABORA_INTERNAL_URL, URL editor tetap
+    // memakai origin browser publik).
+    {
+        let port = spawn_http(
+            200,
+            leak("<wopi-discovery><action name=\"edit\" urlsrc=\"http://collabora-internal-apapun/cool.html?\"/></wopi-discovery>".into()),
+        )
+        .await;
+        std::env::set_var("COLLABORA_URL", "https://office.invalid");
+        std::env::set_var("COLLABORA_INTERNAL_URL", format!("http://127.0.0.1:{port}"));
+        let (st, v) = get_json(&app, "/api/office/w-admindoc", Some(&tadm)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let url = v["data"]["url"].as_str().unwrap().to_string();
+        assert!(
+            url.starts_with("https://office.invalid/"),
+            "origin browser dipertahankan: {url}"
+        );
+        std::env::remove_var("COLLABORA_INTERNAL_URL");
+        std::env::remove_var("COLLABORA_URL");
+    }
 
     // ── Production tanpa secret: discovery OK lalu buat token gagal ────
     {

@@ -287,6 +287,17 @@ fn is_lan_host(host: &str) -> bool {
             .all(|p| !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// URL Collabora untuk fetch server-side (discovery) — boleh beda dari
+/// URL browser (tunnel publik) karena hairpin NAT dari LAN ke domain
+/// publik sendiri sering gagal. Kosong = pakai URL browser.
+pub fn get_collabora_internal_url() -> String {
+    std::env::var("COLLABORA_INTERNAL_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .unwrap_or_default()
+}
+
 /// URL WOPI host yang DAPAT dijangkau container Collabora (server-to-server)
 /// — bukan dari browser. Default `http://app:2713` (service `app` di
 /// compose; mirror default lama `http://app:3000` menyesuaikan port Rust).
