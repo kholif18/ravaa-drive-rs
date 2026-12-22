@@ -13,7 +13,7 @@
 
 1. **Build release binary** (di mesin dev):
 ```bash
-cd /home/seira/Projects/ravaa-drive-rust
+cd <folder-repo-ravaa-drive-rs>
 cargo build -p ravaa-server --release
 # Output: target/release/ravaa-drive (~50 MB)
 ```
@@ -24,19 +24,27 @@ scp target/release/ravaa-drive user@server:/opt/ravaa-drive/
 chmod +x /opt/ravaa-drive/ravaa-drive
 ```
 
-3. **Setup data directory:**
+   Frontend (SPA) ikut disalin — unit systemd bekerja dari
+   `/opt/ravaa-drive` sehingga `dist` harus di `frontend/dist` di sana:
+
+   ```bash
+   # di mesin dev, setelah build frontend:
+   scp -r frontend/dist user@server:/opt/ravaa-drive/frontend/dist
+   ```
+
+4. **Setup data directory:**
 ```bash
 sudo mkdir -p /opt/ravaa-drive/data/{uploads,backups}
 sudo chown -R ravaa:ravaa /opt/ravaa-drive/
 sudo chmod 700 /opt/ravaa-drive/data
 ```
 
-4. **Create systemd user & group:**
+5. **Create systemd user & group:**
 ```bash
 sudo useradd -r -s /bin/false -d /opt/ravaa-drive ravaa
 ```
 
-5. **Copy config template:**
+6. **Copy config template:**
 ```bash
 cp .env.example /opt/ravaa-drive/.env
 # Edit /opt/ravaa-drive/.env — isi JWT_SECRET, CRON_SECRET, dsb.
@@ -49,7 +57,7 @@ cp .env.example /opt/ravaa-drive/.env
 #   COLLABORA_WOPI_SECRET=<openssl rand -hex 32>  # jika pakai office
 ```
 
-6. **Install systemd units:**
+7. **Install systemd units:**
 ```bash
 sudo cp deploy/ravaa-drive.service /etc/systemd/system/
 sudo cp deploy/ravaa-drive-backup.service deploy/ravaa-drive-backup.timer /etc/systemd/system/
@@ -88,6 +96,39 @@ curl -H "x-cron-secret: $(grep CRON_SECRET /opt/ravaa-drive/.env | cut -d= -f2)"
   http://localhost:2713/api/cron/trash
 ```
 
+### Buat akun admin pertama
+
+Tidak ada endpoint/halaman registrasi (by design — akun hanya dibuat
+admin). Setelah service pertama kali start (skema DB terbuat otomatis),
+hentikan, sisipkan admin, lalu start lagi:
+
+```bash
+sudo systemctl stop ravaa-drive
+python3 - <<'PY'
+import sqlite3, secrets, string
+from datetime import datetime, timezone
+import bcrypt
+
+db = sqlite3.connect("/opt/ravaa-drive/data/ravaa.db")
+uid = "c" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(24))
+now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
+pw = bcrypt.hashpw("GANTI_DENGAN_PASSWORD_KUAT".encode(), bcrypt.gensalt(rounds=12)).decode()
+db.execute(
+    'INSERT INTO "User" (id,email,password,"fullName",role,"storageLimit","storageUsed","isActive","createdAt","updatedAt") '
+    "VALUES (?,?,?,?,?,5368709120,0,1,?,?)",
+    (uid, "admin@contoh.local", pw, "Admin", "admin", now, now),
+)
+db.commit()
+print("admin dibuat:", uid)
+PY
+sudo systemctl start ravaa-drive
+```
+
+Butuh modul Python `bcrypt` (`pip install bcrypt` bila belum ada).
+Ganti email/password contoh sebelum menjalankan; verifikasi dengan
+login lewat browser di `http://<ip-server>:2713`. Akun berikutnya
+dibuat dari panel **Admin → Users**.
+
 ---
 
 ## Docker Deployment (Mini PC)
@@ -95,7 +136,7 @@ curl -H "x-cron-secret: $(grep CRON_SECRET /opt/ravaa-drive/.env | cut -d= -f2)"
 ### Build image (dev machine only)
 
 ```bash
-cd /home/seira/Projects/ravaa-drive-rust
+cd <folder-repo-ravaa-drive-rs>
 docker build -t kholif18/ravaa-drive-rs:latest .
 docker push kholif18/ravaa-drive-rs:latest
 ```
@@ -120,6 +161,35 @@ docker logs ravaa-drive-app-1
 # /etc/cron.d/ravaa-backup
 0 2 * * * docker exec ravaa-drive-app-1 ravaa-drive backup >> /var/log/ravaa-backup.log 2>&1
 ```
+
+---
+
+## Office (Collabora) — Opsional
+
+Editor office berjalan di proses Collabora CODE terpisah; Ravaa
+menjadi WOPI host. Terverifikasi end-to-end (discovery asli,
+CheckFileInfo/GetFile, PutFile + versi, sesi browser sungguhan)
+pada 22 Des 2026.
+
+- **Docker**: service `collabora` di `docker-compose.home.yml`
+  sudah siap (port 9980). Untuk deployment binary/systemd,
+  jalankan image `collabora/code` (atau paket CODE-deb) di host
+  yang sama dengan parameter setara compose.
+- **Penting — `ssl.termination`**: untuk akses HTTP LAN langsung
+  pakai `--o:ssl.enable=false --o:ssl.termination=false`.
+  `termination=true` hanya bila Collabora diletakkan di balik
+  reverse proxy HTTPS. Dengan `true` pada HTTP polos, discovery
+  mengiklankan URL https dan browser mencoba TLS ke port plain
+  sehingga editor tidak pernah termuat.
+- **Env sisi Ravaa**: `COLLABORA_URL_LAN` (browser LAN/localhost),
+  `COLLABORA_URL_TUNNEL` (browser via domain HTTPS, deteksi lewat
+  `APP_URL`), fallback `COLLABORA_URL`, `WOPI_INTERNAL_URL` (URL
+  Ravaa yang dapat dijangkau proses Collabora), dan
+  `COLLABORA_WOPI_SECRET` (≥32 karakter, wajib).
+- Port **9980** harus terbuka dari browser (firewall host).
+
+Cek cepat: `curl -s {COLLABORA_URL_LAN}/hosting/discovery` harus
+membalas `200` dengan dokumen `<wopi-discovery>`.
 
 ---
 
@@ -280,9 +350,21 @@ rm -f /opt/ravaa-drive/data/backups/ravaa-*.db.bak.* # keep latest 7
 ```bash
 # Check env vars set:
 grep COLLABORA /opt/ravaa-drive/.env
+grep WOPI_INTERNAL_URL /opt/ravaa-drive/.env
 # COLLABORA_WOPI_SECRET must be 32+ char
-# COLLABORA_URL_LAN atau COLLABORA_URL harus reachable dari browser
+# {COLLABORA_URL_LAN}/hosting/discovery harus membalas 200:
+curl -s http://<ip-host>:9980/hosting/discovery | head -c 200
 ```
+
+- Editor tidak pernah termuat / browser mencoba TLS ke port 9980:
+  `ssl.termination` masih `true` padahal akses HTTP LAN langsung —
+  set `false` (lihat seksi Office).
+- Dokumen gagal dibuka walau editor tampil: `WOPI_INTERNAL_URL`
+  tidak terjangkau dari proses Collabora (uji
+  `curl {WOPI_INTERNAL_URL}/api/health` dari host/container
+  Collabora).
+- Editor tidak terjangkau dari browser LAN: port 9980 tertutup
+  firewall (`sudo ufw allow 9980/tcp`).
 
 ---
 

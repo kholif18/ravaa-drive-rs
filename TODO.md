@@ -40,6 +40,11 @@
 > Catatan 22 Des 2026 (tuntas): publikasi oleh pemilik akun selesai
 > — PyPI live 1.0.0; npm live 1.0.0 (sempat staged lalu terpromosi).
 > Sisa TODO hanya Explorer (Phase 2) yang ditunda atas permintaan user.
+>
+> Catatan 22 Des 2026 (dok rilis): README/instalasi/DEPLOYMENT/
+> WEBDAV/.env.example diperbarui untuk 1.1.0 — akun admin pertama,
+> Collabora LAN `ssl.termination=false` (compose + panduan),
+> troubleshooting Explorer.
 
 ---
 

@@ -81,6 +81,20 @@ rclone cat ravaa:Proyek/laporan.pdf
    `net use https://domain.tld/webdav /user:email password`
    atau tambahkan sertifikat ke trusted root (WebDAV Windows menolak
    self-signed certificate).
+5. Khusus HTTP polos di LAN (tidak ada SSL): Windows menolak
+   mengirim kredensial Basic lewat HTTP secara default — set
+   `HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters\BasicAuthLevel`
+   (DWORD) ke `2`, restart layanan **WebClient**, lalu mapping ulang.
+   Matikan juga **proxy auto-detect** (Settings → Network & Internet →
+   Proxy) — deteksi WPAD di LAN adalah penyebab umum wizard
+   menggantung lama di “Attempting to connect”. Login yang lambat
+   (puluhan detik) masih normal di server CPU rendah karena
+   verifikasi password bcrypt per-request.
+6. Alternatif bila wizard gagal: dari CMD jalankan
+   `net use Z: http://<ip-server>:2713/webdav/ /user:<email> <password>`
+   dan perhatikan nomor “System error” bila gagal (67 = path tidak
+   ketemu, 86/1326 = kredensial ditolak). Pastikan layanan
+   **WebClient** berstatus Running di `services.msc`.
 
 ### Cyberduck / Mountain Duck
 
