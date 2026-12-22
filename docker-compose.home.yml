@@ -46,6 +46,11 @@ services:
   # ssl.termination=false: akses browser LAN HTTP langsung. Set true
   # hanya bila Collabora diletakkan di balik reverse proxy HTTPS
   # (dengan true pada HTTP polos, editor gagal termuat — teruji).
+  # Untuk tunnel HTTPS (mis. Cloudflare Zero Trust) WAJIB
+  # --o:ssl.enable=false --o:ssl.termination=true agar klien web
+  # memakai wss:// (bukan ws:// yang diblokir mixed-content) —
+  # terverifikasi 22 Des 2026 di jaringan tunnel office.<domain>:
+  # discovery publik mengiklankan https:// dan websocket 101.
   collabora:
     image: collabora/code:latest
     restart: unless-stopped
