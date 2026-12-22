@@ -264,6 +264,13 @@ async fn office_wopi_permission_url_and_launch_edges() {
         8,
     )
     .await;
+    // Launcher bahagia memakai admin sebagai PEMILIK file (pasca-fix
+    // can_view_file, admin asing tak lagi lolos di file root).
+    sqlx::query("UPDATE File SET ownerId = 'owadm' WHERE id = 'w-admindoc'")
+        .execute(&fx.pool())
+        .await
+        .unwrap();
+    seed_file("w-rootfile", "rootfile.docx", None, "w2/doc.docx", false, 8).await;
     seed_file("w-leaf", "sub/leaf.docx", None, "w2/leaf.docx", false, 4).await;
     seed_file(
         "w-subdoc",
@@ -326,6 +333,21 @@ async fn office_wopi_permission_url_and_launch_edges() {
     assert!(
         !perm.can_view && !perm.can_edit,
         "asing tanpa share (file dalam folder)"
+    );
+    // Regresi quirk root: file di root milik ow1 tak terbaca ow2.
+    let perm = wopi::resolve_wopi_permission(&state, "w-rootfile", Some("ow2"), None)
+        .await
+        .unwrap();
+    assert!(
+        !perm.can_view && !perm.can_edit,
+        "asing tanpa share (file root)"
+    );
+    let perm = wopi::resolve_wopi_permission(&state, "w-rootfile", Some("ow1"), None)
+        .await
+        .unwrap();
+    assert!(
+        perm.can_view && perm.can_edit,
+        "pemilik file root tetap penuh"
     );
     let perm = wopi::resolve_wopi_permission(&state, "ghost", Some("ow1"), None)
         .await
@@ -672,20 +694,17 @@ async fn office_wopi_permission_url_and_launch_edges() {
     let noedit = spawn_http(
         200,
         leak(
-            "<wopi-discovery><action name=\"edit\" urlsrc=\"http://x/e\"/></wopi-discovery>".into(),
+            "<wopi-discovery><action name=\"view\" urlsrc=\"http://x/v\"/></wopi-discovery>".into(),
         ),
     )
     .await;
     std::env::set_var("COLLABORA_URL", format!("http://127.0.0.1:{noedit}"));
     let (st, v) = get_json(&app, "/api/office/w-admindoc", Some(&tadm)).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
-    assert_eq!(
-        v["code"], "discovery_failed",
-        "aksi view absen (admin file root: can_edit=false)"
-    );
+    assert_eq!(v["code"], "discovery_failed", "aksi edit absen");
 
     // ── Template: pemisah '&' (sudah ada query) ────────────────────────
-    let withq = spawn_http(200, leak("<wopi-discovery><action name=\"view\" urlsrc=\"http://collabora.example/cool.html?foo=bar\"/></wopi-discovery>".into())).await;
+    let withq = spawn_http(200, leak("<wopi-discovery><action name=\"edit\" urlsrc=\"http://collabora.example/cool.html?foo=bar\"/></wopi-discovery>".into())).await;
     std::env::set_var("COLLABORA_URL", format!("http://127.0.0.1:{withq}"));
     let (st, v) = get_json(&app, "/api/office/w-admindoc", Some(&tadm)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
@@ -694,7 +713,7 @@ async fn office_wopi_permission_url_and_launch_edges() {
 
     // ── Template: pemisah '?' (belum ada query) + origin sama ──────────
     let noq = spawn_http_dyn(200, |p| {
-        format!("<wopi-discovery><action name=\"view\" urlsrc=\"http://127.0.0.1:{p}/editor\"/></wopi-discovery>")
+        format!("<wopi-discovery><action name=\"edit\" urlsrc=\"http://127.0.0.1:{p}/editor\"/></wopi-discovery>")
     })
     .await;
     std::env::set_var("COLLABORA_URL", format!("http://127.0.0.1:{noq}"));
@@ -704,7 +723,7 @@ async fn office_wopi_permission_url_and_launch_edges() {
     assert!(url.contains("/editor?access_token="), "sep ?: {url}");
 
     // ── Template: placeholder [FILEID]/[ACCESS_TOKEN]/[EDIT_LOCK_ID] ───
-    let ph = spawn_http(200, leak("<wopi-discovery><action name=\"view\" urlsrc=\"http://collabora.example/cool.html?[FILEID]&amp;t=[ACCESS_TOKEN]&amp;lock=[EDIT_LOCK_ID]\"/></wopi-discovery>".into())).await;
+    let ph = spawn_http(200, leak("<wopi-discovery><action name=\"edit\" urlsrc=\"http://collabora.example/cool.html?[FILEID]&amp;t=[ACCESS_TOKEN]&amp;lock=[EDIT_LOCK_ID]\"/></wopi-discovery>".into())).await;
     std::env::set_var("COLLABORA_URL", format!("http://127.0.0.1:{ph}"));
     let (st, v) = get_json(&app, "/api/office/w-admindoc", Some(&tadm)).await;
     assert_eq!(st, StatusCode::OK, "{v}");

@@ -129,6 +129,10 @@ async fn bulk_download_edges() {
         .login(&app, "bd-owner@ravaa.local", "secret123")
         .await
         .unwrap();
+    let t2 = fx
+        .login(&app, "bd-other@ravaa.local", "secret123")
+        .await
+        .unwrap();
 
     seed_folder(&fx, "bd-f", "Docs", None, "bd1").await;
     seed_folder(&fx, "bd-sub", "2024", Some("bd-f"), "bd1").await;
@@ -327,6 +331,13 @@ async fn bulk_download_edges() {
     let (st, _, b) = post_bulk(&app, &t1, json!({"ids": ["bd-missing"]})).await;
     assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
     assert_eq!(zip_names(&b).len(), 0, "arsip valid tanpa entri");
+
+    // 9b. Regresi quirk root: file root milik bd1 tak bisa diunduh
+    // bulk oleh bd2 (can_view_file tak lagi memberi Owner utk root).
+    let (st, _, b) = post_bulk(&app, &t2, json!({"ids": ["bd-a"]})).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{}", String::from_utf8_lossy(&b));
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(v["error"], "No accessible items");
 
     // 10. Lokasi storage tak terdaftar → spool gagal → 500 (langsung & pohon).
     for id in ["bd-hantu", "bd-hf"] {

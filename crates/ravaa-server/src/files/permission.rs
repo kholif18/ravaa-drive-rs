@@ -131,10 +131,18 @@ pub async fn can_view_file(
     if direct_file_share(state, file_id, user_id).await?.is_some() {
         return Ok(true);
     }
+    // File di root (folderId NULL): JANGAN lewat folder_permission(None)
+    // yang selalu "owner" — itu membuat file root siapa pun terbaca
+    // pengguna terautentikasi lain (ditemukan saat audit production-readiness;
+    // deviasi sadar dari mirror lama khusus jalur ini). Pemilik & share
+    // langsung sudah lolos di atas.
     let folder: Option<String> = row.get("folderId");
-    Ok(folder_permission(state, user_id, folder.as_deref())
-        .await?
-        .is_some())
+    match folder {
+        Some(fid) => Ok(folder_permission(state, user_id, Some(&fid))
+            .await?
+            .is_some()),
+        None => Ok(false),
+    }
 }
 
 /// `canEditFile(userId, fileId)`.
@@ -164,8 +172,15 @@ pub async fn can_edit_file(
         }
         // Share file view-only → jatuh ke cek folder (kemungkinan tetap null).
     }
+    // Sama seperti can_view_file: root tak punya izin folder (folder_permission
+    // (None) selalu Owner ≠ Edit sehingga hasil akhir sama, tetapi eksplisit).
     let folder: Option<String> = row.get("folderId");
-    Ok(folder_permission(state, user_id, folder.as_deref()).await? == Some(Permission::Edit))
+    match folder {
+        Some(fid) => {
+            Ok(folder_permission(state, user_id, Some(&fid)).await? == Some(Permission::Edit))
+        }
+        None => Ok(false),
+    }
 }
 
 /// Baris Share file langsung (tanpa filter revoked/expiry — ikut kode lama).
@@ -396,6 +411,60 @@ mod tests {
         .execute(&state.db)
         .await
         .unwrap();
+    }
+
+    async fn insert_file(state: &AppState, id: &str, owner: &str, folder: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO File (id, name, folderId, ownerId, filePath, mimeType, fileSize, isStarred, isTrashed, createdAt, updatedAt) \
+             VALUES (?, 'f.txt', ?, ?, 'x.txt', 'text/plain', 1, 0, 0, ?, ?)",
+        )
+        .bind(id)
+        .bind(folder)
+        .bind(owner)
+        .bind(crate::db::prisma_now())
+        .bind(crate::db::prisma_now())
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn root_file_not_visible_to_other_users() {
+        // Regresi audit production-readiness: file root (folderId NULL)
+        // milik u1 TIDAK boleh terbaca u2 via can_view_file — dulu lolos
+        // karena folder_permission(None) selalu Owner.
+        let (state, path) = setup().await;
+        insert_file(&state, "root-file", "u1", None).await;
+        assert!(
+            can_view_file(&state, "u1", "root-file").await.unwrap(),
+            "pemilik"
+        );
+        assert!(
+            !can_view_file(&state, "u2", "root-file").await.unwrap(),
+            "asing di root"
+        );
+        assert!(!can_edit_file(&state, "u2", "root-file").await.unwrap());
+        // Share file langsung tetap memberi akses view (bukan edit).
+        sqlx::query(
+            "INSERT INTO Share (id, shareableType, shareableId, sharedById, sharedWithId, \
+             visibility, permission, viewCount, allowDownload, createdAt, updatedAt) \
+             VALUES (?, 'file', 'root-file', 'u1', 'u2', 'PRIVATE', 'view', 0, 1, ?, ?)",
+        )
+        .bind(crate::util::new_id())
+        .bind(crate::db::prisma_now())
+        .bind(crate::db::prisma_now())
+        .execute(&state.db)
+        .await
+        .unwrap();
+        assert!(
+            can_view_file(&state, "u2", "root-file").await.unwrap(),
+            "share langsung view"
+        );
+        assert!(
+            !can_edit_file(&state, "u2", "root-file").await.unwrap(),
+            "share view bukan edit"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

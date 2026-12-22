@@ -453,15 +453,37 @@ async fn wopi_flow() {
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(v["code"], "plugin");
 
+    // Owner diberi plugin office — langkah launcher berikut memakai
+    // cookie owner (admin bukan pemilik file root → kini ditolak,
+    // lihat langkah 11b).
+    {
+        let now = db::prisma_now();
+        sqlx::query(
+            "INSERT INTO UserPlugin (id, userId, pluginId, enabled, createdAt, updatedAt) \
+             VALUES ('up-owner-office', 'owner-1', 'office', 1, ?, ?)",
+        )
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("insert userplugin office owner");
+    }
+
     // ── 10. Launcher: bukan format office → 404 not_office ───────────────
     let (st, v) = get_json(&app, "/api/office/file-md", Some(&admin_cookie)).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(v["code"], "not_office");
 
-    // ── 11. Launcher: admin lolos tapi Collabora belum dikonfigurasi ─────
-    let (st, v) = get_json(&app, "/api/office/file-docx", Some(&admin_cookie)).await;
+    // ── 11. Launcher: Collabora belum dikonfigurasi ─────────────────────
+    let (st, v) = get_json(&app, "/api/office/file-docx", Some(&owner_cookie)).await;
     assert_eq!(st, StatusCode::NOT_IMPLEMENTED, "{v}");
     assert_eq!(v["code"], "not_configured");
+
+    // ── 11b. Admin BUKAN pemilik file root → 403 denied (regresi quirk
+    // folder_permission(None)=Owner pada can_view_file).
+    let (st, v) = get_json(&app, "/api/office/file-docx", Some(&admin_cookie)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(v["code"], "denied");
 
     // ── 12. Launcher share guest: lewati plugin → not_configured ─────────
     let (st, v) = get_json(&app, "/api/office/file-docx?token=share-token-view", None).await;
@@ -476,7 +498,7 @@ async fn wopi_flow() {
     let port = spawn_discovery(Box::leak(xml.to_string().into_boxed_str())).await;
     std::env::set_var("COLLABORA_URL", format!("http://127.0.0.1:{port}"));
 
-    let (st, v) = get_json(&app, "/api/office/file-docx", Some(&admin_cookie)).await;
+    let (st, v) = get_json(&app, "/api/office/file-docx", Some(&owner_cookie)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let url = v["data"]["url"].as_str().unwrap().to_string();
     // Origin template (https://collabora.example) dinormalisasi ke URL
