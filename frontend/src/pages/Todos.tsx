@@ -6,9 +6,11 @@ import { MenuAt, ContextMenuItem } from "@/components/ui/context-menu";
 import { useTheme } from "@/components/providers/theme-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
+import { ApiError, deleteJson, getJson, patchJson, postJson } from "@/lib/api";
 
 interface TodoList { id: string; name: string; color: string; }
 interface Todo { id: string; title: string; description: string | null; isCompleted: boolean; priority: string; dueDate: string | null; listId: string | null; }
+interface UserInfo { fullName: string | null; email: string; role: string; storageLimit: string; storageUsed: string; }
 
 export default function TodosPage() {
   const { theme } = useTheme();
@@ -28,55 +30,58 @@ export default function TodosPage() {
   const [pluginBlocked, setPluginBlocked] = useState(false);
 
   async function load() {
-    const [lRes, tRes] = await Promise.all([
-      fetch(`/api/todo-lists`, { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
-      fetch(`/api/todos${activeList ? `?listId=${activeList}` : ""}`, { credentials: "include" }).then(r => r.json()).catch(() => ({ success: false })),
+    // Helper melempar ApiError (bukan envelope gagal) — kondisi
+    // plugin-blocked tetap dideteksi dari teks error seperti pola
+    // fetch mentah lama. Kegagalan lain: diamkan (state tidak berubah).
+    const [lRes, tRes] = await Promise.allSettled([
+      getJson<{ data: { lists: TodoList[] } }>("/api/todo-lists"),
+      getJson<{ data: { todos: Todo[] } }>(`/api/todos${activeList ? `?listId=${activeList}` : ""}`),
     ]);
-    if ((lRes as any).error && String((lRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
-    if ((tRes as any).error && String((tRes as any).error).includes("Plugin")) { setPluginBlocked(true); return; }
-    if (lRes.success) setLists(lRes.data.lists);
-    if (tRes.success) setTodos(tRes.data.todos);
+    if (lRes.status === "rejected" && lRes.reason instanceof ApiError && lRes.reason.message.includes("Plugin")) { setPluginBlocked(true); return; }
+    if (tRes.status === "rejected" && tRes.reason instanceof ApiError && tRes.reason.message.includes("Plugin")) { setPluginBlocked(true); return; }
+    if (lRes.status === "fulfilled" && lRes.value) setLists(lRes.value.data.lists);
+    if (tRes.status === "fulfilled" && tRes.value) setTodos(tRes.value.data.todos);
   }
   useEffect(() => { load(); }, [activeList]);
 
   async function createList(name: string) {
     if (!name.trim()) return;
-    await fetch("/api/todo-lists", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: name.trim() }) });
+    try { await postJson("/api/todo-lists", { name: name.trim() }); } catch { /* lama: kegagalan diabaikan */ }
     load();
   }
   async function renameList() {
     if (!editingId || !editingName.trim()) { setEditingId(null); return; }
-    await fetch(`/api/todo-lists/${editingId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name: editingName.trim() }) });
+    try { await patchJson(`/api/todo-lists/${editingId}`, { name: editingName.trim() }); } catch { /* lama: kegagalan diabaikan */ }
     setEditingId(null);
     setEditingName("");
     load();
   }
   async function deleteList() {
     if (!deleteTarget) return;
-    await fetch(`/api/todo-lists/${deleteTarget.id}`, { method: "DELETE", credentials: "include" });
+    try { await deleteJson(`/api/todo-lists/${deleteTarget.id}`); } catch { /* lama: kegagalan diabaikan */ }
     if (activeList === deleteTarget.id) setActiveList(null);
     setDeleteTarget(null);
     load();
   }
   async function createTodo() {
     if (!newTitle.trim()) return;
-    await fetch("/api/todos", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ title: newTitle, priority, dueDate: dueDate || null, listId: activeList }) });
+    try { await postJson("/api/todos", { title: newTitle, priority, dueDate: dueDate || null, listId: activeList }); } catch { /* lama: kegagalan diabaikan */ }
     setNewTitle(""); setPriority("MEDIUM"); setDueDate(""); load();
   }
   async function toggle(todo: Todo) {
-    await fetch(`/api/todos/${todo.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ isCompleted: !todo.isCompleted }) });
+    try { await patchJson(`/api/todos/${todo.id}`, { isCompleted: !todo.isCompleted }); } catch { /* lama: kegagalan diabaikan */ }
     load();
   }
   async function del(id: string) {
-    await fetch(`/api/todos/${id}`, { method: "DELETE", credentials: "include" });
+    try { await deleteJson(`/api/todos/${id}`); } catch { /* lama: kegagalan diabaikan */ }
     load();
   }
 
   const priorityColor: any = { HIGH: "text-red-400", MEDIUM: "text-yellow-400", LOW: "text-green-400" };
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<UserInfo | null>(null);
   const [search, setSearch] = useState("");
   useEffect(() => {
-    fetch("/api/auth/me", { credentials: "include" }).then(r=>r.json()).then(d=>{ if(d.success) setUser(d.data.user); }).catch(()=>{});
+    getJson<{ data: { user: UserInfo } }>("/api/auth/me").then(d => { if (d) setUser(d.data.user); }).catch(() => {});
   }, []);
   const filteredTodos = todos.filter(t => !search || t.title.toLowerCase().includes(search.toLowerCase()) || (t.description && t.description.toLowerCase().includes(search.toLowerCase())));
 

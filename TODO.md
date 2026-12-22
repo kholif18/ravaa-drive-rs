@@ -17,6 +17,13 @@
 > bytes/wopi/office): total **81,58%**, gate **147 passed / 0 failed**.
 > Batch 3 (webdav/path, admin/tokens, js, bulk_download, chunk):
 > total **82,71%**, gate **160 passed / 0 failed**.
+>
+> Catatan 22 Des 2026 (lanjutan): TODO nomor 3 & 4 dilanjutkan —
+> search vault client-side selesai (Phase 4), SDK TS/Python/Go selesai
+> (Phase 5; sisa migrasi halaman & publikasi registry tetap terbuka).
+> Gate sesi ini: `cargo fmt --check` ✓ · `cargo clippy -D warnings` ✓ ·
+> `cargo test` **160 passed / 0 failed** · Vitest **35 passed** ·
+> `npm run build` ✓ · SDK Python 11 test + uji live ✓ · SDK Go 10 test ✓.
 
 ---
 
@@ -318,8 +325,18 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] Preview file vault terdekripsi — **selesai 21 Des 2026**: tombol
       mata mendekripsi di browser lalu menampilkan gambar/PDF/teks
       tanpa mengunduh (dekripsi tetap hanya di browser)
+- [x] Search vault client-side — **selesai 22 Des 2026**: filter cari
+      (nama/mime, multi-token AND) + sortir tanggal/nama/ukuran atas
+      metadata yang sudah terdekripsi di memori tab
+      (`lib/vault-search.ts` + `vault-search.test.ts`, input cari dan
+      empty-state hasil di halaman Vault); server tetap zero-knowledge
+      (kueri tidak pernah dikirim ke server).
 - [ ] Sisa E2E (tertunda by design, vault memang terpisah dari Drive):
-      enkripsi untuk file Drive reguler dan search/WebDAV untuk vault
+      enkripsi untuk file Drive reguler (mematahkan preview/search/
+      WebDAV/office yang butuh plaintext server-side) dan WebDAV untuk
+      vault (klien WebDAV tidak memegang kunci vault — tidak mungkin
+      zero-knowledge di sisi server; jalur resmi tetap unduh/dekripsi
+      di browser)
 
 **Effort**: Very High (6-8 weeks)  
 **Risk**: Key recovery - lost password = lost data (need backup key mechanism)
@@ -347,7 +364,19 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       karena utoipa memakai nama fungsi yang bertabrakan antar-handler)
 - [x] Wiring types OpenAPI ke frontend (helper `lib/api.ts` + auth memakai
       `getJson`/`postJson` bertipe dari `api-types.ts`) — **selesai 21 Des 2026**
-- [ ] SDK penuh (client wrapper TS terpakai menyeluruh), Python, Go — pasca-1.0.0
+- [x] SDK TypeScript: `RavaDriveClient` + `putJson` di `lib/api.ts`
+      (**selesai 22 Des 2026**, `api.test.ts` 11 test); halaman Todos
+      bermigrasi penuh dari `fetch` mentah ke helper bersama tsb
+      (perilaku lama dipertahankan, termasuk deteksi plugin-blocked).
+- [x] SDK Python — **selesai 22 Des 2026**: `sdk/python/` package
+      `ravaa_drive` (stdlib saja; 11 unit test + uji live lawan server
+      nyata: login cookie, list/buat folder, search, jalur error 401).
+- [x] SDK Go — **selesai 22 Des 2026**: `sdk/go/` package `ravaa`
+      (stdlib saja; 10 test `httptest` incl. cookie flow, Bearer, error).
+- [ ] Sisa bertahap: migrasi halaman frontend lain (Drive/Notes/admin
+      dst. masih memakai `fetch` mentah di sebagian tempat) ke helper
+      `lib/api.ts`, dan publikasi paket SDK ke registry (PyPI/npm/go
+      modules publik) bila dibutuhkan — pasca-1.0.0
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.
