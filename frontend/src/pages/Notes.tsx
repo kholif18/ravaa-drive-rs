@@ -358,7 +358,9 @@ Seperti Ravaa Welcome Notebook, note ini adalah panduan default yang otomatis di
         });
         const data = await res.json();
         if (data.success && data.data?.file) {
-          const url = `http://localhost:2713/api/files/${data.data.file.id}/raw`;
+          // Path relatif — absolut localhost:2713 merusak gambar di
+          // deployment mana pun selain dev lokal persis.
+          const url = `/api/files/${data.data.file.id}/raw`;
           const md = file.type.startsWith("audio/") ? `[${file.name}](${url})` : `![${file.name}](${url})`;
           insertAtCursor("\n" + md + "\n", "");
         } else {
