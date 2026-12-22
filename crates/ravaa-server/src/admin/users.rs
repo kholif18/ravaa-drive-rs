@@ -65,10 +65,10 @@ pub async fn list(
     Extension(user): Extension<AuthUser>,
 ) -> ApiResult<Json<Value>> {
     require_forbidden(&user)?;
-    let rows = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"id\", \"email\", \"fullName\", \"role\", \"storageLimit\", \"storageUsed\", \"isActive\", \"createdAt\" FROM \"User\" ORDER BY \"createdAt\" DESC"
+    let rows = sqlx::query(&if cfg!(feature = "postgres") {
+        format!("SELECT {USER_COLS} FROM \"User\" ORDER BY \"createdAt\" DESC")
     } else {
-        "SELECT id, email, fullName, role, storageLimit, storageUsed, isActive, createdAt FROM User ORDER BY createdAt DESC"
+        format!("SELECT {USER_COLS} FROM User ORDER BY createdAt DESC")
     })
     .fetch_all(&state.db)
     .await
@@ -395,14 +395,18 @@ pub async fn patch(
         return Err(ApiError::not_found("User tidak ditemukan"));
     }
 
-    let row = sqlx::query(&format!("SELECT {USER_COLS} FROM User WHERE id = ?"))
-        .bind(&user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "admin patch user: select");
-            ApiError::internal_leaky("Internal server error")
-        })?;
+    let row = sqlx::query(&if cfg!(feature = "postgres") {
+        format!("SELECT {USER_COLS} FROM \"User\" WHERE \"id\" = $1")
+    } else {
+        format!("SELECT {USER_COLS} FROM User WHERE id = ?")
+    })
+    .bind(&user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "admin patch user: select");
+        ApiError::internal_leaky("Internal server error")
+    })?;
     let Some(row) = row else {
         return Err(ApiError::not_found("User tidak ditemukan"));
     };
