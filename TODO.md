@@ -112,6 +112,14 @@
       terpakai; **Explorer disiapkan user nanti** — dikonfirmasi lagi
       22 Des 2026: Explorer nanti saja):
       Windows Explorer (butuh mesin/VM Windows, disiapkan user).
+      Percobaan 22 Des 2026 dari Windows fisik di LAN yang sama:
+      wizard Map Network Drive mentok di "Attempting to connect",
+      prompt login lambat/berulang — server terverifikasi sehat
+      untuk pola Windows (OPTIONS `DAV: 1, 2`, PROPFIND Basic
+      `207`; ~1,6 dtk/request terautentikasi karena verifikasi
+      bcrypt cost-12), dugaan kuat sisi klien Windows (proxy
+      auto-detect/WPAD dan kebijakan BasicAuthLevel untuk HTTP).
+      Dicoba lagi oleh user nanti.
   - **rclone v1.76.1 teruji penuh 20 Des 2026**: PROPFIND → MKCOL → PUT →
     GET → MOVE → DELETE semua lulus sungguhan (bukan hanya smoke test).
 - [x] Document client setup guide → **`WEBDAV.md`** (URL, Basic/Bearer,
