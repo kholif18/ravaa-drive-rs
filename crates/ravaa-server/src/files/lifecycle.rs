@@ -293,6 +293,7 @@ mod tests {
             cors_origins: crate::config::CorsOrigins::Any,
             max_body_size: 1024,
             db_max_connections: 4,
+            cookie_secure_override: None,
             storage_backend: Default::default(),
             s3_bucket: None,
             s3_region: "us-east-1".to_string(),

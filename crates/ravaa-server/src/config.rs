@@ -47,6 +47,13 @@ pub struct Config {
     pub max_login_attempts: u32,
     pub login_lockout_minutes: i64,
     pub cors_origins: CorsOrigins,
+    /// Override flag `Secure` cookie sesi dari env `COOKIE_SECURE`
+    /// (`true`/`false`); `None` = perilaku default (header
+    /// `x-forwarded-proto`, lalu mode production). Untuk akses HTTP LAN
+    /// polos di production set `COOKIE_SECURE=false` — tanpa itu browser
+    /// tak mengirim cookie sesi sama sekali. Lewat tunnel HTTPS
+    /// biarkan kosong (otomatis Secure dari forwarded proto).
+    pub cookie_secure_override: Option<bool>,
     /// Batas body request (mirip `proxyClientMaxBodySize: 10gb` Next lama).
     pub max_body_size: usize,
     /// Database pool max connections
@@ -81,6 +88,7 @@ impl Default for Config {
             cors_origins: CorsOrigins::Any,
             max_body_size: 1024,
             db_max_connections: 4,
+            cookie_secure_override: None,
             storage_backend: StorageBackendKind::Local,
             s3_bucket: None,
             s3_region: "us-east-1".to_string(),
@@ -172,6 +180,15 @@ impl Config {
             );
         }
 
+        let cookie_secure_override = match env_opt("COOKIE_SECURE") {
+            None => None,
+            Some(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => Some(true),
+                "false" | "0" | "no" => Some(false),
+                other => bail!("COOKIE_SECURE must be true/false, got '{other}'"),
+            },
+        };
+
         let max_body_size = env_or("MAX_BODY_SIZE", "107374182400") // 100 GiB (safety valve per-request; batas nyata = kuota user + disk)
             .parse()
             .context("MAX_BODY_SIZE must be a number (bytes)")?;
@@ -222,6 +239,7 @@ impl Config {
             max_login_attempts,
             login_lockout_minutes,
             cors_origins,
+            cookie_secure_override,
             max_body_size,
             db_max_connections,
             storage_backend,
@@ -236,6 +254,9 @@ impl Config {
     /// Flag `Secure` pada cookie — mirror `isSecureRequest` (lib/cookie.ts):
     /// x-forwarded-proto https → true; http → false; tanpa header → production.
     pub fn cookie_secure(&self, forwarded_proto: Option<&str>) -> bool {
+        if let Some(v) = self.cookie_secure_override {
+            return v;
+        }
         match forwarded_proto {
             Some(p) => p
                 .split(',')
@@ -456,6 +477,45 @@ mod tests {
         #[cfg(not(feature = "s3"))]
         assert!(msg.contains("built without the `s3` feature"), "{msg}");
         restore_env(saved);
+
+        // COOKIE_SECURE override: production + LAN HTTP polos.
+        let mut pairs = base_env();
+        pairs.push(("APP_ENV", Some("production")));
+        pairs.push(("COOKIE_SECURE", Some("false")));
+        let saved = apply_env(&pairs);
+        let cfg = Config::from_env().expect("from_env cookie_secure=false");
+        assert_eq!(cfg.cookie_secure_override, Some(false));
+        assert!(
+            !cfg.cookie_secure(None),
+            "override false menang atas production"
+        );
+        assert!(
+            !cfg.cookie_secure(Some("https")),
+            "override false menang atas forwarded"
+        );
+        restore_env(saved);
+
+        let mut pairs = base_env();
+        pairs.push(("APP_ENV", Some("production")));
+        pairs.push(("COOKIE_SECURE", Some("true")));
+        let saved = apply_env(&pairs);
+        let cfg = Config::from_env().expect("from_env cookie_secure=true");
+        assert_eq!(cfg.cookie_secure_override, Some(true));
+        assert!(
+            cfg.cookie_secure(Some("http")),
+            "override true menang atas forwarded http"
+        );
+        restore_env(saved);
+
+        let mut pairs = base_env();
+        pairs.push(("COOKIE_SECURE", Some("banana")));
+        let saved = apply_env(&pairs);
+        let err = Config::from_env().expect_err("COOKIE_SECURE invalid harus gagal");
+        assert!(
+            format!("{err}").contains("COOKIE_SECURE must be true/false"),
+            "{err}"
+        );
+        restore_env(saved);
     }
 
     #[test]
@@ -472,6 +532,11 @@ mod tests {
             !cfg.cookie_secure(Some("http")),
             "header http menang atas production"
         );
+        cfg.cookie_secure_override = Some(false);
+        assert!(!cfg.cookie_secure(None), "override false (LAN HTTP polos)");
+        assert!(!cfg.cookie_secure(Some("https")), "override false menang");
+        cfg.cookie_secure_override = Some(true);
+        assert!(cfg.cookie_secure(Some("http")), "override true menang");
 
         #[cfg(feature = "postgres")]
         {

@@ -42,6 +42,7 @@ fn test_config(db_path: PathBuf) -> Config {
         // Middleware limit > route limit agar route bisa handle 413 dengan JSON proper.
         max_body_size: 10 * 1024 * 1024,
         db_max_connections: 4,
+        cookie_secure_override: None,
     }
 }
 

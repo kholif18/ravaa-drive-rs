@@ -46,6 +46,7 @@ fn test_config(db_path: PathBuf) -> Config {
         // Middleware limit > upload size agar multipart parser bisa handle.
         max_body_size: 10 * 1024 * 1024,
         db_max_connections: 4,
+        cookie_secure_override: None,
     }
 }
 

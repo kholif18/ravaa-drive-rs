@@ -45,6 +45,7 @@ fn test_config(db_path: PathBuf, upload_dir: PathBuf) -> ravaa_server::config::C
         cors_origins: CorsOrigins::Any,
         max_body_size: 1024 * 1024,
         db_max_connections: 4,
+        cookie_secure_override: None,
     }
 }
 
