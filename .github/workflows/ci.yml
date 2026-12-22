@@ -34,6 +34,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # Poster thumbnail video (thumb_smoke) butuh ffmpeg sungguhan;
+      # tanpa ini cabang poster di-skip (test tetap lulus, tapi tak teruji).
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Format
         run: cargo fmt --check
 
