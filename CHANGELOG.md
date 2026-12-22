@@ -6,6 +6,8 @@ versi mengikuti [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-22
+
 ### Ditambahkan
 
 - **Backend penyimpanan S3-compatible** (feature `s3`, `aws-sdk-s3`):
@@ -16,6 +18,34 @@ versi mengikuti [Semantic Versioning](https://semver.org/).
   download + Range) melewati trait `StorageBackend`; file > 64 MiB
   memakai multipart upload. Terverifikasi lawan S3Mock lokal
   (`tests/s3_smoke.rs`). Lokasi storage kustom tetap disk lokal.
+- **Pencarian vault client-side**: filter cari (nama/mime, multi-token)
+  dan sortir tanggal/nama/ukuran atas metadata terdekripsi di memori
+  tab (`lib/vault-search.ts`); server tetap zero-knowledge — kueri
+  tidak pernah dikirim ke server.
+- **SDK resmi**: Python di PyPI (`ravaa-drive`), TypeScript di npm
+  (`ravaa-drive`), Go (tag `sdk/go/v1.0.0`) — klien API stdlib-only
+  (auth cookie/Bearer, envelope `{success,data|error}`) di folder
+  `sdk/`.
+
+### Diubah
+
+- Seluruh fetch JSON frontend bermigrasi ke helper `lib/api.ts`
+  (perilaku sama; `ApiError` kini membawa body envelope mentah,
+  tersedia `getJsonStrict` dan `deleteJson` ber-body), termasuk
+  `RavaDriveClient` untuk pemakai di luar SPA.
+
+### Diperbaiki
+
+- URL gambar hasil sisipan di Notes kini path relatif (sebelumnya
+  ter-hardcode ke `http://localhost:2713`, rusak di deployment lain).
+- Re-select user di `PATCH /api/admin/users/{id}` kini memakai
+  varian query PostgreSQL yang benar (sebelumnya query gaya SQLite
+  untuk kedua backend).
+
+### Dihapus
+
+- `frontend/src/lib/cookie.ts` yatim (warisan Next.js, tidak terimpor
+  satu file pun; logika padanannya sudah di server).
 
 ## [1.0.0] — 2026-12-21
 
