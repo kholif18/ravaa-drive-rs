@@ -183,8 +183,11 @@ pada 22 Des 2026.
   sehingga editor tidak pernah termuat.
 - **Env sisi Ravaa**: `COLLABORA_URL_LAN` (browser LAN/localhost),
   `COLLABORA_URL_TUNNEL` (browser via domain HTTPS, deteksi lewat
-  `APP_URL`), fallback `COLLABORA_URL`, `WOPI_INTERNAL_URL` (URL
-  Ravaa yang dapat dijangkau proses Collabora), dan
+  `APP_URL`), fallback `COLLABORA_URL`, `COLLABORA_INTERNAL_URL`
+  (fetch discovery server-side — set ke alamat langsung antar
+  container, mis. `http://collabora:9980`, bila URL publik tunnel
+  tak terjangkau balik dari LAN/hairpin NAT), `WOPI_INTERNAL_URL`
+  (URL Ravaa yang dapat dijangkau proses Collabora), dan
   `COLLABORA_WOPI_SECRET` (≥32 karakter, wajib).
 - Port **9980** harus terbuka dari browser (firewall host).
 
