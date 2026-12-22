@@ -664,6 +664,66 @@ async fn office_wopi_permission_url_and_launch_edges() {
         );
     }
 
+    // ── Token via header Authorization: Bearer SAJA (gaya Collabora
+    // modern — tanpa ini CheckFileInfo membalas "Missing access token"
+    // dan editor gagal memuat dokumen) ─────────────────────────────────
+    {
+        let tok_b = wopi::create_wopi_token(&state, "w-doc", Some("ow1"), None).unwrap();
+        async fn get_bearer(
+            app: &axum::Router,
+            uri: &str,
+            auth: Option<String>,
+        ) -> (StatusCode, Vec<u8>) {
+            let mut r = Request::builder().uri(uri);
+            if let Some(a) = auth {
+                r = r.header(header::AUTHORIZATION, a);
+            }
+            let res = app
+                .clone()
+                .oneshot(r.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st = res.status();
+            let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (st, bytes.to_vec())
+        }
+        // GetFile Bearer-only → byte dokumen.
+        let (st, b) = get_bearer(
+            &app,
+            "/api/wopi/files/w-doc/contents",
+            Some(format!("Bearer {tok_b}")),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        assert_eq!(b, b"DOCBYTES");
+        // CheckFileInfo Bearer-only + UserFriendlyName.
+        let (st, b) = get_bearer(
+            &app,
+            "/api/wopi/files/w-doc",
+            Some(format!("Bearer {tok_b}")),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["UserFriendlyName"], "ow1");
+        // Bearer salah → 401 Invalid; query salah menang atas Bearer benar.
+        let (st, b) = get_bearer(&app, "/api/wopi/files/w-doc", Some("Bearer salah".into())).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["error"], "Invalid access token");
+        let (st, _) = get_bearer(
+            &app,
+            "/api/wopi/files/w-doc?access_token=salah",
+            Some(format!("Bearer {tok_b}")),
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::UNAUTHORIZED,
+            "query didahulukan (dan salah)"
+        );
+    }
+
     // ── Launcher office: not_found / denied ────────────────────────────
     let (st, v) = get_json(&app, "/api/office/w-tidak-ada", Some(&tadm)).await;
     assert_eq!(st, StatusCode::NOT_FOUND, "{v}");

@@ -383,12 +383,32 @@ impl IntoResponse for WopiFail {
 
 type WopiResult<T> = std::result::Result<T, WopiFail>;
 
-/// Cek `?access_token=` umum rute WOPI.
-fn require_token(state: &AppState, file_id: &str, q: &WopiQuery) -> WopiResult<WopiClaims> {
+/// Cek token WOPI umum rute: `?access_token=` ATAU header
+/// `Authorization: Bearer …`. Collabora CODE modern mengirim token
+/// hanya sebagai header Bearer pada panggilan WOPI server-to-server
+/// (terverifikasi di log 26.04: tanpa fallback ini CheckFileInfo
+/// membalas 401 "Missing access token" dan editor gagal memuat).
+/// Query menang bila keduanya terisi (perilaku lama dipertahankan).
+fn require_token(
+    state: &AppState,
+    headers: &HeaderMap,
+    file_id: &str,
+    q: &WopiQuery,
+) -> WopiResult<WopiClaims> {
+    let from_header = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+        })
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty());
     let token = q
         .access_token
         .as_deref()
         .filter(|t| !t.is_empty())
+        .or(from_header)
         .ok_or_else(|| WopiFail::new(StatusCode::UNAUTHORIZED, "Missing access token"))?;
     verify_wopi_token(state, token)
         .filter(|c| c.file_id == file_id)
@@ -421,10 +441,11 @@ pub struct WopiQuery {
 )]
 pub async fn check_file_info(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(file_id): Path<String>,
     Query(q): Query<WopiQuery>,
 ) -> WopiResult<Response> {
-    let claims = require_token(&state, &file_id, &q)?;
+    let claims = require_token(&state, &headers, &file_id, &q)?;
 
     let row = sqlx::query(if cfg!(feature = "postgres") {
         "SELECT * FROM \"File\" WHERE \"id\" = $1"
@@ -479,12 +500,36 @@ pub async fn check_file_info(
     let user_id = claims.user_id;
     let owner_id: String = row.get("ownerId");
 
+    // Nama tampil Collabora — tanpa field ini CODE memakai
+    // "UnknownUser_<id>" (warning di log servernya). Utamakan pemanggil
+    // (claims), lalu pemilik file; fallback email, lalu "Unknown".
+    let friendly_name = {
+        let lookup_id = user_id.as_deref().unwrap_or(&owner_id);
+        let urow = sqlx::query(if cfg!(feature = "postgres") {
+            "SELECT \"fullName\", \"email\" FROM \"User\" WHERE \"id\" = $1"
+        } else {
+            "SELECT fullName, email FROM User WHERE id = ?"
+        })
+        .bind(lookup_id)
+        .fetch_optional(&state.db)
+        .await;
+        match urow {
+            Ok(Some(r)) => r
+                .get::<Option<String>, _>("fullName")
+                .filter(|s| !s.is_empty())
+                .or_else(|| r.get::<Option<String>, _>("email"))
+                .unwrap_or_else(|| "Unknown".to_string()),
+            _ => "Unknown".to_string(),
+        }
+    };
+
     Ok(Json(json!({
         "BaseFileName": base,
         "Size": size,
         "Version": version,
         "OwnerId": owner_id,
         "UserId": user_id.clone().unwrap_or_else(|| "anonymous".to_string()),
+        "UserFriendlyName": friendly_name,
         "UserCanWrite": perm.can_edit,
         "UserCanNotWriteRelative": !perm.can_edit,
         "ReadOnly": !perm.can_edit,
@@ -533,10 +578,11 @@ pub async fn check_file_info_unsupported() -> Response {
 )]
 pub async fn get_contents(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(file_id): Path<String>,
     Query(q): Query<WopiQuery>,
 ) -> WopiResult<Response> {
-    let claims = require_token(&state, &file_id, &q)?;
+    let claims = require_token(&state, &headers, &file_id, &q)?;
 
     let perm = resolve_wopi_permission(
         &state,
@@ -619,7 +665,7 @@ pub async fn put_contents(
     Query(q): Query<WopiQuery>,
     new_bytes: Bytes,
 ) -> WopiResult<Response> {
-    let claims = require_token(&state, &file_id, &q)?;
+    let claims = require_token(&state, &headers, &file_id, &q)?;
 
     let perm = resolve_wopi_permission(
         &state,

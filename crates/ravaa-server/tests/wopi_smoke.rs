@@ -294,6 +294,7 @@ async fn wopi_flow() {
     assert!(v["Version"].as_str().unwrap().parse::<i64>().is_ok());
     assert_eq!(v["OwnerId"], "owner-1");
     assert_eq!(v["UserId"], "owner-1");
+    assert_eq!(v["UserFriendlyName"], "owner-1");
     assert_eq!(v["UserCanWrite"], true);
     assert_eq!(v["UserCanNotWriteRelative"], false);
     assert_eq!(v["ReadOnly"], false);
@@ -436,6 +437,10 @@ async fn wopi_flow() {
     assert_eq!(v["ReadOnly"], true);
     assert_eq!(v["IsAnonymousUser"], true);
     assert_eq!(v["UserId"], "anonymous");
+    assert_eq!(
+        v["UserFriendlyName"], "owner-1",
+        "guest: nama pemilik sbg fallback"
+    );
     let st = post_bytes(
         &app,
         &format!("/api/wopi/files/file-docx/contents?access_token={tok_share}"),
