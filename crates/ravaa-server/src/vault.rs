@@ -12,9 +12,12 @@
 //!   `uploads/vault/{userId}/{id}.bin`, diunduh kembali untuk dekripsi.
 //! - Tanpa recovery: lupa password vault = kunci tidak bisa dibuka.
 //!
-//! Batasan fase ini (disengaja): vault pribadi saja (belum bisa dishare
-//! antar-user), blob dibaca/di-`Bytes`-buffer di memori (client membatasi
-//! ukuran plaintext), tidak ada preview/search server-side untuk vault.
+//! Batasan fase ini (disengaja): blob dibaca/di-`Bytes`-buffer di memori
+//! (client membatasi ukuran plaintext); preview didekripsi di browser,
+//! dan pencarian vault berjalan client-side atas metadata yang sudah
+//! terdekripsi di memori tab (`lib/vault-search.ts` di frontend) —
+//! search server-side dan WebDAV untuk vault tidak didukung karena
+//! keduanya butuh plaintext yang memang tidak pernah dimiliki server.
 
 use axum::{
     body::Bytes,

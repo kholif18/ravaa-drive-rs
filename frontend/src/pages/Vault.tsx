@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Header } from "@/components/layout/header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/ui/modal";
@@ -25,16 +25,23 @@ import {
 } from "@/lib/vault-crypto";
 import { cn, formatDate, formatFileSize } from "@/lib/utils";
 import {
+  filterVaultEntries,
+  sortVaultEntries,
+  type VaultSortKey,
+} from "@/lib/vault-search";
+import {
   AlertTriangle,
   Download,
   Eye,
   KeyRound,
   Lock,
   LockOpen,
+  Search,
   Share2,
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 
 interface UserInfo {
@@ -104,6 +111,11 @@ export default function VaultPage() {
   const [shareEmail, setShareEmail] = useState("");
   const [shareList, setShareList] = useState<ShareRecipient[]>([]);
   const [shareError, setShareError] = useState<string | null>(null);
+  // Pencarian client-side atas metadata yang sudah terdekripsi di
+  // memori tab (server hanya melihat ciphertext — kueri tidak pernah
+  // dikirim ke server). Lihat lib/vault-search.ts.
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortKey, setSortKey] = useState<VaultSortKey>("date");
 
   // Kunci vault hanya hidup di memori halaman ini — tidak pernah ke
   // localStorage/sessionStorage, hilang saat halaman ditutup/dikunci.
@@ -274,6 +286,7 @@ export default function VaultPage() {
     privateKeyRef.current = null;
     setEntries([]);
     setSharedEntries([]);
+    setSearchQuery("");
     setError(null);
     setNotice(null);
     setShowChangePassword(false);
@@ -506,6 +519,15 @@ export default function VaultPage() {
     }
   };
 
+  const visibleEntries = useMemo(
+    () => sortVaultEntries(filterVaultEntries(entries, searchQuery), sortKey),
+    [entries, searchQuery, sortKey]
+  );
+  const visibleSharedEntries = useMemo(
+    () => sortVaultEntries(filterVaultEntries(sharedEntries, searchQuery), sortKey),
+    [sharedEntries, searchQuery, sortKey]
+  );
+
   const cardCls = cn(
     "rounded-2xl border p-6",
     isDark ? "bg-[#141414] border-white/[0.06]" : "bg-white border-slate-200"
@@ -667,6 +689,59 @@ export default function VaultPage() {
                 </button>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search
+                    className={cn(
+                      "w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none",
+                      isDark ? "text-zinc-500" : "text-slate-400"
+                    )}
+                  />
+                  <input
+                    type="search"
+                    data-testid="vault-search-input"
+                    placeholder='Cari di vault… (nama atau tipe, mis. "pdf")'
+                    aria-label="Cari file vault"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className={cn(inputCls, "pl-9 pr-9")}
+                  />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery("")}
+                      className={cn(
+                        "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded",
+                        isDark ? "text-zinc-400 hover:text-zinc-100" : "text-slate-400 hover:text-slate-700"
+                      )}
+                      title="Bersihkan pencarian"
+                      aria-label="Bersihkan pencarian"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={sortKey}
+                  onChange={(e) => setSortKey(e.target.value as VaultSortKey)}
+                  className={cn(inputCls, "w-auto")}
+                  aria-label="Urutkan vault"
+                >
+                  <option value="date">Tanggal terbaru</option>
+                  <option value="name">Nama A–Z</option>
+                  <option value="size">Ukuran terbesar</option>
+                </select>
+              </div>
+
+              {searchQuery && (
+                <p className={cn("text-xs mb-3", isDark ? "text-zinc-500" : "text-slate-500")}>
+                  Menampilkan {visibleEntries.length} dari {entries.length} file vault
+                  {sharedEntries.length > 0
+                    ? ` · ${visibleSharedEntries.length} dari ${sharedEntries.length} dibagikan ke saya`
+                    : ""}{" "}
+                  untuk “{searchQuery}” — pencarian hanya di browser atas metadata terdekripsi.
+                </p>
+              )}
+
               {showChangePassword && (
                 <div className={cn(cardCls, "mb-4 space-y-3")}>
                   <input
@@ -706,7 +781,12 @@ export default function VaultPage() {
                     Dibagikan ke saya
                   </h3>
                   <div className="space-y-2">
-                    {sharedEntries.map((entry) => (
+                    {visibleSharedEntries.length === 0 && searchQuery && (
+                      <p className={cn("text-xs", isDark ? "text-zinc-500" : "text-slate-500")}>
+                        Tidak ada file bersama yang cocok dengan “{searchQuery}”.
+                      </p>
+                    )}
+                    {visibleSharedEntries.map((entry) => (
                       <div
                         key={entry.shareId}
                         className={cn(
@@ -759,9 +839,27 @@ export default function VaultPage() {
                   title="Vault kosong"
                   description="Klik Enkripsi & Upload untuk menyimpan file yang hanya bisa dibaca dengan password vault Anda"
                 />
+              ) : visibleEntries.length === 0 ? (
+                <div
+                  className={cn(
+                    "rounded-2xl border p-8 text-center",
+                    isDark ? "border-white/[0.06] bg-[#141414]" : "border-slate-200 bg-white"
+                  )}
+                >
+                  <Search className={cn("w-8 h-8 mx-auto mb-3", isDark ? "text-zinc-500" : "text-slate-400")} />
+                  <p className={cn("text-sm font-medium", isDark ? "text-zinc-100" : "text-slate-900")}>
+                    Tidak ada vault yang cocok dengan “{searchQuery}”
+                  </p>
+                  <p className={cn("text-xs mt-1 mb-4", isDark ? "text-zinc-500" : "text-slate-500")}>
+                    Pencarian berjalan hanya di browser atas nama/tipe yang terdekripsi.
+                  </p>
+                  <button className={ghostBtn} onClick={() => setSearchQuery("")}>
+                    Bersihkan pencarian
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-2">
-                  {entries.map((entry) => (
+                  {visibleEntries.map((entry) => (
                     <div
                       key={entry.id}
                       className={cn(
