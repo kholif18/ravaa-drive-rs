@@ -58,7 +58,7 @@ function eventTimeLabel(ev: CalendarEvent): string {
 }
 
 export default function CalendarPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requestedDate = searchParams.get("date");
   const requested = requestedDate ? new Date(`${requestedDate}T12:00:00`) : null;
   const initialDate = requested && !Number.isNaN(requested.getTime()) ? requested : new Date();
@@ -129,13 +129,28 @@ export default function CalendarPage() {
   useEffect(() => { void loadEvents(); }, [month]);
   useEffect(() => { setMiniMonth(new Date(anchor.getFullYear(), anchor.getMonth(), 1)); }, [anchor]);
   useEffect(() => {
-    if (searchParams.get("googleConnected") === "1") {
-      setGoogleNotice("Google Calendar berhasil terhubung.");
-    }
-    if (searchParams.get("googleError") === "authorization_denied") {
-      setGoogleNotice("Koneksi Google dibatalkan oleh pengguna.");
-    }
-  }, [searchParams]);
+    const connected = searchParams.get("googleConnected") === "1";
+    const denied = searchParams.get("googleError") === "authorization_denied";
+    if (!connected && !denied) return;
+    setGoogleNotice(
+      connected
+        ? "Google Calendar berhasil terhubung."
+        : "Koneksi Google dibatalkan oleh pengguna.",
+    );
+    // Bersihkan param dari URL agar banner tidak muncul lagi di
+    // kunjungan berikutnya ke halaman ini.
+    const next = new URLSearchParams(searchParams);
+    next.delete("googleConnected");
+    next.delete("googleError");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  // Banner Google hilang sendiri setelah 6 detik (atau via tombol ×).
+  useEffect(() => {
+    if (!googleNotice) return;
+    const t = setTimeout(() => setGoogleNotice(""), 6000);
+    return () => clearTimeout(t);
+  }, [googleNotice]);
 
   async function createCalendar() {
     await postJson("/api/calendars", { name: "Kalender Saya", color: "#3b82f6" }).catch(() => undefined);
@@ -396,7 +411,14 @@ export default function CalendarPage() {
 
   return <div className={cn("h-screen flex flex-col", isDark ? "bg-[#0A0A0A] text-white" : "bg-[#f8fafc] text-slate-900")}>
     <Header title="Calendar" showActions={false} />
-    {googleNotice && <div className={cn("mx-4 mt-3 rounded-lg border px-3 py-2 text-xs", googleNotice.includes("berhasil") ? "border-green-500/30 bg-green-500/10 text-green-500" : "border-amber-500/30 bg-amber-500/10 text-amber-500")}>{googleNotice}</div>}
+    {googleNotice && (
+      <div className={cn("mx-4 mt-3 rounded-lg border px-3 py-2 text-xs flex items-center gap-2", googleNotice.includes("berhasil") ? "border-green-500/30 bg-green-500/10 text-green-500" : "border-amber-500/30 bg-amber-500/10 text-amber-500")}>
+        <span className="flex-1">{googleNotice}</span>
+        <button type="button" aria-label="Tutup pemberitahuan" onClick={() => setGoogleNotice("")} className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 transition-opacity">
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    )}
     <div className="flex flex-1 overflow-hidden">
       <aside className={cn("w-60 border-r p-4 hidden md:flex flex-col", isDark ? "border-white/[0.06] bg-[#101010]" : "border-slate-200 bg-white")}>
         <button onClick={() => { openCreate(dateKey(new Date())); }} className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-medium flex items-center justify-center gap-2 transition-colors"><Plus className="w-4 h-4"/> Buat event</button>
