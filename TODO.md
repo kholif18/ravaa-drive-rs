@@ -255,6 +255,33 @@
 
 ---
 
+### Office / Collabora (WOPI) — teruji end-to-end 22 Des 2026
+**Status**: integrasi yang sebelumnya hanya teruji via smoke test
+unit (`wopi_smoke`) kini terbukti melawan Collabora sungguhan.
+- **Build lokal tanpa Docker**: paket resmi CODE-deb 26.04.7.1
+  (`coolwsd` + `collaboraoffice*`) diunduh dan diekstrak user-space
+  ke `~/.local/opt/collabora-root` (mesin dev tanpa Docker/sudo);
+  `coolwsd-systemplate-setup` membuat systemplate; server jalan
+  dalam user-namespace (`unshare -rm`, untuk jail kit) dengan
+  `ssl.enable=false`, `ssl.termination=false` untuk HTTP LAN
+  langsung, `net.post_allow.host`/`storage.wopi.host` terbuka untuk
+  host uji. Dua symlink ala postinst dibuat manual
+  (`usr/bin/browser`, `usr/bin/discovery.xml`). Peringatan
+  proof-key tidak berpengaruh (host WOPI Ravaa memang tidak
+  memverifikasi proof).
+- **Uji protokol (simulasi persis panggilan Collabora)**:
+  launch (discovery asli) → CheckFileInfo → GetFile identik byte →
+  LOCK 501 by design → PUT 200 → FileVersion tercipta — **lulus**.
+- **Uji browser sungguhan** (Playwright/Chrome): login UI →
+  `/office/{id}` redirect ke editor → dokumen terbuka → ketik →
+  Ctrl+S → PutFile tersimpan sebagai versi baru; isi hasil edit
+  terverifikasi di `content.xml` unduhan. Alur Calc (xlsx)
+  terverifikasi sampai launch ber-token.
+- **Catatan deployment**: untuk browser di LAN/Windows, port 9980
+  harus dibuka di firewall host (`ufw allow 9980/tcp`) dan
+  `COLLABORA_URL_LAN` diarahkan ke IP LAN — pola ini sudah menjadi
+  pola compose (`docker-compose.home.yml`) produksi.
+
 ## 🔧 Phase 3: Scalability & Multi-User
 
 ### SQLite → PostgreSQL Migration (Conditional)
