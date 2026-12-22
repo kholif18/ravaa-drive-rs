@@ -64,15 +64,22 @@ OpenAPI server.
 
 ## Release ke registry (pasca-1.0.0)
 
-Belum dipublikasikan — langkahnya bila dibutuhkan:
+Artefak semua SDK sudah disiapkan & terverifikasi (22 Des 2026);
+unggahan aktual ke PyPI/npm menunggu kredensial pemilik paket:
 
-- **Python (PyPI):** bump `sdk/python/pyproject.toml`, jalankan test,
-  `python -m build`, unggah dengan `twine upload` memakai token PyPI.
-- **Go:** modul `sdk/go` sudah terbaca sebagai
-  `github.com/kholif18/ravaa-drive/sdk/go`; publikasi cukup dengan
-  menandai (tag) rilis repo — Go modules mengambil dari proxy atas
-  tag tersebut. Uji dulu dengan `GOPROXY=direct go get …@<tag>`.
-- **TypeScript (npm):** `RavaDriveClient` saat ini tinggal di
-  `frontend/src/lib/api.ts` (terikat SPA). Paket npm mandiri butuh
-  ekstraksi ke folder paket tersendiri dengan build tsc terpisah —
-  kerjakan hanya bila ada pemakai Node di luar repo ini.
+- **Python (PyPI):** ✅ `python -m build` di `sdk/python/` menghasilkan
+  sdist+wheel dan `twine check` PASSED (artefak di `sdk/python/dist/`,
+  gitignored — bangun ulang kapan saja). Terbit: isi token PyPI di env
+  (`TWINE_USERNAME=__token__`, `TWINE_PASSWORD=...`) lalu
+  `twine upload sdk/python/dist/*`. Nama paket PyPI: `ravaa-drive`
+  (sesuaikan bila sudah terdaftar pihak lain).
+- **Go:** ✅ modul teruji dibaca konsumen eksternal (replace lokal);
+  publikasi = tag `sdk/go/v1.0.0` pada repo ini — pemakai:
+  `go get github.com/kholif18/ravaa-drive/sdk/go@sdk/go/v1.0.0`.
+  Catatan: tag modul Go bersifat immutable di proxy — rilis
+  berikutnya memakai nomor baru.
+- **TypeScript (npm):** ✅ paket mandiri di `sdk/typescript/`
+  (build `tsc` + 7 test `node --test`, `npm pack --dry-run` valid:
+  `ravaa-drive-1.0.0.tgz`). Terbit: sesuaikan nama/scope di
+  `sdk/typescript/package.json` dengan akun npm pemilik lalu
+  `npm publish` (butuh login/token npm).

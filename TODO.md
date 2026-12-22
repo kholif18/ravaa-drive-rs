@@ -30,6 +30,12 @@
 > keputusan CalDAV-client (tetap REST API) & sisa-E2E (vault tetap
 > terpisah) dicatat di Phase 2/4; Explorer tetap ditunda atas
 > permintaan user. Rust tidak berubah di batch ini.
+>
+> Catatan 22 Des 2026 (batch 3 + SDK): migrasi fetch→helper selesai
+> total (sisa hanya fetch non-JSON yang sah); artefak SDK Python/TS
+> siap terbit (unggahan menunggu kredensial pemilik), Go ter-tag
+> `sdk/go/v1.0.0`. Gate: Vitest **38 passed**, build ✓, Python 11 ✓,
+> Go ✓, TS 7 ✓ (Rust tidak berubah di batch ini).
 
 ---
 
@@ -394,11 +400,23 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       penuh dari `fetch` mentah ke helper `lib/api.ts` (perilaku lama
       dipertahankan termasuk pesan error plugin-blocked; fetch
       biner/blob tetap mentah secara sah).
-- [ ] Sisa bertahap: migrasi halaman/komponen lain (Notes, Profile,
-      Calendar, Folder, Preview, Office, admin/*, dan fetch JSON di
-      komponen drive) ke helper `lib/api.ts`, dan publikasi paket SDK
-      ke registry (PyPI/npm) bila dibutuhkan — pasca-1.0.0; langkah
-      release SDK didokumentasikan di `sdk/README.md`
+- [x] Migrasi fetch→helper `lib/api.ts` batch 3 (tersulit→termudah)
+      — **selesai 22 Des 2026**: Notes, file-grid/file-list, Profile,
+      Calendar, Folder, share/details/versions dialog, admin/*,
+      Activity, StorageStats, Preview, SharedLink/SharedPreview,
+      Office, layout, search-dropdown, move-dialogs, use-item-drag,
+      modal create-*, idle-logout. Helper kini membawa `ApiError.body`
+      + `getJsonStrict` + `deleteJson` ber-body. Tersisa hanya fetch
+      sah non-JSON (blob/multipart/teks mentah, masing-masing
+      terkomentar).
+- [x] Penyiapan publikasi SDK — **selesai 22 Des 2026**: Python
+      sdist+wheel terbangun & `twine check` PASSED (+ uji pasang
+      wheel); Go teruji sebagai konsumen modul eksternal & tag
+      `sdk/go/v1.0.0` diterbitkan; TypeScript diekstrak ke paket
+      mandiri `sdk/typescript/` (build + 7 test + `npm pack` valid).
+- [ ] Publikasi aktual ke PyPI/npm — butuh kredensial akun pemilik
+      paket (token PyPI / login npm); perintah & status tiap artefak
+      di `sdk/README.md`. Selain itu tidak ada sisa nomor ini.
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.
