@@ -77,10 +77,11 @@ unggahan aktual ke PyPI/npm menunggu kredensial pemilik paket:
   `go get github.com/kholif18/ravaa-drive/sdk/go@sdk/go/v1.0.0`.
   Catatan: tag modul Go bersifat immutable di proxy — rilis
   berikutnya memakai nomor baru.
-- **TypeScript (npm):** ✅ **TERBIT masuk staged publishing
-  22 Des 2026** — https://www.npmjs.com/package/ravaa-drive
-  menampilkan placeholder `0.0.0-stage`; versi `1.0.0` live setelah
-  pemilik approve (`npm stage approve <stage-id>` atau tab Staged
-  Packages di npmjs.com, dengan 2FA). Token bypass-2FA kini
-  diarahkan npm ke staging, bukan publish langsung. Paket mandiri
-  di `sdk/typescript/` (build `tsc` + 7 test `node --test`).
+- **TypeScript (npm):** ✅ **TERBIT & LIVE 22 Des 2026** —
+  https://www.npmjs.com/package/ravaa-drive (`ravaa-drive@1.0.0`;
+  terbit via staged publishing npm — placeholder `0.0.0-stage`
+  terpromosi menjadi 1.0.0, terverifikasi `npm install` + import
+  dari registry bersih). Pemakai: `npm install ravaa-drive`.
+  Paket mandiri di `sdk/typescript/` (build `tsc` + 7 test
+  `node --test`); rilis berikutnya bump versi lalu publish seperti
+  biasa.

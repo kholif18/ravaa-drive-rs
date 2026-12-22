@@ -38,9 +38,8 @@
 > Go ✓, TS 7 ✓ (Rust tidak berubah di batch ini).
 >
 > Catatan 22 Des 2026 (tuntas): publikasi oleh pemilik akun selesai
-> — PyPI live 1.0.0; npm masuk staged publishing (menunggu approve
-> pemilik untuk 1.0.0 live). Sisa TODO hanya Explorer (Phase 2)
-> yang ditunda atas permintaan user.
+> — PyPI live 1.0.0; npm live 1.0.0 (sempat staged lalu terpromosi).
+> Sisa TODO hanya Explorer (Phase 2) yang ditunda atas permintaan user.
 
 ---
 
@@ -422,13 +421,14 @@ WebCrypto browser, bukan `age`/libsodium server-side):
 - [x] Publikasi PyPI oleh pemilik akun — **live 22 Des 2026**:
       `ravaa-drive` 1.0.0 di https://pypi.org/project/ravaa-drive/
       (wheel+sdist terverifikasi terpasang dari registry).
-- [x] Publikasi npm oleh pemilik akun — **terbit masuk staged
-      publishing 22 Des 2026**: placeholder publik `0.0.0-stage`
-      (https://www.npmjs.com/package/ravaa-drive); tinggal approve
-      pemilik (`npm stage approve <stage-id>` atau tab Staged
-      Packages di npmjs.com, dengan 2FA) agar versi `1.0.0` live.
-      Token bypass-2FA kini memang diarahkan npm ke staging
-      (deprecation notice). Selain Explorer, nomor ini tuntas.
+- [x] Publikasi npm oleh pemilik akun — **live 22 Des 2026**:
+      `ravaa-drive` 1.0.0 di
+      https://www.npmjs.com/package/ravaa-drive (terbit via staged
+      publishing NPM: placeholder `0.0.0-stage` pukul 03:05 UTC lalu
+      terpromosi menjadi 1.0.0 pukul 03:07 UTC — token bypass-2FA
+      kini memang diarahkan npm ke staging; terverifikasi
+      `npm install ravaa-drive` + import dari registry bersih).
+      Selain Explorer, nomor ini tuntas.
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.
