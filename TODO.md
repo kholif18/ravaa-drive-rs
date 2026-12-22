@@ -36,6 +36,11 @@
 > siap terbit (unggahan menunggu kredensial pemilik), Go ter-tag
 > `sdk/go/v1.0.0`. Gate: Vitest **38 passed**, build ✓, Python 11 ✓,
 > Go ✓, TS 7 ✓ (Rust tidak berubah di batch ini).
+>
+> Catatan 22 Des 2026 (tuntas): publikasi oleh pemilik akun selesai
+> — PyPI live 1.0.0; npm masuk staged publishing (menunggu approve
+> pemilik untuk 1.0.0 live). Sisa TODO hanya Explorer (Phase 2)
+> yang ditunda atas permintaan user.
 
 ---
 
@@ -414,9 +419,16 @@ WebCrypto browser, bukan `age`/libsodium server-side):
       wheel); Go teruji sebagai konsumen modul eksternal & tag
       `sdk/go/v1.0.0` diterbitkan; TypeScript diekstrak ke paket
       mandiri `sdk/typescript/` (build + 7 test + `npm pack` valid).
-- [ ] Publikasi aktual ke PyPI/npm — butuh kredensial akun pemilik
-      paket (token PyPI / login npm); perintah & status tiap artefak
-      di `sdk/README.md`. Selain itu tidak ada sisa nomor ini.
+- [x] Publikasi PyPI oleh pemilik akun — **live 22 Des 2026**:
+      `ravaa-drive` 1.0.0 di https://pypi.org/project/ravaa-drive/
+      (wheel+sdist terverifikasi terpasang dari registry).
+- [x] Publikasi npm oleh pemilik akun — **terbit masuk staged
+      publishing 22 Des 2026**: placeholder publik `0.0.0-stage`
+      (https://www.npmjs.com/package/ravaa-drive); tinggal approve
+      pemilik (`npm stage approve <stage-id>` atau tab Staged
+      Packages di npmjs.com, dengan 2FA) agar versi `1.0.0` live.
+      Token bypass-2FA kini memang diarahkan npm ke staging
+      (deprecation notice). Selain Explorer, nomor ini tuntas.
 
 **Catatan implementasi**:
 - Modul `src/docs.rs` berisi `ApiDoc` (derive `OpenApi`) + handler docs.

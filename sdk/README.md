@@ -67,19 +67,20 @@ OpenAPI server.
 Artefak semua SDK sudah disiapkan & terverifikasi (22 Des 2026);
 unggahan aktual ke PyPI/npm menunggu kredensial pemilik paket:
 
-- **Python (PyPI):** ✅ `python -m build` di `sdk/python/` menghasilkan
-  sdist+wheel dan `twine check` PASSED (artefak di `sdk/python/dist/`,
-  gitignored — bangun ulang kapan saja). Terbit: isi token PyPI di env
-  (`TWINE_USERNAME=__token__`, `TWINE_PASSWORD=...`) lalu
-  `twine upload sdk/python/dist/*`. Nama paket PyPI: `ravaa-drive`
-  (sesuaikan bila sudah terdaftar pihak lain).
+- **Python (PyPI):** ✅ **TERBIT 22 Des 2026** —
+  https://pypi.org/project/ravaa-drive/ (1.0.0). Rilis berikutnya:
+  bump versi di `sdk/python/pyproject.toml`, `python -m build` di
+  `sdk/python/`, lalu `twine upload sdk/python/dist/*` dengan token
+  PyPI di env (`TWINE_USERNAME=__token__`).
 - **Go:** ✅ modul teruji dibaca konsumen eksternal (replace lokal);
   publikasi = tag `sdk/go/v1.0.0` pada repo ini — pemakai:
   `go get github.com/kholif18/ravaa-drive/sdk/go@sdk/go/v1.0.0`.
   Catatan: tag modul Go bersifat immutable di proxy — rilis
   berikutnya memakai nomor baru.
-- **TypeScript (npm):** ✅ paket mandiri di `sdk/typescript/`
-  (build `tsc` + 7 test `node --test`, `npm pack --dry-run` valid:
-  `ravaa-drive-1.0.0.tgz`). Terbit: sesuaikan nama/scope di
-  `sdk/typescript/package.json` dengan akun npm pemilik lalu
-  `npm publish` (butuh login/token npm).
+- **TypeScript (npm):** ✅ **TERBIT masuk staged publishing
+  22 Des 2026** — https://www.npmjs.com/package/ravaa-drive
+  menampilkan placeholder `0.0.0-stage`; versi `1.0.0` live setelah
+  pemilik approve (`npm stage approve <stage-id>` atau tab Staged
+  Packages di npmjs.com, dengan 2FA). Token bypass-2FA kini
+  diarahkan npm ke staging, bukan publish langsung. Paket mandiri
+  di `sdk/typescript/` (build `tsc` + 7 test `node --test`).
