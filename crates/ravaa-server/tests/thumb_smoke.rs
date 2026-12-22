@@ -453,10 +453,10 @@ async fn thumb_flow() {
             "cache poster video"
         );
     } else {
+        // Tanpa ffmpeg baris f-vid memang tak pernah dibuat — jangan
+        // assert apa pun di sini (dulu: GET id tak ada → 404 ≠ 400 →
+        // test ini selalu gagal di CI yang tak punya ffmpeg).
         eprintln!("ffmpeg tidak tersedia — test poster video dilewati");
-        let (st, _, b) = get_raw(&app, "/api/files/f-vid/thumb", Some(&t_owner), &[]).await;
-        assert_eq!(st, StatusCode::BAD_REQUEST);
-        assert_eq!(b, b"Not an image");
     }
 
     // Video sampah → ekstraksi gagal → kontrak lama 400 "Not an image"
