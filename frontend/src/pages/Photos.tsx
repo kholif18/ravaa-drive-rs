@@ -7,6 +7,7 @@ import { SelectionProvider, useSelection, useSelectionSnapshot } from "@/compone
 import { MobileActionsProvider } from "@/components/providers/mobile-actions-provider";
 import { cn } from "@/lib/utils";
 import { Image as ImageIcon } from "lucide-react";
+import { ApiError, getJson } from "@/lib/api";
 
 interface FileItem {
   id: string;
@@ -29,29 +30,32 @@ function PhotosContent() {
   const [pluginBlocked, setPluginBlocked] = useState(false);
 
   const fetchUser = useCallback(async () => {
-    const res = await fetch("/api/auth/me");
-    const data = await res.json();
-    if (data.success) setUser(data.data.user);
+    const data = await getJson<{ data: { user: { role: string } } }>("/api/auth/me");
+    if (data) setUser(data.data.user);
   }, []);
   const fetchPhotos = useCallback(async () => {
     try {
-      const res = await fetch("/api/files/photos");
-      const data = await res.json();
-      if (data.success) setFiles(data.data.files);
-      else if (data.error && String(data.error).includes("Plugin")) setPluginBlocked(true);
+      const data = await getJson<{ data: { files: FileItem[] } }>("/api/files/photos");
+      if (data) setFiles(data.data.files);
+    } catch (error) {
+      // Helper melempar ApiError — plugin-blocked tetap dideteksi
+      // dari teks error seperti pola lama.
+      if (error instanceof ApiError && error.message.includes("Plugin")) setPluginBlocked(true);
     } finally {
       setIsLoading(false);
     }
   }, []);
   useEffect(() => {
-    fetch("/api/user/plugins").then(r=>r.json()).then(d=>{
-      if (d.success && !d.data.plugins.includes("photos")) {
-        // Check if user is admin (admin bypass)
-        fetch("/api/auth/me").then(r=>r.json()).then(m=>{
-          if (m.success && m.data.user.role !== "admin") setPluginBlocked(true);
-        });
-      }
-    }).catch(()=>{});
+    (async () => {
+      try {
+        const d = await getJson<{ data: { plugins: string[] } }>("/api/user/plugins");
+        if (d && !d.data.plugins.includes("photos")) {
+          // Check if user is admin (admin bypass)
+          const m = await getJson<{ data: { user: { role: string } } }>("/api/auth/me");
+          if (m && m.data.user.role !== "admin") setPluginBlocked(true);
+        }
+      } catch {}
+    })();
     Promise.all([fetchUser(), fetchPhotos()]);
   }, [fetchUser, fetchPhotos]);
 

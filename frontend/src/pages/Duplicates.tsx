@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Header } from "@/components/layout/header";
 import { KoraFileIcon } from "@/components/drive/kora-icon";
 import { formatFileSize, cn } from "@/lib/utils";
+import { ApiError, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import {
   CopyX,
@@ -54,16 +55,15 @@ export default function DuplicatesPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch("/api/files/duplicates");
-      const json = await res.json();
-      if (json.success) {
+      const json = await getJson<{ data: DupData }>("/api/files/duplicates");
+      if (json) {
         setData(json.data);
         setSelected(new Set());
-      } else {
-        setError(json.error || "Failed to scan duplicates");
       }
-    } catch {
-      setError("Failed to scan duplicates");
+    } catch (error) {
+      // Teks error server lama ditampilkan lewat else-branch; helper
+      // melemparkannya sebagai ApiError.message.
+      setError(error instanceof ApiError ? error.message : "Failed to scan duplicates");
     } finally {
       setIsLoading(false);
     }
@@ -72,10 +72,9 @@ export default function DuplicatesPage() {
   useEffect(() => {
     Promise.all([
       fetchData(),
-      fetch("/api/auth/me")
-        .then((res) => res.json())
+      getJson<{ data: { user: UserInfo } }>("/api/auth/me")
         .then((json) => {
-          if (json.success) setUser(json.data.user);
+          if (json) setUser(json.data.user);
         })
         .catch(() => {}),
     ]);
@@ -119,13 +118,8 @@ export default function DuplicatesPage() {
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
-      const res = await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [...selected] }),
-      });
-      const json = await res.json();
-      if (json.success) await fetchData();
+      await postJson("/api/files/bulk-delete", { ids: [...selected] });
+      await fetchData();
     } catch {
       // keep the list as-is; user can retry
     } finally {

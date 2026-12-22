@@ -15,6 +15,7 @@ import { MobileActionsProvider } from "@/components/providers/mobile-actions-pro
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { cn } from "@/lib/utils";
 import { Clock } from "lucide-react";
+import { getJson, postJson } from "@/lib/api";
 
 interface FileItem {
   id: string;
@@ -60,9 +61,8 @@ function RecentContent() {
 
   const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { user: UserInfo } }>("/api/auth/me");
+      if (data) {
         setUser(data.data.user);
       }
     } catch {}
@@ -70,9 +70,8 @@ function RecentContent() {
 
   const fetchFiles = useCallback(async () => {
     try {
-      const response = await fetch("/api/files/recent");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { files: FileItem[] } }>("/api/files/recent");
+      if (data) {
         setFiles(data.data.files);
       }
     } catch (error) {
@@ -95,15 +94,8 @@ function RecentContent() {
 
   const handleBulkDelete = useCallback(async (ids: string[]) => {
     try {
-      const response = await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        fetchFiles();
-      }
+      await postJson("/api/files/bulk-delete", { ids });
+      fetchFiles();
     } catch (error) {
       console.error("Failed to delete:", error);
     }

@@ -12,6 +12,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { sortItems } from "@/lib/sort";
 import { cn } from "@/lib/utils";
+import { deleteJson, getJson, patchJson } from "@/lib/api";
 import { AnimatePresence, motion } from "framer-motion";
 import { Trash2, X, CheckSquare, MoreHorizontal } from "lucide-react";
 
@@ -66,17 +67,15 @@ function TrashContent() {
 
   const fetchUser = async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) setUser(data.data.user);
+      const data = await getJson<{ data: { user: UserInfo } }>("/api/auth/me");
+      if (data) setUser(data.data.user);
     } catch {}
   };
 
   const fetchFiles = useCallback(async () => {
     try {
-      const response = await fetch("/api/files/trash");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { files: FileItem[]; folders: FolderItem[] } }>("/api/files/trash");
+      if (data) {
         setFiles(data.data.files);
         setFolders(data.data.folders);
       }
@@ -117,11 +116,10 @@ function TrashContent() {
   const doPermanentDelete = useCallback(async () => {
     try {
       const ids = selected.map((s) => s.id);
-      await fetch("/api/files/trash", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, action: "delete" }),
-      });
+      // Perilaku lama dipertahankan: fetch mentah lama tidak memeriksa
+      // success, jadi clear+refetch jalan meski server menolak —
+      // refetch yang menjalankan kebenaran akhirnya.
+      await patchJson("/api/files/trash", { ids, action: "delete" }).catch(() => undefined);
       clearSelection();
       fetchFiles();
     } catch (error) {
@@ -146,7 +144,9 @@ function TrashContent() {
 
   const doEmptyTrash = useCallback(async () => {
     try {
-      await fetch("/api/files/trash", { method: "DELETE" });
+      // Sama seperti doPermanentDelete: perilaku lama (tanpa cek
+      // success) dipertahankan — selalu refetch sesudahnya.
+      await deleteJson("/api/files/trash").catch(() => undefined);
       fetchFiles();
     } catch (error) {
       console.error("Empty trash failed:", error);

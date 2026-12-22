@@ -24,6 +24,7 @@ import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { isInternalItemDrag } from "@/hooks/use-item-drag";
 import { cn } from "@/lib/utils";
 import { HardDrive, Upload, FolderPlus, FileText, FileSpreadsheet, Presentation } from "lucide-react";
+import { getJson, postJson } from "@/lib/api";
 
 interface UserInfo {
   fullName: string | null;
@@ -83,9 +84,8 @@ function DriveContent() {
 
   const fetchData = useCallback(async () => {
     try {
-      const response = await fetch("/api/files?folderId=root");
-      const data = await response.json();
-      if (data.success) {
+      const data = await getJson<{ data: { files: FileItem[]; folders: FolderItem[] } }>("/api/files?folderId=root");
+      if (data) {
         setFiles(data.data.files);
         setFolders(data.data.folders);
       }
@@ -98,9 +98,8 @@ function DriveContent() {
 
   const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.success) {
+      const data = await getJson<{ data: { user: UserInfo } }>("/api/auth/me");
+      if (data) {
         setUser(data.data.user);
       }
     } catch {}
@@ -223,15 +222,8 @@ function DriveContent() {
 
   const handleBulkDelete = useCallback(async (ids: string[]) => {
     try {
-      const response = await fetch("/api/files/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        fetchData();
-      }
+      await postJson("/api/files/bulk-delete", { ids });
+      fetchData();
     } catch (error) {
       console.error("Failed to delete:", error);
     }
