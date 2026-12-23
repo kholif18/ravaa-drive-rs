@@ -67,6 +67,26 @@ fn method_not_allowed() -> Response {
     status_response(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
 }
 
+/// Percent-decode tanpa dependensi baru (bytes → UTF-8 lossy).
+fn percent_decode_lossy(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Parse header `Destination` (URL penuh) → path WebDAV relatif.
 /// Contoh: `http://host:2713/webdav/a/b.txt` → `a/b.txt`
 fn parse_destination(headers: &HeaderMap) -> Option<String> {
@@ -75,7 +95,11 @@ fn parse_destination(headers: &HeaderMap) -> Option<String> {
     let path = url.path();
     let dav_path = path.strip_prefix("/webdav").unwrap_or(path);
     let dav_path = dav_path.trim_start_matches('/').trim_end_matches('/');
-    Some(dav_path.to_string())
+    // Path dari header Destination masih percent-encoded (semua klien
+    // WebDAV meng-encode spasi/unicode), sedangkan path request
+    // sudah di-decode Axum — samakan agar resolusi parent tujuan
+    // menemukan folder yang sama untuk COPY/MOVE.
+    Some(percent_decode_lossy(dav_path))
 }
 
 /// Parse header `Overwrite` (default `T` per RFC 4918).
@@ -173,20 +197,57 @@ async fn dispatch_inner(
         }
     };
 
-    // 2. Dispatch per metode
+    // 2. Dispatch per metode. Body hanya dikonsumsi PUT; metode lain
+    // (PROPFIND/MKCOL/LOCK dari Explorer/Office sering membawa body
+    // XML) dibuang isinya dulu agar request berikutnya di koneksi
+    // persisten yang sama — terutama lewat tunnel HTTP/2 — tidak
+    // rusak oleh sisa body yang belum terbaca.
     match method.as_str() {
-        "OPTIONS" => handle_options(State(state.clone())).await,
-        "PROPFIND" => handle_propfind(&state, &user, path, &headers).await,
-        "GET" => handle_get(&state, &user, path, &headers).await,
-        "HEAD" => handle_head(&state, &user, path).await,
+        "OPTIONS" => {
+            drain_body(body).await;
+            handle_options(State(state.clone())).await
+        }
+        "PROPFIND" => {
+            drain_body(body).await;
+            handle_propfind(&state, &user, path, &headers).await
+        }
+        "GET" => {
+            drain_body(body).await;
+            handle_get(&state, &user, path, &headers).await
+        }
+        "HEAD" => {
+            drain_body(body).await;
+            handle_head(&state, &user, path).await
+        }
         "PUT" => handle_put(&state, &user, path, body).await,
-        "DELETE" => handle_delete(&state, &user, path).await,
-        "MKCOL" => handle_mkcol(&state, &user, path).await,
-        "MOVE" => handle_move(&state, &user, path, &headers).await,
-        "COPY" => handle_copy(&state, &user, path, &headers).await,
-        "LOCK" => handle_lock(path),
-        "UNLOCK" => handle_unlock(),
-        _ => method_not_allowed(),
+        "DELETE" => {
+            drain_body(body).await;
+            handle_delete(&state, &user, path).await
+        }
+        "MKCOL" => {
+            drain_body(body).await;
+            handle_mkcol(&state, &user, path).await
+        }
+        "MOVE" => {
+            drain_body(body).await;
+            handle_move(&state, &user, path, &headers).await
+        }
+        "COPY" => {
+            drain_body(body).await;
+            handle_copy(&state, &user, path, &headers).await
+        }
+        "LOCK" => {
+            drain_body(body).await;
+            handle_lock(path)
+        }
+        "UNLOCK" => {
+            drain_body(body).await;
+            handle_unlock()
+        }
+        _ => {
+            drain_body(body).await;
+            method_not_allowed()
+        }
     }
 }
 
