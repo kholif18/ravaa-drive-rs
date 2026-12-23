@@ -744,6 +744,21 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                   <span className="w-0 h-0 border-l-[7px] border-l-current border-y-[5px] border-y-transparent ml-0.5 block" />
                 </button>
               )}
+              <button
+                title={isExpanded ? "Collapse" : "Expand"}
+                className={cn(
+                  "p-1 rounded transition-colors",
+                  isDark
+                    ? "text-zinc-400 hover:text-slate-900"
+                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                )}
+              >
+                {isExpanded ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronUp className="w-4 h-4" />
+                )}
+              </button>
               {activeCount > 0 && (
                 <button
                   onClick={(e) => {
@@ -761,21 +776,6 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                   <XCircle className="w-4 h-4" />
                 </button>
               )}
-              <button
-                title={isExpanded ? "Collapse" : "Expand"}
-                className={cn(
-                  "p-1 rounded transition-colors",
-                  isDark
-                    ? "text-zinc-400 hover:text-slate-900"
-                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
-                )}
-              >
-                {isExpanded ? (
-                  <ChevronDown className="w-4 h-4" />
-                ) : (
-                  <ChevronUp className="w-4 h-4" />
-                )}
-              </button>
               {isAllDone && (
                 <button
                   title="Close"
