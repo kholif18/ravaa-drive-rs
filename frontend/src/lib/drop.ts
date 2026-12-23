@@ -60,11 +60,15 @@ function readAllEntries(reader: ReturnType<DirEntry["createReader"]>): Promise<D
   });
 }
 
-async function traverse(entry: DirEntry, out: DroppedFile[]): Promise<void> {
+async function traverse(entry: DirEntry, out: DroppedFile[], dirs: string[]): Promise<void> {
   if (entry.isDirectory) {
+    // Catat setiap direktori (termasuk yang kosong) agar ikut dibuat
+    // di server — file manager asli mempertahankan folder kosong.
+    const rel = entry.fullPath.replace(/^\//, "");
+    if (rel) dirs.push(rel);
     const children = await readAllEntries(entry.createReader());
     for (const child of children) {
-      await traverse(child, out);
+      await traverse(child, out, dirs);
     }
   } else {
     const dropped = await entryToFile(entry);
@@ -79,7 +83,9 @@ async function traverse(entry: DirEntry, out: DroppedFile[]): Promise<void> {
  *   `relativePath` (dan `webkitRelativePath` agar antrean upload folder).
  * - Hanya file biasa → kembalikan apa adanya tanpa `relativePath`.
  */
-export async function collectDroppedFiles(dt: DataTransfer): Promise<DroppedFile[]> {
+export async function collectDroppedFiles(
+  dt: DataTransfer
+): Promise<{ files: DroppedFile[]; dirs: string[] }> {
   const items = Array.from(dt.items || []);
   const entries = items
     .map((item) =>
@@ -91,19 +97,20 @@ export async function collectDroppedFiles(dt: DataTransfer): Promise<DroppedFile
 
   // Fallback: tanpa dukungan entry → pakai files biasa (drop file polos).
   if (entries.length === 0) {
-    return Array.from(dt.files || []).map((file) => ({ file }));
+    return { files: Array.from(dt.files || []).map((file) => ({ file })), dirs: [] };
   }
 
   const out: DroppedFile[] = [];
+  const dirs: string[] = [];
   for (const entry of entries) {
-    await traverse(entry, out);
+    await traverse(entry, out, dirs);
   }
   // Beberapa browser tetap mengisi .files untuk file polos yang juga
   // muncul di items — cegah duplikat berdasarkan nama+ukuran.
-  if (out.length === 0) {
-    return Array.from(dt.files || []).map((file) => ({ file }));
+  if (out.length === 0 && dirs.length === 0) {
+    return { files: Array.from(dt.files || []).map((file) => ({ file })), dirs: [] };
   }
-  return out;
+  return { files: out, dirs };
 }
 
 /**
@@ -112,9 +119,12 @@ export async function collectDroppedFiles(dt: DataTransfer): Promise<DroppedFile
  * memilikinya — properti itulah yang dibaca widget upload untuk memilih
  * endpoint `/api/files/upload-folder`.
  */
-export function toUploadFiles(dropped: DroppedFile[]): { files: File[]; isFolder: boolean } {
-  const isFolder = dropped.some((d) => d.relativePath);
-  const files = dropped.map(({ file, relativePath }) => {
+export function toUploadFiles(dropped: {
+  files: DroppedFile[];
+  dirs: string[];
+}): { files: File[]; isFolder: boolean; dirs: string[] } {
+  const isFolder = dropped.files.some((d) => d.relativePath) || dropped.dirs.length > 0;
+  const files = dropped.files.map(({ file, relativePath }) => {
     if (relativePath && !(file as File & { webkitRelativePath?: string }).webkitRelativePath) {
       Object.defineProperty(file, "webkitRelativePath", {
         value: relativePath,
@@ -123,5 +133,5 @@ export function toUploadFiles(dropped: DroppedFile[]): { files: File[]; isFolder
     }
     return file;
   });
-  return { files, isFolder };
+  return { files, isFolder, dirs: dropped.dirs };
 }

@@ -238,9 +238,9 @@ function FolderContent({ folderId }: { folderId: string }) {
     if (!canUpload) return; // view-only share: drop does nothing
     // Folder dari OS tidak muncul di dataTransfer.files — traversal entry dulu.
     void collectDroppedFiles(e.dataTransfer).then((dropped) => {
-      if (dropped.length === 0) return;
-      const { files, isFolder } = toUploadFiles(dropped);
-      addFiles(files, isFolder);
+      if (dropped.files.length === 0 && dropped.dirs.length === 0) return;
+      const { files, isFolder, dirs } = toUploadFiles(dropped);
+      addFiles(files, isFolder, dirs);
     });
   }, [canUpload, addFiles]);
 

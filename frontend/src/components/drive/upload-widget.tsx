@@ -2,7 +2,6 @@ import { useState, useRef, useCallback, useEffect, useImperativeHandle } from "r
 import { X, ChevronUp, ChevronDown, CheckCircle, AlertCircle, Copy, RefreshCw, XCircle, SkipForward } from "lucide-react";
 import { formatFileSize } from "@/lib/utils";
 import { cn } from "@/lib/utils";
-import { getJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
@@ -27,7 +26,7 @@ interface UploadItem {
 }
 
 export interface UploadWidgetHandle {
-  addFiles: (files: FileList | File[], folderMode?: boolean) => void;
+  addFiles: (files: FileList | File[], folderMode?: boolean, dirs?: string[]) => void;
   openFilePicker: () => void;
   openFolderPicker: () => void;
 }
@@ -59,6 +58,11 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
   const activeXhrRef = useRef<XMLHttpRequest | null>(null);
   const cancelRequestedRef = useRef(false);
   const pauseRequestedRef = useRef<string | null>(null);
+  // Direktori (termasuk yang kosong) dari drop folder — dibuat server
+  // lewat field `dirs`; chunk yang sudah ter-ack per item upload
+  // (resume sesi ini tidak menebak dari ukuran .part yang bisa berlubang).
+  const pendingDirsRef = useRef<string[]>([]);
+  const ackedChunksRef = useRef<Map<string, Set<number>>>(new Map());
   // Conflict dialog: the upload is paused until the user picks an action.
   const [conflictName, setConflictName] = useState<string | null>(null);
   const conflictResolveRef = useRef<((mode: ConflictMode) => void) | null>(null);
@@ -84,7 +88,8 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
   }, [activeCount, onActiveChange]);
 
   const addFiles = useCallback(
-    (files: FileList | File[], folderMode = false) => {
+    (files: FileList | File[], folderMode = false, dirs?: string[]) => {
+      if (dirs && dirs.length > 0) pendingDirsRef.current.push(...dirs);
       const newUploads = Array.from(files).map((file) => ({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         file,
@@ -262,24 +267,24 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
     // Chunked resumable for files > 2MB (true resume, not restart)
     if (item.file.size > CHUNK_SIZE && !mode) {
       const totalChunks = Math.ceil(item.file.size / CHUNK_SIZE);
-      // Resume: ask server offset
-      let offset = 0;
-      try {
-        const j = await getJson<{ data: { offset?: number } }>(uploadUrl(`/api/files/chunk?fileId=${encodeURIComponent(item.id)}`)).catch(() => null);
-        if (j) offset = Number(j.data?.offset || 0);
-      } catch {}
-      let startChunk = Math.floor(offset / CHUNK_SIZE);
-      // clamp progress to already uploaded
-      if (offset > 0) {
-        setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, progress: Math.round((offset / item.file.size) * 100) } : u)));
-      }
-      for (let i = startChunk; i < totalChunks; i++) {
-        if (cancelRequestedRef.current) return;
-        if (pauseRequestedRef.current === item.id) {
-          setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
-          pauseRequestedRef.current = null;
-          return;
-        }
+      // Chunk paralel (4 worker) dengan protokol offset backend.
+      // Chunk TERAKHIR selalu dikirim sendiri setelah semua chunk
+      // lain ter-ack — kontrak ini yang membuat finalisasi aman
+      // (tidak ada hole). Resume sesi ini memakai himpunan chunk
+      // ter-ack di memori, bukan ukuran .part server yang pada
+      // protokol paralel bisa berlubang.
+      const acked = ackedChunksRef.current.get(item.id) ?? new Set<number>();
+      ackedChunksRef.current.set(item.id, acked);
+      const chunkLen = (i: number) => Math.min(CHUNK_SIZE, item.file.size - i * CHUNK_SIZE);
+      const loadedByChunk = new Map<number, number>();
+      for (const i of acked) loadedByChunk.set(i, chunkLen(i));
+      const reportProgress = () => {
+        let doneBytes = 0;
+        for (const v of loadedByChunk.values()) doneBytes += v;
+        const overall = Math.min(99, Math.round((doneBytes / item.file.size) * 100));
+        setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, progress: overall } : u)));
+      };
+      const sendChunk = async (i: number) => {
         const start = i * CHUNK_SIZE;
         const end = Math.min(start + CHUNK_SIZE, item.file.size);
         const chunk = item.file.slice(start, end);
@@ -289,20 +294,71 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
         formData.append("chunkIndex", String(i));
         formData.append("totalChunks", String(totalChunks));
         formData.append("fileName", item.file.name);
+        formData.append("fileSize", String(item.file.size));
+        formData.append("chunkOffset", String(start));
         if (folderId) formData.append("folderId", folderId);
+        await uploadWithProgress(uploadUrl("/api/files/chunk"), formData, (chunkPct) => {
+          loadedByChunk.set(i, Math.round((chunkPct / 100) * (end - start)));
+          reportProgress();
+        });
+        loadedByChunk.set(i, end - start);
+        acked.add(i);
+        reportProgress();
+      };
+      let pausedLocal = false;
+      const markPaused = () => {
+        pausedLocal = true;
+        setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
+      };
+      let nextChunk = 0;
+      const chunkWorker = async () => {
+        for (;;) {
+          if (cancelRequestedRef.current || pausedLocal) return;
+          if (pauseRequestedRef.current === item.id) {
+            pauseRequestedRef.current = null;
+            markPaused();
+            return;
+          }
+          const i = nextChunk++;
+          if (i >= totalChunks - 1) return;
+          if (acked.has(i)) continue;
+          try {
+            await sendChunk(i);
+          } catch (e) {
+            if ((e as { paused?: boolean }).paused) {
+              markPaused();
+              return;
+            }
+            throw e;
+          }
+        }
+      };
+      const parallelCount = Math.max(0, totalChunks - 1);
+      if (parallelCount > 0) {
+        await Promise.all(
+          Array.from({ length: Math.min(4, parallelCount) }, () => chunkWorker())
+        );
+      }
+      if (cancelRequestedRef.current || pausedLocal) return;
+      if (pauseRequestedRef.current === item.id) {
+        pauseRequestedRef.current = null;
+        markPaused();
+        return;
+      }
+      // Chunk terakhir — sendiri, setelah semua chunk lain ter-ack.
+      const lastIndex = totalChunks - 1;
+      if (!acked.has(lastIndex)) {
         try {
-          await uploadWithProgress(uploadUrl("/api/files/chunk"), formData, (chunkPct) => {
-            const overall = Math.round(((i * CHUNK_SIZE + (chunkPct / 100) * (end - start)) / item.file.size) * 100);
-            setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, progress: overall } : u)));
-          });
+          await sendChunk(lastIndex);
         } catch (e) {
           if ((e as { paused?: boolean }).paused) {
-            setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: "paused" as const } : u)));
+            markPaused();
             return;
           }
           throw e;
         }
       }
+      ackedChunksRef.current.delete(item.id);
       return;
     }
     const formData = new FormData();
@@ -367,7 +423,8 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
 
   const uploadFolderFiles = async (
     items: UploadItem[],
-    mode?: "overwrite" | "keep-both" | "skip"
+    mode?: "overwrite" | "keep-both" | "skip",
+    dirs?: string[]
   ): Promise<void> => {
     if (cancelRequestedRef.current) return;
     const formData = new FormData();
@@ -382,6 +439,9 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
     }
     if (mode) {
       formData.append("mode", mode);
+    }
+    if (dirs && dirs.length > 0) {
+      formData.append("dirs", JSON.stringify([...new Set(dirs)]));
     }
 
     try {
@@ -466,7 +526,7 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
 
     const pendingItems = uploads.filter((u) => u.status === "pending");
 
-    if (pendingItems.length === 0) {
+    if (pendingItems.length === 0 && pendingDirsRef.current.length === 0) {
       uploadingRef.current = false;
       return;
     }
@@ -480,7 +540,7 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
       // Check if any file has a relativePath (folder upload)
       const hasFolderFiles = pendingItems.some((u) => u.relativePath);
 
-      if (hasFolderFiles) {
+      if (hasFolderFiles || pendingDirsRef.current.length > 0) {
         // Batch kecil per request: satu request raksasa untuk seluruh
         // folder gagal di tunnel/proxy (batas ukuran + timeout
         // response) dan tampak berhenti di tengah. Batasi 25 file /
@@ -499,10 +559,15 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
           batchBytes += item.file.size;
         }
         if (batch.length > 0) batches.push(batch);
+        // Hanya-folder-kosong: satu batch kosong khusus dirs.
+        const dirsToSend = pendingDirsRef.current.length > 0 ? [...new Set(pendingDirsRef.current)] : undefined;
+        if (batches.length === 0 && dirsToSend) batches.push([]);
+        let firstBatch = true;
         for (const b of batches) {
           if (cancelRequestedRef.current) break;
           try {
-            await uploadFolderFiles(b);
+            await uploadFolderFiles(b, undefined, firstBatch ? dirsToSend : undefined);
+            if (firstBatch) pendingDirsRef.current = [];
           } catch (e) {
             if (cancelRequestedRef.current) break;
             setUploads((prev) =>
@@ -513,6 +578,7 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
               )
             );
           }
+          firstBatch = false;
         }
       } else {
         // Upload files paralel 5 sekaligus (bukan 1 per 1)
@@ -585,7 +651,7 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
   }, [uploads, folderId, token, onUploadComplete]);
 
   useEffect(() => {
-    if (pendingCount > 0 && !uploadingRef.current) {
+    if ((pendingCount > 0 || pendingDirsRef.current.length > 0) && !uploadingRef.current) {
       startUpload();
     }
   }, [uploads, pendingCount, startUpload]);

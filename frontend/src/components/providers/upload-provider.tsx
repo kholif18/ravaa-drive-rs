@@ -22,7 +22,7 @@ interface UploadContextValue {
   registerRefresh: (cb: (() => void) | null) => void;
   openFilePicker: () => void;
   openFolderPicker: () => void;
-  addFiles: (files: FileList | File[], folderMode?: boolean) => void;
+  addFiles: (files: FileList | File[], folderMode?: boolean, dirs?: string[]) => void;
   /** True while any upload is pending or in flight (used by IdleLogout). */
   hasActiveUploads: () => boolean;
 }
@@ -64,8 +64,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
   const openFolderPicker = useCallback(() => widgetRef.current?.openFolderPicker(), []);
 
-  const addFiles = useCallback((files: FileList | File[], folderMode = false) => {
-    widgetRef.current?.addFiles(files, folderMode);
+  const addFiles = useCallback((files: FileList | File[], folderMode = false, dirs?: string[]) => {
+    widgetRef.current?.addFiles(files, folderMode, dirs);
   }, []);
 
   const hasActiveUploads = useCallback(() => hasActive, [hasActive]);
