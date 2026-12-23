@@ -882,9 +882,9 @@ async fn handle_mkcol(state: &AppState, user: &AuthUser, path_str: &str) -> Resp
 
     // Cek duplikat (folder ATAU file dengan nama sama)
     let dup_folder = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 LIMIT 1"
+        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
     } else {
-        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1"
+        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
     })
     .bind(&leaf)
     .bind(parent_id.as_deref())
@@ -977,9 +977,9 @@ async fn handle_move(
 
     // Cek apakah tujuan sudah ada
     let dest_exists_folder = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 LIMIT 1"
+        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
     } else {
-        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1"
+        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
     })
     .bind(&dest_leaf)
     .bind(dest_parent.as_deref())

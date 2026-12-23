@@ -50,9 +50,9 @@ async fn find_or_create_folder(
     owner_id: &str,
 ) -> ApiResult<String> {
     let existing = sqlx::query(if cfg!(feature = "postgres") {
-        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 LIMIT 1"
+        "SELECT \"id\" FROM \"Folder\" WHERE \"name\" = $1 AND \"parentId\" IS NOT DISTINCT FROM $2 AND \"ownerId\" = $3 AND \"isTrashed\" = false LIMIT 1"
     } else {
-        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? LIMIT 1"
+        "SELECT id FROM Folder WHERE name = ? AND parentId IS ? AND ownerId = ? AND isTrashed = 0 LIMIT 1"
     })
     .bind(name)
     .bind(parent_id)
@@ -144,6 +144,7 @@ pub async fn post(
     // ── 1. Parse — file di-stream ke temp (hemat RAM, pola upload.rs) ──
     let mut files: Vec<(String, Option<String>, PathBuf, i64)> = Vec::new();
     let mut paths: Vec<String> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
     let mut root_folder: Option<String> = None;
     let mut mode: Option<String> = None;
 
@@ -177,6 +178,14 @@ pub async fn post(
                     }
                 }
             }
+            // Direktori kosong yang ikut ter-drag: JSON array path relatif.
+            "dirs" => {
+                if let Ok(t) = field.text().await {
+                    if let Ok(mut v) = serde_json::from_str::<Vec<String>>(&t) {
+                        dirs.append(&mut v);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -190,7 +199,7 @@ pub async fn post(
         });
     };
 
-    if files.is_empty() {
+    if files.is_empty() && dirs.is_empty() {
         return Err(ApiError::bad_request("No files provided"));
     }
 
@@ -220,6 +229,22 @@ pub async fn post(
             return Err(ApiError::not_found("User not found"));
         }
     };
+
+    // Direktori kosong dibuat lebih dulu (placeholder `__dir__` sebagai
+    // segmen terakhir agar ensure_folder_structure membuat rantainya
+    // penuh termasuk direktori itu sendiri). Idempoten per batch.
+    for dir in &dirs {
+        let dir = dir.trim_matches('/');
+        if dir.is_empty() {
+            continue;
+        }
+        let probe = format!("{dir}/__dir__");
+        ensure_folder_structure(&state, &probe, root_folder.as_deref(), &owner_id)
+            .await
+            .inspect_err(|_| {
+                cleanup_all(&files);
+            })?;
+    }
 
     // ── 4. Pre-pass: ensureFolderStructure + deteksi konflik + delta ────
     // (folder tujuan bisa tercipta walau batch akhirnya ditolak — quirk)

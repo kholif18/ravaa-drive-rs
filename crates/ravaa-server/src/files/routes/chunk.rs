@@ -163,6 +163,10 @@ async fn post_inner(
     let mut form_folder: Option<String> = None;
     let mut chunk_content_type: Option<String> = None;
     let mut chunk_file_name: Option<String> = None;
+    // Protokol baru (paralel): ukuran total + offset byte chunk ini.
+    // Tanpa keduanya → perilaku lama (append berurutan).
+    let mut file_size: Option<i64> = None;
+    let mut chunk_offset: Option<i64> = None;
 
     while let Some(mut field) = multipart
         .next_field()
@@ -189,6 +193,10 @@ async fn post_inner(
             "totalChunks" => total_chunks_str = field.text().await.ok(),
             "fileName" => file_name = field.text().await.ok(),
             "folderId" => form_folder = field.text().await.ok(),
+            "fileSize" => file_size = field.text().await.ok().and_then(|t| t.trim().parse().ok()),
+            "chunkOffset" => {
+                chunk_offset = field.text().await.ok().and_then(|t| t.trim().parse().ok())
+            }
             _ => {}
         }
     }
@@ -232,68 +240,124 @@ async fn post_inner(
     )
     .await?;
 
-    // 3. tulis chunk ke `.part` (index 0 → truncate; stat gagal → tulis baru)
+    // 3. tulis chunk ke `.part`.
+    // Protokol lama: index 0 truncate, sisanya append (wajib berurutan).
+    // Protokol baru (`fileSize`+`chunkOffset`): tulis di offset byte
+    // chunk (seek) sehingga chunk boleh datang paralel/tidak
+    // berurutan. Kontraknya: chunk TERAKHIR dikirim klien hanya
+    // setelah semua chunk lain ter-ack — jadi saat len == fileSize
+    // tidak ada hole yang tertutup. Selesai ditentukan oleh ukuran,
+    // bukan semata indeks terakhir.
     ensure_chunk_dir(state).await?;
     let part_path = chunk_dir(state).join(format!("{file_id}.part"));
 
-    let truncate = chunk_index == Some(0);
-    let existed = tokio::fs::metadata(&part_path).await.is_ok();
-    let mode_write = truncate || !existed;
-
-    #[cfg(unix)]
-    let mut file = {
+    if let Some(expected_size) = file_size.filter(|s| *s >= 0) {
+        let offset = chunk_offset
+            .filter(|o| *o >= 0)
+            .unwrap_or_else(|| chunk_index.map(|ci| ci * (2 * 1024 * 1024)).unwrap_or(0));
         let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true).mode(0o600);
-        if mode_write {
-            opts.create(true).truncate(true);
-        } else {
-            opts.append(true);
-        }
-        opts.open(&part_path)
-            .await
-            .map_err(|e| ApiError::internal_leaky(format!("{e}")))?
-    };
-    #[cfg(not(unix))]
-    let mut file = {
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true);
-        if mode_write {
-            opts.create(true).truncate(true);
-        } else {
-            opts.append(true);
-        }
-        opts.open(&part_path)
-            .await
-            .map_err(|e| ApiError::internal_leaky(format!("{e}")))?
-    };
-    {
-        use tokio::io::AsyncWriteExt;
-        file.write_all(&chunk_bytes)
+        opts.write(true).create(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut file = opts
+            .open(&part_path)
             .await
             .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
-        // `tokio::fs::File` men-buffer tulisan di memori — tanpa flush,
-        // metadata/rename di bawah bisa jalan sebelum bytes sampai ke disk
-        // (fileSize DB jadi basi, empiris: 4194304 vs 5242880).
-        file.flush()
-            .await
-            .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
-    }
-    drop(file);
-
-    // 4. bukan potongan terakhir → offset + received
-    let is_last = match (chunk_index, total_chunks) {
-        (Some(ci), Some(tc)) => ci == tc - 1,
-        _ => false, // NaN → tak pernah last (quirk)
-    };
-    if !is_last {
-        let offset = tokio::fs::metadata(&part_path)
+        {
+            use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+            file.seek(std::io::SeekFrom::Start(offset as u64))
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+            file.write_all(&chunk_bytes)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+            file.flush()
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+        }
+        drop(file);
+        let part_len = tokio::fs::metadata(&part_path)
             .await
             .map(|m| m.len() as i64)
             .unwrap_or(0);
-        return Ok(Json(json!({
-            "success": true,
-            "data": { "offset": offset, "received": chunk_index }
-        })));
+        if part_len < expected_size {
+            return Ok(Json(json!({
+                "success": true,
+                "data": { "offset": part_len, "received": chunk_index }
+            })));
+        }
+        if part_len > expected_size {
+            // Kelebihan (mis. retry chunk terakhir) — potong ke ukuran pasti.
+            let f = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(&part_path)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+            f.set_len(expected_size as u64)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+        }
+        // Lanjut finalisasi di bawah.
+    } else {
+        let truncate = chunk_index == Some(0);
+        let existed = tokio::fs::metadata(&part_path).await.is_ok();
+        let mode_write = truncate || !existed;
+
+        #[cfg(unix)]
+        let mut file = {
+            let mut opts = tokio::fs::OpenOptions::new();
+            opts.write(true).mode(0o600);
+            if mode_write {
+                opts.create(true).truncate(true);
+            } else {
+                opts.append(true);
+            }
+            opts.open(&part_path)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?
+        };
+        #[cfg(not(unix))]
+        let mut file = {
+            let mut opts = tokio::fs::OpenOptions::new();
+            opts.write(true);
+            if mode_write {
+                opts.create(true).truncate(true);
+            } else {
+                opts.append(true);
+            }
+            opts.open(&part_path)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?
+        };
+        {
+            use tokio::io::AsyncWriteExt;
+            file.write_all(&chunk_bytes)
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+            // `tokio::fs::File` men-buffer tulisan di memori — tanpa flush,
+            // metadata/rename di bawah bisa jalan sebelum bytes sampai ke disk
+            // (fileSize DB jadi basi, empiris: 4194304 vs 5242880).
+            file.flush()
+                .await
+                .map_err(|e| ApiError::internal_leaky(format!("{e}")))?;
+        }
+        drop(file);
+
+        // 4. bukan potongan terakhir → offset + received
+        let is_last = match (chunk_index, total_chunks) {
+            (Some(ci), Some(tc)) => ci == tc - 1,
+            _ => false, // NaN → tak pernah last (quirk)
+        };
+        if !is_last {
+            let offset = tokio::fs::metadata(&part_path)
+                .await
+                .map(|m| m.len() as i64)
+                .unwrap_or(0);
+            return Ok(Json(json!({
+                "success": true,
+                "data": { "offset": offset, "received": chunk_index }
+            })));
+        }
     }
 
     // 5. rakit final — tanpa kuota (rute lama tak mengecek).

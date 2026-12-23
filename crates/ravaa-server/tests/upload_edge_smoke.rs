@@ -359,3 +359,90 @@ async fn upload_form_conflict_and_quota_edges() {
 
     fx.cleanup().await;
 }
+
+/// Field `dirs` (JSON array path relatif) membuat direktori kosong
+/// yang ikut dalam batch upload-folder, di samping folder dari path file.
+#[tokio::test]
+async fn upload_folder_dirs_creates_empty_folders() {
+    let fx = TestFixture::new("uploaddir").await.unwrap();
+    fx.seed_user(
+        "ud1",
+        "upload-dirs@ravaa.local",
+        "secret123",
+        "user",
+        5_368_709_120,
+    )
+    .await
+    .unwrap();
+    let app = fx.app();
+    let tok = fx
+        .login(&app, "upload-dirs@ravaa.local", "secret123")
+        .await
+        .unwrap();
+
+    let dirs = json!(["Pohon/Kosong", "Pohon/Sub Kosong"]).to_string();
+    let (st, v) = post_mp(
+        &app,
+        "/api/files/upload-folder",
+        Some(&tok),
+        mp_body(&[
+            Field::File("files", "a.txt".into(), b"isi".to_vec()),
+            Field::Text("paths", "Pohon/a.txt".into()),
+            Field::Text("dirs", dirs),
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+
+    let (st, v) = send_json(
+        &app,
+        "GET",
+        "/api/files?folderId=root",
+        Some(&tok),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let pohon_id = v["data"]["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "Pohon")
+        .expect("folder Pohon ada")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, v) = send_json(
+        &app,
+        "GET",
+        &format!("/api/files?folderId={pohon_id}"),
+        Some(&tok),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let folder_names: Vec<&str> = v["data"]["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        folder_names.contains(&"Kosong"),
+        "folder kosong dibuat: {v}"
+    );
+    assert!(
+        folder_names.contains(&"Sub Kosong"),
+        "folder berspasi dibuat: {v}"
+    );
+    let file_names: Vec<&str> = v["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert!(file_names.contains(&"a.txt"), "file ikut ter-upload: {v}");
+
+    fx.cleanup().await;
+}

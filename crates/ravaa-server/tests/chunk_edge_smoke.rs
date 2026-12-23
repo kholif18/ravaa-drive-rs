@@ -529,3 +529,83 @@ async fn chunk_dir_as_file_fails_500() {
 
     fx.cleanup().await;
 }
+
+/// Protokol baru: chunk ditulis di offset byte (fileSize+chunkOffset)
+/// sehingga boleh tiba tidak berurutan; finalisasi saat ukuran
+/// .part mencapai fileSize (chunk terakhir dikirim paling akhir —
+/// kontrak frontend). Isi akhir harus identik byte-per-byte.
+#[tokio::test]
+async fn chunk_parallel_offset_out_of_order() {
+    let fx = TestFixture::new("chunkpar").await.unwrap();
+    fx.seed_user("chp", "par@ravaa.local", "secret123", "user", 5_368_709_120)
+        .await
+        .unwrap();
+    let app = fx.app();
+    let t1 = fx
+        .login(&app, "par@ravaa.local", "secret123")
+        .await
+        .unwrap();
+
+    // 11 MiB berpola → 6 chunk @2MiB (terakhir 1MiB).
+    let content: Vec<u8> = (0..11 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let total = 6usize;
+    // Chunk tengah dikirim tidak berurutan (2,0,4,1,3) — persis
+    // ketidakteraturan yang ditoleransi protokol offset.
+    for idx in [2usize, 0, 4, 1, 3] {
+        let start = idx * 2 * 1024 * 1024;
+        let end = ((idx + 1) * 2 * 1024 * 1024).min(content.len());
+        let (st, v) = post_chunk(
+            &app,
+            "/api/files/chunk",
+            Some(&t1),
+            mp_body(&chunk_fields(
+                "par-a",
+                &idx.to_string(),
+                &total.to_string(),
+                &content[start..end],
+                vec![
+                    Field::Text("fileName", "par.bin".into()),
+                    Field::Text("fileSize", content.len().to_string()),
+                    Field::Text("chunkOffset", start.to_string()),
+                ],
+            )),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(
+            v["data"].get("file").is_none(),
+            "belum final sebelum chunk terakhir: {v}"
+        );
+    }
+    // Chunk terakhir paling akhir (kontrak frontend paralel).
+    let last = total - 1;
+    let start = last * 2 * 1024 * 1024;
+    let (st, v) = post_chunk(
+        &app,
+        "/api/files/chunk",
+        Some(&t1),
+        mp_body(&chunk_fields(
+            "par-a",
+            &last.to_string(),
+            &total.to_string(),
+            &content[start..],
+            vec![
+                Field::Text("fileName", "par.bin".into()),
+                Field::Text("fileSize", content.len().to_string()),
+                Field::Text("chunkOffset", start.to_string()),
+            ],
+        )),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["data"]["file"]["name"], "par.bin");
+    assert_eq!(v["data"]["file"]["fileSize"], content.len().to_string());
+    let rel = v["data"]["file"]["filePath"].as_str().unwrap().to_string();
+    assert_eq!(
+        std::fs::read(fx.upload_dir().join(&rel)).unwrap(),
+        content,
+        "isi final identik byte-per-byte"
+    );
+
+    fx.cleanup().await;
+}
