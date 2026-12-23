@@ -481,8 +481,39 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
       const hasFolderFiles = pendingItems.some((u) => u.relativePath);
 
       if (hasFolderFiles) {
-        // Upload all folder files in one batch
-        await uploadFolderFiles(pendingItems);
+        // Batch kecil per request: satu request raksasa untuk seluruh
+        // folder gagal di tunnel/proxy (batas ukuran + timeout
+        // response) dan tampak berhenti di tengah. Batasi 25 file /
+        // 64 MiB per request, batch berikutnya menyusul berurutan;
+        // satu batch gagal hanya menandai batch itu error.
+        const batches: UploadItem[][] = [];
+        let batch: UploadItem[] = [];
+        let batchBytes = 0;
+        for (const item of pendingItems) {
+          if (batch.length > 0 && (batch.length >= 25 || batchBytes + item.file.size > 64 * 1024 * 1024)) {
+            batches.push(batch);
+            batch = [];
+            batchBytes = 0;
+          }
+          batch.push(item);
+          batchBytes += item.file.size;
+        }
+        if (batch.length > 0) batches.push(batch);
+        for (const b of batches) {
+          if (cancelRequestedRef.current) break;
+          try {
+            await uploadFolderFiles(b);
+          } catch (e) {
+            if (cancelRequestedRef.current) break;
+            setUploads((prev) =>
+              prev.map((u) =>
+                b.some((item) => item.id === u.id)
+                  ? { ...u, status: "error", error: e instanceof Error ? e.message : "Upload failed" }
+                  : u
+              )
+            );
+          }
+        }
       } else {
         // Upload files paralel 5 sekaligus (bukan 1 per 1)
         const CONCURRENCY = 5;
@@ -492,8 +523,30 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
             if (cancelRequestedRef.current) break;
             const next = queue.shift();
             if (!next) break;
-            // tetap upload karena status sudah "uploading" di atas
-            await uploadSingleFile(next);
+            // Error satu file (mis. putus tunnel) tidak boleh mematikan
+            // worker — antrean lain harus tetap jalan. Coba ulang
+            // sampai 2x (upload chunked resume dari offset server),
+            // lalu tandai item ini error dan lanjut ke berikutnya.
+            let attempts = 0;
+            for (;;) {
+              try {
+                await uploadSingleFile(next);
+                break;
+              } catch (e) {
+                attempts++;
+                if (cancelRequestedRef.current || attempts >= 3) {
+                  setUploads((prev) =>
+                    prev.map((u) =>
+                      u.id === next.id
+                        ? { ...u, status: "error", error: e instanceof Error ? e.message : "Upload failed" }
+                        : u
+                    )
+                  );
+                  break;
+                }
+                await new Promise((r) => setTimeout(r, 800 * attempts));
+              }
+            }
             setUploads((prev) => {
               const cur = prev.find((u) => u.id === next.id);
               if (cur?.status === "paused") return prev;
@@ -708,8 +761,24 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                   <XCircle className="w-4 h-4" />
                 </button>
               )}
+              <button
+                title={isExpanded ? "Collapse" : "Expand"}
+                className={cn(
+                  "p-1 rounded transition-colors",
+                  isDark
+                    ? "text-zinc-400 hover:text-slate-900"
+                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
+                )}
+              >
+                {isExpanded ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronUp className="w-4 h-4" />
+                )}
+              </button>
               {isAllDone && (
                 <button
+                  title="Close"
                   onClick={(e) => {
                     e.stopPropagation();
                     clearCompleted();
@@ -726,20 +795,6 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
                   <X className="w-4 h-4" />
                 </button>
               )}
-              <button
-                className={cn(
-                  "p-1 rounded transition-colors",
-                  isDark
-                    ? "text-zinc-400 hover:text-slate-900"
-                    : "text-zinc-500 hover:text-slate-900 hover:bg-slate-100"
-                )}
-              >
-                {isExpanded ? (
-                  <ChevronDown className="w-4 h-4" />
-                ) : (
-                  <ChevronUp className="w-4 h-4" />
-                )}
-              </button>
             </div>
           </div>
 
