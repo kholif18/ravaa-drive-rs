@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, useImperativeHandle } from "r
 import { X, ChevronUp, ChevronDown, CheckCircle, AlertCircle, Copy, RefreshCw, XCircle, SkipForward } from "lucide-react";
 import { formatFileSize } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import { deleteJson, getJson, postJson } from "@/lib/api";
 import { useTheme } from "@/components/providers/theme-provider";
 import { KoraFolderIcon, KoraFileIcon } from "./kora-icon";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
@@ -261,9 +262,12 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
   const CHUNK_SIZE = 2 * 1024 * 1024;
   const uploadSingleFile = async (
     item: UploadItem,
-    mode?: "overwrite" | "keep-both"
+    mode?: "overwrite" | "keep-both",
+    targetFolderId?: string | null,
+    displayName?: string
   ): Promise<void> => {
     if (cancelRequestedRef.current) return;
+    const effFolderId = targetFolderId !== undefined ? targetFolderId : folderId;
     // Chunked resumable for files > 2MB (true resume, not restart)
     if (item.file.size > CHUNK_SIZE && !mode) {
       const totalChunks = Math.ceil(item.file.size / CHUNK_SIZE);
@@ -293,10 +297,10 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
         formData.append("fileId", item.id);
         formData.append("chunkIndex", String(i));
         formData.append("totalChunks", String(totalChunks));
-        formData.append("fileName", item.file.name);
+        formData.append("fileName", displayName ?? item.file.name);
         formData.append("fileSize", String(item.file.size));
         formData.append("chunkOffset", String(start));
-        if (folderId) formData.append("folderId", folderId);
+        if (effFolderId) formData.append("folderId", effFolderId);
         await uploadWithProgress(uploadUrl("/api/files/chunk"), formData, (chunkPct) => {
           loadedByChunk.set(i, Math.round((chunkPct / 100) * (end - start)));
           reportProgress();
@@ -363,8 +367,8 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
     }
     const formData = new FormData();
     formData.append("file", item.file);
-    if (folderId) {
-      formData.append("folderId", folderId);
+    if (effFolderId) {
+      formData.append("folderId", effFolderId);
     }
     if (mode) {
       formData.append("mode", mode);
@@ -517,6 +521,51 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
     }
   };
 
+  // Pool paralel 5 worker dengan isolasi error per item + retry
+  // (chunked resume dari offset server). Dipakai jalur reguler dan
+  // file besar dari upload folder.
+  const runUploadPool = async (items: UploadItem[], fn: (item: UploadItem) => Promise<void>) => {
+    const CONCURRENCY = 5;
+    const queue = [...items];
+    const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
+      while (queue.length) {
+        if (cancelRequestedRef.current) break;
+        const next = queue.shift();
+        if (!next) break;
+        let attempts = 0;
+        for (;;) {
+          try {
+            await fn(next);
+            break;
+          } catch (e) {
+            attempts++;
+            if (cancelRequestedRef.current || attempts >= 3) {
+              setUploads((prev) =>
+                prev.map((u) =>
+                  u.id === next.id
+                    ? { ...u, status: "error", error: e instanceof Error ? e.message : "Upload failed" }
+                    : u
+                )
+              );
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 800 * attempts));
+          }
+        }
+        setUploads((prev) => {
+          const cur = prev.find((u) => u.id === next.id);
+          if (cur?.status === "paused") return prev;
+          const isError = cur?.status === "error";
+          if (isError) return prev;
+          return prev.map((u) =>
+            u.id === next.id ? { ...u, status: "success", progress: 100 } : u
+          );
+        });
+      }
+    });
+    await Promise.all(workers);
+  };
+
   const startUpload = useCallback(async () => {
     if (uploadingRef.current) return;
     uploadingRef.current = true;
@@ -541,15 +590,22 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
       const hasFolderFiles = pendingItems.some((u) => u.relativePath);
 
       if (hasFolderFiles || pendingDirsRef.current.length > 0) {
-        // Batch kecil per request: satu request raksasa untuk seluruh
-        // folder gagal di tunnel/proxy (batas ukuran + timeout
-        // response) dan tampak berhenti di tengah. Batasi 25 file /
-        // 64 MiB per request, batch berikutnya menyusul berurutan;
-        // satu batch gagal hanya menandai batch itu error.
+        // File besar (>32 MiB) TIDAK lewat multipart folder: satu
+        // request utuh mudah kena batas ukuran/timeout tunnel
+        // (Cloudflare ~100 MB/request), persis gejala "berhenti di
+        // tengah" pada folder kompleks. Mereka diupload lewat jalur
+        // chunked-resume ke subfoldernya masing-masing. Sisanya
+        // batch kecil per request seperti sebelumnya.
+        const BIG_FILE_BYTES = 32 * 1024 * 1024;
+        const bigItems = pendingItems.filter((u) => u.file.size > BIG_FILE_BYTES);
+        const smallItems = pendingItems.filter((u) => u.file.size <= BIG_FILE_BYTES);
+        const dirsToSend = pendingDirsRef.current.length > 0 ? [...new Set(pendingDirsRef.current)] : undefined;
+
+        // Batch kecil untuk file kecil (maks 25 file / 64 MiB).
         const batches: UploadItem[][] = [];
         let batch: UploadItem[] = [];
         let batchBytes = 0;
-        for (const item of pendingItems) {
+        for (const item of smallItems) {
           if (batch.length > 0 && (batch.length >= 25 || batchBytes + item.file.size > 64 * 1024 * 1024)) {
             batches.push(batch);
             batch = [];
@@ -560,7 +616,6 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
         }
         if (batch.length > 0) batches.push(batch);
         // Hanya-folder-kosong: satu batch kosong khusus dirs.
-        const dirsToSend = pendingDirsRef.current.length > 0 ? [...new Set(pendingDirsRef.current)] : undefined;
         if (batches.length === 0 && dirsToSend) batches.push([]);
         let firstBatch = true;
         for (const b of batches) {
@@ -580,51 +635,91 @@ export function UploadWidget({ folderId, token, onUploadComplete, onActiveChange
           }
           firstBatch = false;
         }
-      } else {
-        // Upload files paralel 5 sekaligus (bukan 1 per 1)
-        const CONCURRENCY = 5;
-        const queue = [...pendingItems];
-        const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
-          while (queue.length) {
-            if (cancelRequestedRef.current) break;
-            const next = queue.shift();
-            if (!next) break;
-            // Error satu file (mis. putus tunnel) tidak boleh mematikan
-            // worker — antrean lain harus tetap jalan. Coba ulang
-            // sampai 2x (upload chunked resume dari offset server),
-            // lalu tandai item ini error dan lanjut ke berikutnya.
-            let attempts = 0;
-            for (;;) {
-              try {
-                await uploadSingleFile(next);
-                break;
-              } catch (e) {
-                attempts++;
-                if (cancelRequestedRef.current || attempts >= 3) {
-                  setUploads((prev) =>
-                    prev.map((u) =>
-                      u.id === next.id
-                        ? { ...u, status: "error", error: e instanceof Error ? e.message : "Upload failed" }
-                        : u
-                    )
-                  );
-                  break;
+
+        if (bigItems.length > 0 && !cancelRequestedRef.current) {
+          const listCache = new Map<string, { folders: any[]; files: any[] }>();
+          const listFolder = async (fid: string | null) => {
+            const key = fid ?? "root";
+            const hit = listCache.get(key);
+            if (hit) return hit;
+            const data = await getJson<{ data: { folders: any[]; files: any[] } }>(
+              uploadUrl(`/api/files?folderId=${fid ?? "root"}`)
+            );
+            const v = data?.data ?? { folders: [], files: [] };
+            listCache.set(key, v);
+            return v;
+          };
+          const resolveDir = async (relDir: string): Promise<string | null> => {
+            let current: string | null = folderId;
+            for (const seg of relDir.split("/").filter(Boolean)) {
+              const listing = await listFolder(current);
+              const found = listing.folders.find((f: any) => f.name === seg);
+              if (found) {
+                current = found.id;
+                continue;
+              }
+              const created = await postJson<{ data: { folder: { id: string } } }>(
+                uploadUrl("/api/folders"),
+                current ? { name: seg, parentId: current } : { name: seg }
+              );
+              listing.folders.push(created.data.folder);
+              current = created.data.folder.id;
+            }
+            return current;
+          };
+          const uniqueName = (name: string, taken: Set<string>) => {
+            if (!taken.has(name)) return name;
+            const dot = name.lastIndexOf(".");
+            const base = dot > 0 ? name.slice(0, dot) : name;
+            const ext = dot > 0 ? name.slice(dot) : "";
+            let n = 1;
+            while (taken.has(`${base} (${n})${ext}`)) n++;
+            return `${base} (${n})${ext}`;
+          };
+          await runUploadPool(bigItems, async (item) => {
+            const parts = (item.relativePath || item.file.name).split("/");
+            const dirRel = parts.slice(0, -1).join("/");
+            const targetFolderId = dirRel ? await resolveDir(dirRel) : folderId;
+            let displayName = item.file.name;
+            const listing = await listFolder(targetFolderId);
+            const clash = listing.files.find((f: any) => f.name === displayName);
+            if (clash) {
+              const bulk = bulkConflictRef.current;
+              if (bulk === "skip") {
+                setUploads((prev) => prev.filter((u) => u.id !== item.id));
+                return;
+              }
+              if (bulk === "overwrite") {
+                await deleteJson(uploadUrl(`/api/files/${clash.id}`)).catch(() => undefined);
+              } else if (bulk === "keep-both") {
+                displayName = uniqueName(displayName, new Set(listing.files.map((f: any) => f.name)));
+              } else {
+                const choice = await waitForConflictResolution(displayName);
+                if (cancelRequestedRef.current) return;
+                if (choice === "cancel") {
+                  handleCancelAll();
+                  return;
                 }
-                await new Promise((r) => setTimeout(r, 800 * attempts));
+                if (choice === "skip" || choice === "skip-all") {
+                  if (choice === "skip-all") bulkConflictRef.current = "skip";
+                  setUploads((prev) => prev.filter((u) => u.id !== item.id));
+                  return;
+                }
+                if (choice === "overwrite" || choice === "overwrite-all") {
+                  if (choice === "overwrite-all") bulkConflictRef.current = "overwrite";
+                  await deleteJson(uploadUrl(`/api/files/${clash.id}`)).catch(() => undefined);
+                } else {
+                  if (choice === "keep-both-all") bulkConflictRef.current = "keep-both";
+                  displayName = uniqueName(displayName, new Set(listing.files.map((f: any) => f.name)));
+                }
               }
             }
-            setUploads((prev) => {
-              const cur = prev.find((u) => u.id === next.id);
-              if (cur?.status === "paused") return prev;
-              const isError = cur?.status === "error";
-              if (isError) return prev;
-              return prev.map((u) =>
-                u.id === next.id ? { ...u, status: "success", progress: 100 } : u
-              );
-            });
-          }
-        });
-        await Promise.all(workers);
+            await uploadSingleFile(item, undefined, targetFolderId, displayName);
+          });
+        }
+      } else {
+        // Upload files paralel 5 sekaligus (bukan 1 per 1)
+        await runUploadPool(pendingItems, (item) => uploadSingleFile(item));
       }
     } catch (error) {
       // Cancelled uploads already had their items removed by handleCancelAll
